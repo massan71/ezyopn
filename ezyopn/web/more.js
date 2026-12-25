@@ -163,6 +163,27 @@ Object.assign(pages, {
         act("Spegni e cancella", "stop", async () => { if (!confirm("Spegnere il registro e cancellare tutto?")) return show(); await api("/api/sites", { on: false }); await show(); }, say))),
       el("div", { class: "mute" }, "Mostra i nomi chiesti al DNS, non le pagine lette. Anche le app in sottofondo chiedono siti che nessuno ha aperto. Chi usa un DNS diverso qui non compare.")];
   },
+  async scan(mac) {
+    await getCaps();
+    const top = [back("Dispositivo", "#device/" + encodeURIComponent(mac || "")), el("h1", {}, "Controllo di sicurezza")];
+    if (!caps.nuclei) return [...top, el("div", { class: "card" }, "Nuclei cerca nel dispositivo falle note e password di fabbrica. Serve 1 GB di memoria per il container di EzyOpn."), off("--enable-nuclei")];
+    const [d, s] = await Promise.all([api("/api/device?mac=" + encodeURIComponent(mac)), api("/api/scan?mac=" + encodeURIComponent(mac))]), say = saying(), r = s.running, mine = r?.mac === mac, last = s.scans[0];
+    if (r) setTimeout(() => location.hash.startsWith("#scan") && !document.querySelector("dialog, details[open]") && show(), 3000);
+    const level = { critical: "Critico", high: "Alto", medium: "Medio", low: "Basso" }, link = c => /^CVE-\d{4}-\d+$/.test(c) ? el("a", { href: "https://nvd.nist.gov/vuln/detail/" + c, target: "_blank", rel: "noopener noreferrer" }, c) : c;
+    const finds = list => list.map(f => el("details", { class: "card" + (["critical", "high"].includes(f.level) ? " warn" : "") }, el("summary", {}, el("span", { class: "tag" }, level[f.level] + " "), el("b", {}, f.name)),
+      el("div", {}, f.about ? el("div", {}, f.about) : null, f.fix ? el("div", {}, "Rimedio: " + f.fix) : null, el("div", { class: "mute" }, f.at), f.cve.length ? el("div", {}, ...f.cve.flatMap(c => [link(c), " "])) : null,
+        caps.ai ? el("button", { onclick: () => askEttore(`Un controllo di sicurezza su ${name(d)} ha trovato: ${f.name}${f.cve.length ? " (" + f.cve.join(", ") + ")" : ""}. Spiegami in parole semplici che rischio corro e cosa devo fare.`) }, "Chiedi a Ettore") : null)));
+    const go = async logins => { if (!confirm(`Controllare ${name(d)}?\n\nDura da uno a dieci minuti. Un apparecchio vecchio o delicato può bloccarsi: tieni presente che potresti doverlo riavviare.` + (logins ? "\n\nProvo anche le password di fabbrica: alcuni apparecchi, dopo troppi tentativi, bloccano l'accesso per qualche minuto." : ""))) return show(); await api("/api/scan", { mac, logins }); await show(); };
+    return [...top, el("div", { class: "mute" }, name(d)), say,
+      r ? el("div", { class: "card", role: "status" }, el("b", {}, mine ? r.step + "…" : "È in corso il controllo di un altro dispositivo"), mine && r.ports.length ? el("div", { class: "mute" }, "Porte aperte: " + r.ports.join(", ")) : null, act("Annulla", "", async () => { await api("/api/scan/stop", { ok: true }); await new Promise(x => setTimeout(x, 1200)); await show(); }, say))
+        : el("div", { class: "card" }, el("div", {}, "Cerca servizi aperti, falle note e configurazioni pericolose. Invia solo richieste di prova e lascia fuori i controlli noti per essere rischiosi."), act("Controlla", "main", () => go(false), say), act("Controlla, con le password di fabbrica", "", () => go(true), say)),
+      ...(mine ? finds(r.found) : []),
+      ...(last && !mine ? [el("h2", {}, "Ultimo controllo, " + when(last.ts)), last.state === "failed" ? el("div", { class: "card" }, "Non completato: " + (last.error || "errore")) : null,
+        last.state === "done" && !last.found.length ? el("div", { class: "card ok" }, el("div", { class: "tag" }, "Niente da segnalare"), last.ports.length ? "Nessuna delle falle cercate." : "Nessuna porta aperta tra quelle controllate.") : null, ...finds(last.found),
+        last.ports.length ? el("div", { class: "card list" }, info("Porte aperte", last.ports.join(", "), num(last.ports.length))) : null] : []),
+      s.scans.length > 1 ? el("details", { class: "card" }, el("summary", {}, el("b", {}, "Controlli precedenti")), el("div", {}, ...s.scans.slice(1).map(x => info(when(x.ts), x.state === "failed" ? x.error || "" : `${x.ports.length} porte aperte`, x.state === "failed" ? "Non completato" : x.found.length ? num(x.found.length) + " problemi" : "A posto")))) : null,
+      el("div", { class: "mute" }, "Un risultato pulito non vuol dire sicuro: trova solo problemi già noti. Le descrizioni sono in inglese, come le scrive Nuclei. I controlli si aggiornano da soli ogni settimana.")];
+  },
   async stats(tab) {
     const fw = tab === "firewall", say = saying(), bar = (n, max) => el("progress", { max, value: n, "aria-hidden": "true" }), pc = (a, b) => b ? dec(100 * a / b) + "%" : "0%";
     const top = [back("Home", "#home"), el("h1", {}, "Statistiche"), el("div", { class: "opts" }, ...[["dns", "DNS"], ["firewall", "Firewall"]].map(([k, t]) => el("button", { type: "button", "aria-pressed": String((k === "firewall") === fw), onclick: () => location.hash = "stats/" + k }, t))), say];

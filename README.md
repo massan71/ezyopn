@@ -47,11 +47,12 @@ Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsen
 
 - **Ettore:** il copilota, con l'API di Ollama. Risponde sulla rete, prepara le regole e scrive il riepilogo del mattino.
 - **Riconoscimento** del tipo di dispositivo con Fingerbank, facoltativo.
+- **Controllo di sicurezza** di un dispositivo con Nuclei: falle note e password di fabbrica, facoltativo.
 - **Notifiche** sul telefono con ntfy, **Home Assistant e Alexa**, **Claude** tramite MCP, **SIEM** in ECS, CEF o syslog.
 
 Appena installato legge soltanto. Tutto ciò che modifica la rete si attiva a parte. Usa l'API ufficiale e la libreria standard di Python, senza altre dipendenze.
 
-> Versione iniziale. Installazione, app, pausa, regole, lettura di traffico, linea e sicurezza, e collegamento con Claude sono in uso su un sistema vero con OPNsense 26.7. Il resto (Ettore, tunnel Cloudflare, gruppi, modalità, quarantena, filtri, statistiche DNS, registro dei siti, riconoscimento dei dispositivi, paesi, protezione, CrowdSec, VPN, notifiche, Home Assistant) è stato provato con sistemi simulati, scritti seguendo il codice di OPNsense. Le segnalazioni sono benvenute.
+> Versione iniziale. Installazione, app, pausa, regole, lettura di traffico, linea e sicurezza, e collegamento con Claude sono in uso su un sistema vero con OPNsense 26.7. Il resto (Ettore, tunnel Cloudflare, gruppi, modalità, quarantena, filtri, statistiche DNS, registro dei siti, riconoscimento e controllo dei dispositivi, paesi, protezione, CrowdSec, VPN, notifiche, Home Assistant) è stato provato con sistemi simulati, scritti seguendo il codice di OPNsense. Le segnalazioni sono benvenute.
 
 EzyOpn è un progetto indipendente, non affiliato a OPNsense o Deciso.
 
@@ -165,6 +166,19 @@ pct exec 105 -- /usr/local/sbin/ezyopn --enable-fingerbank
 
 Vede solo la rete in cui si trova il container. All'inizio conosce solo il produttore; diventa preciso quando un dispositivo si ricollega. I nomi che hai scelto non cambiano. Per spegnerlo e cancellare tutto: `--disable-fingerbank`.
 
+### Controllo dei dispositivi
+
+Serve 1 GB di memoria per il container. Nella shell di Proxmox:
+
+```bash
+pct set 105 --memory 1024
+pct exec 105 -- /usr/local/sbin/ezyopn --enable-nuclei
+```
+
+[Nuclei](https://github.com/projectdiscovery/nuclei) cerca falle note e, se vuoi, password di fabbrica. Lo lanci tu dalla pagina di un dispositivo: non parte mai da solo. EzyOpn usa circa mille controlli adatti a una casa invece di tutto l'archivio, quindi bastano 200-300 MB di memoria e circa un minuto per ogni pagina web del dispositivo. Restano fuori quelli noti per bloccare gli apparecchi, quelli che inviano segnalazioni a server esterni e la porta 9100, che farebbe stampare le stampanti.
+
+Gira in un processo separato con un utente temporaneo, senza accesso a chiavi e dati di EzyOpn. Il programma si installa solo se corrisponde all'impronta scritta qui nel codice, e valgono solo i controlli firmati dal progetto. Un apparecchio vecchio può comunque bloccarsi: usalo solo su dispositivi tuoi. OPNsense non si controlla da qui. Per toglierlo: `--disable-nuclei`.
+
 ### Notifiche
 
 ```bash
@@ -211,6 +225,7 @@ Dentro il container:
 | `ezyopn --disable-control` | Toglie da OPNsense ciò che EzyOpn ha creato |
 | `ezyopn --enable-ai` | Collega Ettore a Ollama |
 | `ezyopn --enable-cloudflare` | Accesso da fuori casa |
+| `ezyopn --enable-nuclei` | Controllo dei dispositivi |
 | `ezyopn --enable-notify` | Notifiche sul telefono |
 | `ezyopn --enable-fingerbank` | Riconosce il tipo dei dispositivi |
 | `ezyopn --enable-ha` | Interruttori per Home Assistant |

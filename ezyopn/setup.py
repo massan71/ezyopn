@@ -119,7 +119,7 @@ def run(config):
 EXTRA = {"control": '\n[control]\nenabled = false\nwan = "wan"\ntimezone = "Europe/Rome"\n',
          "ai": '\n[ai]\nenabled = false\nurl = ""\nmodel = ""\n',
          "notify": '\n[notify]\nenabled = false\nurl = "https://ntfy.sh"\ntopic = ""\nprivate = false\nwebhook = ""\napp_url = ""\n',
-         "ha": '\n[ha]\nenabled = false\n', "mcp": '\n[mcp]\nenabled = false\n', "fingerbank": '\n[fingerbank]\nenabled = false\n',
+         "ha": '\n[ha]\nenabled = false\n', "mcp": '\n[mcp]\nenabled = false\n', "fingerbank": '\n[fingerbank]\nenabled = false\n', "nuclei": '\n[nuclei]\nenabled = false\n',
          "access": '\n[access]\nenabled = false\nport = 8788\nteam = ""\naud = ""\nemails = []\n'}
 
 
@@ -372,6 +372,44 @@ def disable_fingerbank(config):
     s.write("DELETE FROM kinds")
     s.write("UPDATE devices SET guess='', guess_kind='', guess_score=0, guess_from=''")
     print("Fatto: riconoscimento spento e risultati cancellati.")
+
+
+def _memory():
+    """MB di memoria del container."""
+    with open("/proc/meminfo") as f: return int(re.search(r"MemTotal:\s+(\d+)", f.read())[1]) // 1024
+
+
+def enable_nuclei(config):
+    from . import scanner
+    text, c = _load(config)
+    print("""
+Nuclei cerca falle note e password di fabbrica nei dispositivi di casa. Lo lanci tu, un dispositivo alla volta,
+dalla sua pagina nell'app. Gira in un processo separato che non vede chiavi e dati di EzyOpn.
+
+Apparecchi vecchi o delicati possono bloccarsi durante un controllo. Usalo solo su dispositivi tuoi.
+Scarica circa 60 MB e ne occupa 150.
+""")
+    m, free = _memory(), shutil.disk_usage("/opt").free // 1_000_000
+    if m < 900: raise SystemExit(f"Il container ha {m} MB di memoria e ne servono 1024. Nella shell di Proxmox, con il numero del tuo container:\n\n  pct set 105 --memory 1024\n\nVale subito, senza riavviare. Poi ripeti questo comando.")
+    if free < 400: raise SystemExit(f"Sul disco del container restano {free} MB e ne servono 400. Nella shell di Proxmox:\n\n  pct resize 105 rootfs +2G")
+    if not yes("Procedo?"): return print("Nessuna modifica.")
+    try: scanner.install()
+    except (OSError, ValueError) as e: raise SystemExit(f"Non riesco a scaricare Nuclei: {e}")
+    subprocess.run(["systemctl", "enable", "ezyopn-scan"], check=True, capture_output=True)
+    subprocess.run(["systemctl", "restart", "ezyopn-scan"], check=True)
+    _store(config, text, "nuclei", {"enabled": True})
+    time.sleep(2)
+    if subprocess.run(["systemctl", "is-active", "--quiet", "ezyopn-scan"]).returncode: raise SystemExit("Il servizio dei controlli non è partito. Il motivo: journalctl -u ezyopn-scan")
+    print("Fatto. Nell'app apri un dispositivo e scegli Controllo di sicurezza.")
+
+
+def disable_nuclei(config):
+    from . import scanner
+    text, c = _load(config)
+    subprocess.run(["systemctl", "disable", "--now", "ezyopn-scan"], capture_output=True)
+    shutil.rmtree(os.path.dirname(scanner.BIN), ignore_errors=True)
+    if c.get("nuclei", {}).get("enabled"): _store(config, text, "nuclei", {"enabled": False})
+    print("Fatto: Nuclei è stato tolto.")
 
 
 def enable_ha(config):

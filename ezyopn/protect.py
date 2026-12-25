@@ -129,8 +129,9 @@ class Protect(threading.Thread):
         s, c = self.settings(), self.svc.control
         found = self.guard.suspects()  # anche da spento: libera la memoria
         if not s["behave"]: return
+        me = self.svc.world().my_mac if found else ""  # i controlli che lancia EzyOpn somigliano a una scansione
         for mac, text, detail in found:
-            if mac in s["free"] or self.store.one("SELECT 1 FROM threats WHERE cat='behave' AND mac=? AND text=? AND ts>?", (mac, text, time.time() - WINDOW)): continue
+            if mac == me or mac in s["free"] or self.store.one("SELECT 1 FROM threats WHERE cat='behave' AND mac=? AND text=? AND ts>?", (mac, text, time.time() - WINDOW)): continue
             self.record("behave", mac, "", text, detail)
             if s["pause"] and c and not self.store.one("SELECT 1 FROM holds WHERE mac=?", (mac,)):
                 try: c.hold(mac, "pause", 60, "protezione")

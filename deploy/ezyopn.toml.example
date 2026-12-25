@@ -73,3 +73,6 @@ enabled = false
 
 [fingerbank]                   # riconosce il tipo dei dispositivi: attiva con "ezyopn --enable-fingerbank"
 enabled = false
+
+[nuclei]                       # controllo dei dispositivi: attiva con "ezyopn --enable-nuclei"
+enabled = false

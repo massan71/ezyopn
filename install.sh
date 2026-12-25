@@ -34,9 +34,10 @@ W
 chmod 0755 /usr/local/sbin/ezyopn
 install -m 0644 deploy/ezyopn.service /etc/systemd/system/ezyopn.service
 install -m 0644 deploy/ezyopn-tunnel.service /etc/systemd/system/ezyopn-tunnel.service
-install -m 0644 deploy/ezyopn-dhcp.service /etc/systemd/system/ezyopn-dhcp.service
+install -m 0644 deploy/ezyopn-dhcp.service deploy/ezyopn-scan.service /etc/systemd/system/
+if [ -x /opt/ezyopn-nuclei/nuclei ]; then (cd /opt/ezyopn && python3 -B -m ezyopn.scanner --install) || echo "Nuclei resta alla versione di prima."; fi
 install -m 0755 deploy/ezyopn-update.py /usr/local/sbin/ezyopn-update
 install -m 0644 deploy/ezyopn-update.service deploy/ezyopn-update.path /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable --now ezyopn-update.path >/dev/null 2>&1 || echo "Attenzione: l'aggiornamento dall'app non è attivo."
-if systemctl is-active --quiet ezyopn; then systemctl restart ezyopn; systemctl try-restart ezyopn-dhcp || true; echo "EzyOpn aggiornato."; else echo "Installato. Ora esegui: ezyopn --setup"; fi
+if systemctl is-active --quiet ezyopn; then systemctl restart ezyopn; systemctl try-restart ezyopn-dhcp ezyopn-scan || true; echo "EzyOpn aggiornato."; else echo "Installato. Ora esegui: ezyopn --setup"; fi

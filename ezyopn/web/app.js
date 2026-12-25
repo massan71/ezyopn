@@ -134,6 +134,7 @@ const pages = {
       el("div", { class: "card list" }, info("Indirizzo", d.mac, d.ip || "n.d."), info("Rete", "", d.interface || "n.d."), info("Produttore", "", d.random_mac ? "MAC casuale" : d.vendor || "Sconosciuto"), d.guess ? info(d.guess_score > 75 ? "Quasi certamente è" : d.guess_score > 50 ? "Probabilmente è" : "Forse è", [d.guess_kind !== d.guess && d.guess_kind, d.guess_from === "mac" ? "dedotto solo dal produttore" : "da come si presenta in rete"].filter(Boolean).join(", "), d.guess) : null, info("Prima volta", "", when(d.first_seen))),
       t ? el("h2", {}, `Traffico, 24 ore: ${size(t.down)} scaricati, ${size(t.up)} inviati`) : null,
       t?.top.length ? el("div", { class: "card list" }, ...t.top.map(x => info(site(x), x.name && x.dst, size(x.down + x.up)))) : null,
+      el("a", { class: "card row1", href: "#scan/" + encodeURIComponent(d.mac) }, el("div", {}, el("b", {}, "Controllo di sicurezza"), el("div", { class: "mute" }, "Cerca falle note e password di fabbrica")), "›"),
       caps.control ? el("a", { class: "card row1", href: "#sites/" + encodeURIComponent(d.mac) }, el("b", {}, "Siti visitati"), "›") : null,
       el("h2", {}, "Bloccati nelle ultime 24 ore"),
       d.destinations.length ? el("div", { class: "card list" }, ...d.destinations.map(x => info(x.dst || "Altre destinazioni", x.port ? "Porta " + x.port : "", num(x.n))))

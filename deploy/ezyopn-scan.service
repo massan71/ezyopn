@@ -1,0 +1,26 @@
+[Unit]
+Description=EzyOpn, controllo dei dispositivi con Nuclei
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+DynamicUser=yes
+WorkingDirectory=/opt/ezyopn
+ExecStart=/usr/bin/python3 -B -m ezyopn.scanner
+Restart=on-failure
+RestartSec=10
+StateDirectory=ezyopn-scan
+RuntimeDirectory=ezyopn-scan
+RuntimeDirectoryMode=0755
+InaccessiblePaths=-/etc/ezyopn -/var/lib/ezyopn
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+CapabilityBoundingSet=
+MemoryMax=700M
+Nice=10
+KillMode=control-group
+
+[Install]
+WantedBy=multi-user.target

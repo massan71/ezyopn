@@ -2,7 +2,7 @@ import base64, hashlib, http.client, io, json, os, re, shutil, socket, sqlite3, 
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from datetime import datetime
-from ezyopn import auth, control, dhcp, dns, fingerbank, doctor, ettore, habits, household, line, mcp, notify, protect, rules, setup, sites, speed, update, events, filterlog, inventory, traffic, watch
+from ezyopn import auth, control, dhcp, dns, fingerbank, doctor, ettore, habits, household, line, mcp, notify, protect, rules, scanner, setup, sites, speed, update, events, filterlog, inventory, traffic, watch
 from ezyopn.__main__ import Service
 from ezyopn.store import Store
 from ezyopn.opnsense import Opnsense, OpnError
@@ -67,6 +67,20 @@ class Unit(unittest.TestCase):
         good = P(M, (53, b"\x03"), (55, b"\x01"))
         for bad in (b"", good[:200], good[:-3], P(M, (53, b"\x05"), (55, b"\x01")), P(M, (53, b"\x01")), P(M, (53, b"\x01"), (55, b"\x01"), op=2), os.urandom(300)): self.assertIsNone(dhcp.parse(bad))
         self.assertIsNone(dhcp.parse(good[:-1] + bytes([60, 200, 1])))  # lunghezza falsa
+
+    def test_scanner(self):
+        C = scanner.choose; T = "id: x\ninfo:\n  severity: {}\n  tags: {}\n{}"
+        for path, sev, tags, body, want in (("http/cves/a.yaml", "high", "cve,router", "", "base"), ("http/default-logins/a.yaml", "high", "acme", "", "login"), ("network/a.yaml", "low", "network", "port: 21", "rete"), ("http/a.yaml", "high", "cve,blog", "", None), ("http/a.yaml", "info", "iot", "", None),
+                                            ("http/a.yaml", "high", "iot,intrusive", "", None), ("http/a.yaml", "high", "iot,dos", "", None), ("network/a.yaml", "high", "network", '- "{{Host}}:9100"', None), ("http/a.yaml", "high", "iot", "{{interactsh-url}}", None), ("http/a.yaml", "high", "iot", "        DELETE /x HTTP/1.1", None), ("code/a.yaml", "high", "iot", "", None)):
+            self.assertEqual(C(path, T.format(sev, tags, body)), want, (path, tags, body))
+        f = scanner.finding(json.dumps({"template-id": "x", "info": {"name": "N\x07ome", "severity": "high", "classification": {"cve-id": ["cve-2024-1"]}}, "matched-at": "http://192.168.1.5/a"})); self.assertEqual((f["name"], f["cve"], f["level"]), ("N ome", ["CVE-2024-1"], "high")); self.assertIsNone(scanner.finding('{"info": {"severity": "info"}}'))
+        self.assertEqual([scanner.allowed(i) for i in ("192.168.1.5", "10.1.2.3", "8.8.8.8", "127.0.0.1", "169.254.1.1", "172.32.0.1")], [True, True, False, False, False, False])
+        # archivio: tiene solo cio' che serve, e rifiuta percorsi strani
+        with tempfile.TemporaryDirectory() as d:
+            with tarfile.open(d + "/a.tgz", "w:gz") as t:
+                for i in range(210): x = T.format("high", "iot", "").encode(); n = tarfile.TarInfo(f"m/http/iot/{i}.yaml"); n.size = len(x); t.addfile(n, io.BytesIO(x))
+                for bad in ("m/http/../../fuori.yaml", "m/helpers/x.yaml"): n = tarfile.TarInfo(bad); n.size = len(x); t.addfile(n, io.BytesIO(x))
+            self.assertEqual(scanner.templates(d + "/c", "file://" + d + "/a.tgz"), 210); self.assertEqual(sorted(os.listdir(d)), ["a.tgz", "c"]); self.assertEqual(os.listdir(d + "/c"), ["base"])
 
     def test_only_reads(self):
         with self.assertRaises(OpnError): Opnsense("https://x", KEY, SECRET).get("/api/firewall/filter/apply")
@@ -748,6 +762,37 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual(s.settings(None)["finger"]["total"], len(s.devices({})))
         finally:
             s.stop.set(); th.join(20); fb.shutdown(); fb.server_close()
+
+    def test_nuclei(self):
+        path, calls, hold = self.d + "/scan.sock", [], threading.Event()
+        find = lambda level, name: {"find": {"id": name, "name": name, "level": level, "about": "", "fix": "", "cve": [], "at": "http://192.168.1.51/"}}
+        def run(ip, logins, say, alive):
+            calls.append((ip, logins)); say({"step": "Prova"}); say({"ports": [80]})
+            if len(calls) == 2:
+                while alive() and not hold.is_set(): time.sleep(.05)
+                return hold.set()
+            if len(calls) == 3: raise RuntimeError("manca memoria")
+            say(find("low", "Poca cosa")); say(find("critical", "Grave")); say({"done": True})
+        srv = socket.socket(socket.AF_UNIX); srv.bind(path); srv.listen(4)
+        def loop():
+            while True:
+                try: c, _ = srv.accept()
+                except OSError: return
+                self.assertEqual(scanner.peer(c), os.getuid()); scanner.serve(c, run)
+        threading.Thread(target=loop, daemon=True).start()
+        s, th = self.controlled(nuclei={"enabled": True, "socket": path}); N = s.nuclei; view = lambda: N.view({"mac": self.CAM})
+        try:
+            N.start({"mac": self.CAM, "logins": True}); self.assertTrue(wait(lambda: not N.now)); v = view()["scans"][0]
+            self.assertEqual((calls, v["state"], v["ports"], [f["name"] for f in v["found"]]), ([("192.168.1.51", True)], "done", [80], ["Grave", "Poca cosa"]))
+            self.assertIn("Il controllo ha trovato un problema serio: Grave", [a["message"] for a in s.alarms(None)]); self.assertIn("un problema", " ".join(x["title"] for x in s.watch.security()))
+            # annullato, poi non riuscito
+            N.start({"mac": self.CAM}); self.assertTrue(wait(lambda: N.now and N.now["ports"])); self.assertRaises(rules.RuleError, N.start, {"mac": self.TV}); N.stop({}); self.assertTrue(wait(lambda: not N.now and hold.is_set())); self.assertEqual((view()["scans"][0]["state"], view()["scans"][0]["error"]), ("failed", "annullato"))
+            N.start({"mac": self.CAM}); self.assertTrue(wait(lambda: not N.now)); self.assertEqual(view()["scans"][0]["error"], "manca memoria")
+            # solo dispositivi conosciuti e collegati; mai il firewall; mai fuori casa
+            self.assertRaises(rules.RuleError, N.start, {"mac": "aa:bb:cc:dd:ee:ff"}); s.store.write("UPDATE devices SET ip=? WHERE mac=?", (s.fw_ip, self.TV)); self.assertRaises(rules.RuleError, N.start, {"mac": self.TV})
+            c = socket.socket(socket.AF_UNIX); c.connect(path); c.sendall(b'{"ip": "8.8.8.8"}\n'); self.assertIn("solo dispositivi di casa", json.loads(c.makefile().readline())["error"]); c.close(); self.assertEqual(len(calls), 3)
+        finally:
+            hold.set(); srv.close(); s.stop.set(); th.join(20)
 
     def test_stats(self):
         s, th = self.controlled(); S = s.stats
