@@ -48,11 +48,12 @@ Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsen
 - **Ettore:** il copilota, con l'API di Ollama. Risponde sulla rete, prepara le regole e scrive il riepilogo del mattino.
 - **Riconoscimento** del tipo di dispositivo con Fingerbank, facoltativo.
 - **Controllo di sicurezza** di un dispositivo con Nuclei: falle note e password di fabbrica, facoltativo.
+- **Plugin facoltativo: app usate** da ogni dispositivo e persona ([schermata](docs/app.png)).
 - **Notifiche** sul telefono con ntfy, **Home Assistant e Alexa**, **Claude** tramite MCP, **SIEM** in ECS, CEF o syslog.
 
 Appena installato legge soltanto. Tutto ciò che modifica la rete si attiva a parte. Usa l'API ufficiale e la libreria standard di Python, senza altre dipendenze.
 
-> Versione iniziale. Installazione, app, pausa, regole, lettura di traffico, linea e sicurezza, e collegamento con Claude sono in uso su un sistema vero con OPNsense 26.7. Il resto (Ettore, tunnel Cloudflare, gruppi, modalità, quarantena, filtri, statistiche DNS, registro dei siti, riconoscimento e controllo dei dispositivi, paesi, protezione, CrowdSec, VPN, notifiche, Home Assistant) è stato provato con sistemi simulati, scritti seguendo il codice di OPNsense. Le segnalazioni sono benvenute.
+> Versione iniziale. Installazione, app, pausa, regole, lettura di traffico, linea e sicurezza, e collegamento con Claude sono in uso su un sistema vero con OPNsense 26.7. Il resto (Ettore, tunnel Cloudflare, gruppi, modalità, quarantena, filtri, statistiche DNS, registro dei siti, riconoscimento e controllo dei dispositivi, app usate, paesi, protezione, CrowdSec, VPN, notifiche, Home Assistant) è stato provato con sistemi simulati, scritti seguendo il codice di OPNsense. Le segnalazioni sono benvenute.
 
 EzyOpn è un progetto indipendente, non affiliato a OPNsense o Deciso.
 
@@ -178,6 +179,20 @@ pct exec 105 -- /usr/local/sbin/ezyopn --enable-nuclei
 [Nuclei](https://github.com/projectdiscovery/nuclei) cerca falle note e, se vuoi, password di fabbrica. Lo lanci tu dalla pagina di un dispositivo: non parte mai da solo. EzyOpn usa circa mille controlli adatti a una casa invece di tutto l'archivio, quindi bastano 200-300 MB di memoria e circa un minuto per ogni pagina web del dispositivo. Restano fuori quelli noti per bloccare gli apparecchi, quelli che inviano segnalazioni a server esterni e la porta 9100, che farebbe stampare le stampanti.
 
 Gira in un processo separato con un utente temporaneo, senza accesso a chiavi e dati di EzyOpn. Il programma si installa solo se corrisponde all'impronta scritta qui nel codice, e valgono solo i controlli firmati dal progetto. Un apparecchio vecchio può comunque bloccarsi: usalo solo su dispositivi tuoi. OPNsense non si controlla da qui. Per toglierlo: `--disable-nuclei`.
+
+### Plugin: app usate
+
+Facoltativo, per chi vuole un'analisi più approfondita: EzyOpn funziona anche senza. Mostra quali app usa ogni dispositivo o gruppo, e per quanto, riconoscendole con [ntopng](https://www.ntop.org). Nella shell del nodo Proxmox su cui girano EzyOpn e OPNsense:
+
+```bash
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins/ntopng.sh)"
+```
+
+ntopng non diventa un programma a parte: resta chiuso in un container di servizio (2 core, 2 GB di memoria, 16 GB di disco), senza un suo sito e senza password. Risponde solo a EzyOpn, tramite un piccolo agente con certificato e token propri. Nell'app lo accendi, lo spegni e lo aggiorni. Spento, non riceve traffico, non occupa memoria e cancella ciò che ha raccolto.
+
+Riceve una copia del traffico della scheda di casa di OPNsense, che non viene modificato né riavviato: se il plugin si ferma, Internet continua. Sul nodo resta un piccolo servizio, `ezyopn-mirror`, che ripristina la copia dopo un riavvio e la ferma quando il plugin è spento. Per togliere tutto aggiungi in fondo al comando ` -- remove`.
+
+La storia dura tre giorni e non va a Ettore, a Claude o al SIEM. ntopng scarica da Internet i propri elenchi di indirizzi. I tempi sono stime. Le app vengono riconosciute, non bloccate. Serve che OPNsense sia una macchina virtuale dello stesso nodo, con una scheda di rete virtuale.
 
 ### Notifiche
 

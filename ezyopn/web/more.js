@@ -163,6 +163,37 @@ Object.assign(pages, {
         act("Spegni e cancella", "stop", async () => { if (!confirm("Spegnere il registro e cancellare tutto?")) return show(); await api("/api/sites", { on: false }); await show(); }, say))),
       el("div", { class: "mute" }, "Mostra i nomi chiesti al DNS, non le pagine lette. Anche le app in sottofondo chiedono siti che nessuno ha aperto. Chi usa un DNS diverso qui non compare.")];
   },
+  async apps(who) {
+    await getCaps();
+    const home = [back("Home", "#home"), el("h1", {}, "App usate")];
+    if (!caps.apps) return [...home, el("div", { class: "card" }, el("b", {}, "Plugin facoltativo, non installato"), el("div", {}, "Riconosce le app con ntopng: quanto YouTube, quanti giochi, e chi usa una VPN o Tor. Tutto il resto di EzyOpn funziona anche senza."),
+      el("div", { class: "mute" }, "Aggiunge un container di servizio su Proxmox, con 2 GB di memoria. Poi si accende, si spegne e si aggiorna da qui. OPNsense non viene toccato."), el("div", {}, "Nella shell di Proxmox:"), el("pre", {}, 'bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins/ntopng.sh)"'))];
+    const week = span === "week", a = await api("/api/apps?" + (who ? "who=" + encodeURIComponent(who) + "&" : "") + (week ? "range=week" : "")), say = saying();
+    const i = a.plugin, busy = i?.busy;
+    if (busy || (a.on && !i?.on && !a.error)) setTimeout(() => location.hash.startsWith("#apps") && !document.querySelector("dialog, details[open]") && show(), 4000);
+    const card = el("details", { class: "card" }, el("summary", {}, el("b", {}, "Plugin"), el("small", { class: "mute" }, " " + (busy ? busy + "…" : a.error ? "non raggiungibile" : !i ? "in attesa" : i.on ? "acceso" : "spento"))), el("div", {},
+      i ? el("div", {}, info("ntopng", "", i.version || "n.d."), i.on ? info("Memoria usata", "", num(i.memory) + " MB") : null, info("Disco occupato", "", num(i.disk) + "%")) : null, i?.error ? el("div", { class: "warn" }, i.error) : null,
+      act("Aggiorna il plugin", "", async () => { await api("/api/apps/update", { ok: true }); await show(); }, say), el("div", { class: "mute" }, "Per toglierlo, nella shell di Proxmox:"), el("pre", {}, 'bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins/ntopng.sh)" -- remove')));
+    if (!a.on) return [...home, el("div", { class: "card" }, el("div", {}, busy ? busy + "…" : "Il plugin è spento: non riceve e non conserva nulla."),
+      el("div", { class: "mute" }, "Mostra quali app usa ogni persona di casa: avvisa prima di accenderlo. Lo vede chiunque abbia la password di EzyOpn. Resta qui: non va a Ettore, a Claude o al SIEM. Dura tre giorni. Quando lo spegni si ferma tutto e si cancella anche ciò che ha raccolto ntopng."),
+      act("Accendi", "main", async () => { await api("/api/apps", { on: true }); await show(); }, say), say), card];
+    const time = s => s < 60 ? "" : mins(Math.round(s / 60)), pe = a.people.find(p => p.who === who), dv = a.devices.find(d => d.who === who), five = a.apps.filter(x => x.app !== "Altro traffico").slice(0, 5), rest = a.apps.filter(x => !five.includes(x));
+    const series = five.map((x, i) => ({ name: x.app, cls: "c" + (i + 1), values: x.values })).concat(rest.length ? [{ name: "Altro", cls: "cx", values: a.times.map((_, i) => rest.reduce((n, x) => n + x.values[i], 0)) }] : []);
+    const day = t => new Date(t * 1000).toLocaleDateString("it-IT", { weekday: "short", hour: "2-digit" }), max = Math.max(1, ...a.apps.map(x => x.down + x.up));
+    const users = (title, list, label) => list.length ? [el("h2", {}, title), el("div", { class: "card list" }, ...list.map(x => el("a", { class: "row", href: "#apps/" + encodeURIComponent(x.who) }, el("div", {}, el("b", {}, label(x)), el("small", {}, x.top.map(t => [t.app, time(t.secs)].filter(Boolean).join(" ")).join(", ") || "Ancora niente")), el("div", { class: "num" }, "›"))))] : [];
+    return [who ? back("App usate", "#apps") : home[0], el("h1", {}, who ? (pe ? pe.name : dv ? distinct(dv) : "Dispositivo") : "App usate"), say,
+      a.error ? el("div", { class: "warn" }, a.error[0].toUpperCase() + a.error.slice(1) + ". Il resto di EzyOpn continua a funzionare.") : busy || !i?.on ? el("div", { class: "card mute", role: "status" }, (busy || "Il plugin si sta avviando") + "…") : null,
+      el("div", { class: "card" }, a.days > 1 ? opts([["day", "24 ore"], ["week", a.days + " giorni"]], span, v => span = v) : null,
+        a.apps.length ? plot({ kind: "stack", xs: a.times, step: a.step, stamp: week ? day : hour, total: week ? `Totale ${a.days} giorni` : "Totale 24 ore", series, show: size, label: "Traffico per app" }) : el("div", { class: "mute" }, a.seen ? "Ancora niente in questo periodo." : "I primi dati arrivano entro un paio di minuti.")),
+      a.apps.length ? el("div", { class: "card list" }, ...a.apps.map(x => el("div", { class: "row" }, el("div", { class: "grow" }, el("b", { class: "key" }, el("i", { class: five.includes(x) ? "c" + (five.indexOf(x) + 1) : "cx" }), x.app), el("small", {}, size(x.down + x.up)), el("progress", { max, value: x.down + x.up, "aria-hidden": "true" })), el("div", { class: "num" }, who ? time(x.secs) : "")))) : null,
+      ...(who ? [] : [...users("Persone e gruppi", a.people, x => x.name), ...users("Dispositivi", a.devices, distinct)]),
+      who ? null : el("details", { class: "card" }, el("summary", {}, el("b", {}, "Impostazioni")), el("div", {}, el("div", { class: "row1" }, el("div", {}, el("b", {}, "Avvisi"), el("div", { class: "mute" }, "VPN, Tor, torrent e controllo remoto")), el("button", { type: "button", role: "switch", class: "switch", "aria-checked": String(a.watch), "aria-label": "Avvisi su VPN, Tor, torrent e controllo remoto", onclick: async () => { try { await api("/api/apps", { watch: !a.watch }); await show(); } catch (x) { fail(x, say); } } })),
+        el("b", {}, "Conserva per"), el("div", { class: "opts" }, ...[[1, "1 giorno"], [3, "3 giorni"], [7, "7 giorni"]].map(([v, t]) => el("button", { type: "button", "aria-pressed": String(a.days === v), onclick: async () => { try { await api("/api/apps", { days: v }); await show(); } catch (x) { fail(x, say); } } }, t))),
+        el("b", {}, "Non registrare"), await devicePicks(a.free, v => a.free = v), act("Salva esclusi", "", async () => { await api("/api/apps", { free: a.free }); await show(); }, say),
+        act("Cancella tutto adesso", "", async () => { if (!confirm("Cancellare i dati raccolti finora?")) return show(); await api("/api/apps", { clear: true }); await show(); }, say),
+        act("Spegni e cancella", "stop", async () => { if (!confirm("Spegnere il plugin e cancellare tutto quello che ha raccolto?")) return show(); await api("/api/apps", { on: false }); await show(); }, say))),
+      who ? null : card, el("div", { class: "mute" }, "Il tempo è una stima: conta i minuti in cui un'app scambia dati, anche in sottofondo. «Altro traffico» è quello che ntopng non riconosce.")];
+  },
   async scan(mac) {
     await getCaps();
     const top = [back("Dispositivo", "#device/" + encodeURIComponent(mac || "")), el("h1", {}, "Controllo di sicurezza")];
@@ -459,6 +490,7 @@ Object.assign(pages, {
       el("a", { class: "card row1", href: "#update" }, el("div", {}, el("b", {}, "Aggiornamento di EzyOpn"), el("div", { class: "mute" }, caps.update ? "Nuova versione disponibile" : "Controlla e installa da qui")), "›"),
       el("h2", {}, "Riconoscimento dei dispositivi"), !s.finger ? off("--enable-fingerbank") : el("div", { class: "card" }, el("div", { class: "row1" }, el("b", {}, "Fingerbank"), el("div", {}, `${s.finger.known} su ${s.finger.total}`)), s.finger.error ? el("div", { class: "warn" }, "Fingerbank: " + s.finger.error) : null,
         el("div", { class: "mute" }, s.finger.heard ? `${s.finger.dhcp} riconosciuti dagli annunci DHCP, ultimo ${when(s.finger.heard)}.` : "Ancora nessun annuncio DHCP: per ora si vede solo il produttore. Arrivano quando un dispositivo si ricollega."), el("div", { class: "mute" }, "A Fingerbank vanno solo l'impronta DHCP e il produttore, mai nomi, indirizzi o MAC completi.")),
+      caps.apps ? null : el("a", { class: "card row1", href: "#apps" }, el("div", {}, el("b", {}, "Plugin: app usate"), el("div", { class: "mute" }, "Facoltativo, non installato")), "›"),
       caps.ha ? null : el("h2", {}, "Home Assistant e Alexa"), caps.ha ? null : off("--enable-ha")];
   }
 });

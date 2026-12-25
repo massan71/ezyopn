@@ -2,7 +2,7 @@ import base64, hashlib, http.client, io, json, os, re, shutil, socket, sqlite3, 
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from datetime import datetime
-from ezyopn import auth, control, dhcp, dns, fingerbank, doctor, ettore, habits, household, line, mcp, notify, protect, rules, scanner, setup, sites, speed, update, events, filterlog, inventory, traffic, watch
+from ezyopn import apps, auth, control, dhcp, dns, fingerbank, doctor, ettore, habits, household, line, mcp, notify, protect, rules, scanner, setup, sites, speed, update, events, filterlog, inventory, traffic, watch
 from ezyopn.__main__ import Service
 from ezyopn.store import Store
 from ezyopn.opnsense import Opnsense, OpnError
@@ -793,6 +793,50 @@ class EndToEnd(unittest.TestCase):
             c = socket.socket(socket.AF_UNIX); c.connect(path); c.sendall(b'{"ip": "8.8.8.8"}\n'); self.assertIn("solo dispositivi di casa", json.loads(c.makefile().readline())["error"]); c.close(); self.assertEqual(len(calls), 3)
         finally:
             hold.set(); srv.close(); s.stop.set(); th.join(20)
+
+    def test_apps(self):
+        self.assertEqual([apps.label(a) for a in ("TLS.YouTube", "WhatsAppFiles", "DNS.Google", "QUIC", "TLS.Unknown", "MDNS", "NetFlix", "", "Steam")], ["YouTube", "WhatsApp", "Google", "Altro traffico", "Altro traffico", None, "Netflix", "Altro traffico", "Steam"]); self.assertEqual((apps.sneaky("TLS.Tor"), apps.sneaky("YouTube")), ("TOR", None))
+        self.assertRaises(ValueError, apps.Plugin, {"url": "http://x", "fingerprint": "a" * 64}, "t"); self.assertRaises(ValueError, apps.Plugin, {"url": "https://x", "fingerprint": ""}, "t")
+        # l'agente vero, con ntopng e systemd simulati
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("agent", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "plugins", "ntopng-agent.py")); G = importlib.util.module_from_spec(spec); spec.loader.exec_module(G)
+        hosts, on, cmds, count, d = {}, [], [], [0], self.d + "/plugin"; os.makedirs(d + "/data/x"); G.DATA = d + "/data"
+        for a, b in ((self.cert, "cert.pem"), (self.pk, "key.pem")): shutil.copy(a, d + "/" + b)
+        with open(d + "/token", "w") as f: f.write("n" * 32)
+        def sh(*a, wait=0):
+            cmds.append(" ".join(a))
+            if "enable" in a: on.append(1)
+            if "disable" in a: on.clear()
+            return subprocess.CompletedProcess(a, 0, "active" if "is-active" in a and on else "7.0.261221-30814" if "dpkg-query" in a else "", "")
+        def packets(): count[0] += 1; return count[0]
+        G.sh, G.packets = sh, packets
+        G.ask = lambda path, **q: [{"ifid": 3, "ifname": "copia"}] if "interfaces" in path else [{"application": {"id": 1, "label": a}, "bytes_sent": u, "bytes_rcvd": x} for a, (u, x) in hosts.get(q["host"], {}).items()] if q["ifid"] == 3 else None
+        srv = G.server(("127.0.0.1", 0), d); threading.Thread(target=srv.serve_forever, daemon=True).start(); url = f"https://127.0.0.1:{srv.server_port}"; cfg = {"url": url, "fingerprint": self.fp}
+        self.assertRaises(apps.PluginError, apps.Plugin({**cfg, "fingerprint": "0" * 64}, "n" * 32).status); self.assertRaises(apps.PluginError, apps.Plugin(cfg, "x" * 32).status); self.assertEqual(cmds, [])  # certificato o token sbagliati: non parte nulla
+        with self.assertRaises(apps.PluginError): apps.Plugin(cfg, "n" * 32).call("/apps", {"ips": ["$(reboot)"]})
+        with self.assertRaises(apps.PluginError): apps.Plugin(cfg, "n" * 32).call("/altro")
+        with unittest.mock.patch.dict(os.environ, {"EZYOPN_NTOPNG_TOKEN": "n" * 32}): s, th = self.controlled(ntopng={"enabled": True, **cfg})
+        A = s.apps; settle = lambda: wait(lambda: not G.state["busy"])
+        try:
+            self.assertTrue(wait(lambda: A.info)); A.wake.wait = lambda t=None: s.stop.wait(t); self.assertEqual((A.info["on"], A.info["version"], A.view({})["on"]), (False, "7.0.261221", False)); self.assertFalse([c for c in cmds if "enable" in c])  # nasce spento
+            tv, cam = (s.store.one("SELECT ip FROM devices WHERE mac=?", (m,))["ip"] for m in (self.TV, self.CAM)); t = time.time() - 600
+            s.group_save({"name": "Casa", "macs": [self.TV, self.CAM], "daily": None, "when": None}); A.save({"on": True}); A.poll(t); self.assertTrue(settle() and on); self.assertIn("ip link set copia up", cmds)
+            hosts.update({tv: {"TLS.YouTube": (10, 5_000_000), "DNS": (5, 5)}, cam: {"Unknown": (1, 1)}}); A.poll(t); self.assertEqual(s.store.rows("SELECT * FROM apps"), [])  # la prima lettura fa da riferimento
+            hosts.update({tv: {"TLS.YouTube": (1000, 6_000_000), "DNS": (50, 50), "Tor": (9000, 9000)}, cam: {"YouTube": (500, 900_000), "Unknown": (2, 2)}}); A.poll(t + 60)
+            v = A.view({}); y = v["apps"][0]; self.assertEqual((y["app"], y["down"], y["up"], v["apps"][-1]["app"], {a["app"] for a in v["apps"]}), ("YouTube", 1_900_000, 1490, "Altro traffico", {"YouTube", "Tor", "Altro traffico"}))
+            g = A.view({"who": "g1"})["apps"][0]; self.assertEqual((g["down"], g["secs"], A.view({"who": self.TV})["apps"][0]["secs"]), (1_900_000, 60, 60))  # due dispositivi insieme: un minuto solo
+            self.assertEqual([a["message"] for a in s.alarms(None) if "Tor" in a["message"]], ["Sta usando Tor"])
+            hosts[tv] = {"YouTube": (100, 200)}; A.poll(t + 120); self.assertEqual(A.view({"who": self.TV})["apps"][0]["down"], 1_000_200)  # ntopng ha ricominciato da zero
+            self.assertNotIn("YouTube", json.dumps(mcp.Server(s).status({}))); A.save({"free": [self.TV]}); self.assertEqual(A.view({"who": self.TV})["apps"], [])
+            # indirizzo cambiato: lo ritrova dal MAC. Copia che non arriva: lo dice
+            A.plugin.name, A.plugin.mac, A.plugin.locate = "192.0.2.1", "aa", lambda m: "127.0.0.1"
+            with unittest.mock.patch.object(A.plugin, "_call", side_effect=lambda h, *a, real=A.plugin._call: real(h, *a) if h == "127.0.0.1" else (_ for _ in ()).throw(OSError("perso"))): A.plugin.status()
+            self.assertEqual(A.plugin.name, "127.0.0.1"); G.packets = lambda: 7; A.poll(t + 180); self.assertRaises(apps.PluginError, A.poll, t + 600)
+            # spento vuol dire spento: si ferma tutto e si cancella
+            A.save({"on": False}); A.poll(t + 660); self.assertTrue(settle()); self.assertEqual((s.store.rows("SELECT * FROM apps"), on, os.listdir(d + "/data")), ([], [], [])); self.assertTrue({"systemctl disable --now ntopng", "ip link set copia down", "redis-cli FLUSHALL"} <= set(cmds))
+            srv.shutdown(); srv.server_close(); self.assertRaises(apps.PluginError, A.poll); self.assertTrue(s.status()["firewall"]["connected"])  # senza plugin il resto funziona
+        finally:
+            s.stop.set(); th.join(20)
 
     def test_stats(self):
         s, th = self.controlled(); S = s.stats

@@ -19,7 +19,7 @@ HOME = "IT"  # mai bloccabile
 MODES = {"night": {"name": "Notte", "groups": [], "rules": [], "newcomers": "usual", "when": None},
          "guests": {"name": "Ospiti", "groups": [], "rules": [], "newcomers": "allow", "when": None},
          "away": {"name": "Vacanza", "groups": [], "rules": [], "newcomers": "quarantine", "when": None}}
-DEFAULTS = {"quarantine": False, "brief": "", "notify": list(KINDS), "vpn": {"gateway": "", "macs": []}, "filters": {}, "sites": {}, "domains": {"allow": [], "block": []}, "geo": {"on": [], "free": []}, "geo_trial": None, "protect": {}, "habits": {}, "mute": [], "modes": MODES,
+DEFAULTS = {"quarantine": False, "brief": "", "notify": list(KINDS), "vpn": {"gateway": "", "macs": []}, "filters": {}, "sites": {}, "apps": {}, "domains": {"allow": [], "block": []}, "geo": {"on": [], "free": []}, "geo_trial": None, "protect": {}, "habits": {}, "mute": [], "modes": MODES,
             "mode": None, "mode_until": None, "mode_skip": None}
 
 
@@ -115,6 +115,7 @@ class Household:
         self.change(modes=s)
         self.store.write("DELETE FROM members WHERE gid=?", (gid,))
         self.store.write("DELETE FROM active WHERE who=?", (f"g{gid}",))
+        self.store.write("DELETE FROM apps WHERE who=?", (f"g{gid}",))
         return self.store.write("DELETE FROM groups WHERE id=?", (gid,))
 
     def group(self, gid):

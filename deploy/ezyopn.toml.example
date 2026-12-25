@@ -76,3 +76,9 @@ enabled = false
 
 [nuclei]                       # controllo dei dispositivi: attiva con "ezyopn --enable-nuclei"
 enabled = false
+
+[ntopng]                       # plugin delle app usate, facoltativo: lo compila plugins/ntopng.sh
+enabled = false
+url = ""
+fingerprint = ""
+mac = ""

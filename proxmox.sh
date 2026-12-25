@@ -103,4 +103,9 @@ if [ -n "$AUTO" ]; then
   exit
 fi
 pct exec "$ID" -- /usr/local/sbin/ezyopn --setup || true
+echo
+echo "Plugin facoltativo: quali app usa ogni dispositivo. Usa un container di servizio con 2 GB di memoria."
+echo "Se non ti interessa premi Invio: EzyOpn funziona ugualmente e puoi aggiungerlo quando vuoi."
+read -rp "Installo anche questo plugin? (s/N): " MORE
+case "$MORE" in s|S|si|SI|sì) bash -c "$(curl -fsSL "https://raw.githubusercontent.com/$REPO/$BRANCH_SRC/plugins/ntopng.sh")" || echo "Plugin non installato. EzyOpn funziona comunque." ;; esac
 echo "Container $ID. Per rifare la configurazione: pct exec $ID -- /usr/local/sbin/ezyopn --setup"

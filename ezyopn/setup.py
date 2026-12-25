@@ -1,5 +1,5 @@
 """Configurazione guidata: fa le domande, prova OPNsense e scrive i file."""
-import getpass, hashlib, json, os, re, secrets, shutil, socket, ssl, subprocess, time, tomllib, urllib.request
+import getpass, hashlib, json, os, re, secrets, shutil, socket, ssl, subprocess, sys, time, tomllib, urllib.request
 from urllib.parse import urlsplit
 from . import auth
 from .opnsense import Opnsense, OpnError
@@ -119,7 +119,7 @@ def run(config):
 EXTRA = {"control": '\n[control]\nenabled = false\nwan = "wan"\ntimezone = "Europe/Rome"\n',
          "ai": '\n[ai]\nenabled = false\nurl = ""\nmodel = ""\n',
          "notify": '\n[notify]\nenabled = false\nurl = "https://ntfy.sh"\ntopic = ""\nprivate = false\nwebhook = ""\napp_url = ""\n',
-         "ha": '\n[ha]\nenabled = false\n', "mcp": '\n[mcp]\nenabled = false\n', "fingerbank": '\n[fingerbank]\nenabled = false\n', "nuclei": '\n[nuclei]\nenabled = false\n',
+         "ha": '\n[ha]\nenabled = false\n', "mcp": '\n[mcp]\nenabled = false\n', "fingerbank": '\n[fingerbank]\nenabled = false\n', "nuclei": '\n[nuclei]\nenabled = false\n', "ntopng": '\n[ntopng]\nenabled = false\nurl = ""\nfingerprint = ""\nmac = ""\n',
          "access": '\n[access]\nenabled = false\nport = 8788\nteam = ""\naud = ""\nemails = []\n'}
 
 
@@ -410,6 +410,34 @@ def disable_nuclei(config):
     shutil.rmtree(os.path.dirname(scanner.BIN), ignore_errors=True)
     if c.get("nuclei", {}).get("enabled"): _store(config, text, "nuclei", {"enabled": False})
     print("Fatto: Nuclei è stato tolto.")
+
+
+def enable_ntopng(config):
+    """Collega il plugin: indirizzo, impronta, MAC e token arrivano in JSON dallo script di installazione."""
+    from .apps import Plugin, PluginError
+    text, c = _load(config)
+    if sys.stdin.isatty():
+        return print("""
+Il plugin delle app usate è facoltativo. Si installa dalla shell del nodo Proxmox, e si collega da solo:
+
+  bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins/ntopng.sh)"
+""")
+    try:
+        x = json.load(sys.stdin)
+        set_secrets("", {"K": x["token"]})
+        Plugin(x, x["token"]).status()
+    except (PluginError, ValueError, KeyError) as e: raise SystemExit(f"Il plugin non è utilizzabile: {e}")
+    _store(config, text, "ntopng", {"enabled": True, "url": x["url"], "fingerprint": x["fingerprint"], "mac": x.get("mac", "")}, {"EZYOPN_NTOPNG_TOKEN": x["token"]})
+    print("Plugin collegato a EzyOpn.")
+
+
+def disable_ntopng(config):
+    from .store import Store
+    text, c = _load(config)
+    if not c.get("ntopng", {}).get("enabled"): return print("Il plugin non è collegato.")
+    _store(config, text, "ntopng", {"enabled": False})
+    Store(c["database"]).write("DELETE FROM apps")
+    print("Plugin scollegato e dati sulle app cancellati.")
 
 
 def enable_ha(config):
