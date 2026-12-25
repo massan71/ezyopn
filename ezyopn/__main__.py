@@ -1,7 +1,7 @@
 import argparse, getpass, hashlib, json, logging, os, queue, signal, socket, ssl, sys, threading, time, tomllib
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from . import api, auth, control, dns, ettore, events, filterlog, household, inventory, line, mcp, notify, rules, speed, traffic, watch
+from . import api, auth, control, dns, ettore, events, filterlog, household, inventory, line, mcp, notify, rules, speed, traffic, update, watch
 from .opnsense import Opnsense, OpnError
 from .siem import Sender
 from .store import Store
@@ -40,19 +40,20 @@ class Service:
         x = cfg.get("line", {})
         self.line = line.Line(x, self.store, self.stop, self.line_changed) if x.get("enabled", True) else None
         self.traffic = traffic.Traffic(self) if cfg.get("traffic", {}).get("enabled", True) else None
+        self.updates = update.Updates()
         self.watch, self.speed = watch.Watch(self), speed.Speed(self.store, self.stop)
         reads = {"/api/status": lambda q: self.status(), "/api/home": self.home, "/api/devices": self.devices,
                  "/api/device": self.device, "/api/alarms": self.alarms}
         writes = {"/api/alarm": self.handle_alarm, "/api/device": self.rename, "/api/rule/preview": self.preview, "/api/ask": self.ask}
         reads |= {"/api/caps": self.caps, "/api/rules": self.rules_page, "/api/people": self.people, "/api/settings": self.settings, "/api/filters": lambda q: self.filters.view() if self.filters else self.need(),
                   "/api/traffic": lambda q: self.traffic.day(q.get("mac")) if self.traffic else None, "/api/line": lambda q: {**(self.line.view() if self.line else {"off": True}), "test": self.speed.view()},
-                  "/api/security": lambda q: self.watch.security(), "/api/vpn": self.vpn, "/api/countries": self.countries, "/api/proposals": self.proposals}
+                  "/api/security": lambda q: self.watch.security(), "/api/vpn": self.vpn, "/api/countries": self.countries, "/api/update": lambda q: self.updates.view(q.get("now") == "1"), "/api/proposals": self.proposals}
         guard = {"/api/hold": lambda b: self.need().hold(str(b["mac"]), b["mode"], int(b["minutes"]) if b.get("minutes") else None),
                  "/api/rule/add": lambda b: self.need().add(b["spec"]), "/api/rule/confirm": lambda b: self.need().confirm(b["id"]),
                  "/api/rule/toggle": lambda b: self.need().toggle(b["id"], b["on"] is True), "/api/rule/delete": lambda b: self.need().delete(b["id"])}
         guard |= {"/api/group/save": self.group_save, "/api/group/delete": self.group_delete, "/api/group/pause": self.group_pause, "/api/group/extra": self.group_extra,
                   "/api/mode": self.mode_set, "/api/mode/save": self.mode_save, "/api/settings": self.settings_save, "/api/filters": lambda b: self.need() and self.filters.save(b),
-                  "/api/vpn": self.vpn_save, "/api/countries": self.countries_save, "/api/countries/confirm": self.countries_end, "/api/accept": self.accept, "/api/proposal": self.decide}
+                  "/api/vpn": self.vpn_save, "/api/countries": self.countries_save, "/api/update": self.update_start, "/api/countries/confirm": self.countries_end, "/api/accept": self.accept, "/api/proposal": self.decide}
         writes |= guard | {"/api/notify/test": self.notify_test, "/api/speed": lambda b: self.speed.start()}
         c = cfg.get("control", {})
         self.control = control.Control(c, self.fw, self.store, self.world, self.audit, self.house) if c.get("enabled") else None
@@ -113,7 +114,7 @@ class Service:
         c = self.control
         return {"control": bool(c), "control_error": c.error if c and not c.ready else None, "ai": self.ettore.model if self.ettore else None,
                 "ai_cloud": bool(self.ettore and self.ettore.cloud), "nets": c.nets() if c and c.ready else {},
-                "proposals": self.store.one("SELECT COUNT(*) n FROM proposals WHERE state='in attesa' AND ts>?", (time.time() - 86400,))["n"], "traffic": bool(self.traffic), "line": bool(self.line),
+                "proposals": self.store.one("SELECT COUNT(*) n FROM proposals WHERE state='in attesa' AND ts>?", (time.time() - 86400,))["n"], "update": self.updates.available(), "traffic": bool(self.traffic), "line": bool(self.line),
                 "notify": bool(self.notify.sinks), "ha": bool(self.cfg.get("ha", {}).get("enabled")), "mcp": bool(self.cfg.get("mcp", {}).get("enabled"))}
 
     def rules_page(self, q):
@@ -216,6 +217,11 @@ class Service:
                 raise
         self.audit(f"VPN: {len(macs)} dispositivi tramite {g}" if macs else "VPN: nessun dispositivo", "app")
         return self.vpn(None)
+
+    def update_start(self, b):
+        self.updates.start()
+        self.audit("Aggiornamento di EzyOpn richiesto", "app")
+        return {"ok": True}
 
     # --- blocco per paese
     def countries(self, q):

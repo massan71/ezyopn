@@ -12,6 +12,9 @@ install -d -m 0755 /opt/ezyopn/ezyopn
 install -m 0644 ezyopn/*.py /opt/ezyopn/ezyopn/
 install -d -m 0755 /opt/ezyopn/ezyopn/web
 install -m 0644 ezyopn/web/* /opt/ezyopn/ezyopn/web/
+# GitHub scrive la versione negli archivi; da una copia git la chiediamo a git
+if grep -Eq '^[0-9a-f]{40}$' REVISION; then install -m 0644 REVISION /opt/ezyopn/REVISION
+else git rev-parse HEAD > /opt/ezyopn/REVISION 2>/dev/null || rm -f /opt/ezyopn/REVISION; fi
 install -d -m 0750 -g ezyopn /etc/ezyopn
 [ -e /etc/ezyopn/ezyopn.toml ] || install -m 0640 -g ezyopn deploy/ezyopn.toml.example /etc/ezyopn/ezyopn.toml
 if [ ! -e /etc/ezyopn/secrets.env ]; then
@@ -31,5 +34,8 @@ W
 chmod 0755 /usr/local/sbin/ezyopn
 install -m 0644 deploy/ezyopn.service /etc/systemd/system/ezyopn.service
 install -m 0644 deploy/ezyopn-tunnel.service /etc/systemd/system/ezyopn-tunnel.service
+install -m 0755 deploy/ezyopn-update.py /usr/local/sbin/ezyopn-update
+install -m 0644 deploy/ezyopn-update.service deploy/ezyopn-update.path /etc/systemd/system/
 systemctl daemon-reload
+systemctl enable --now ezyopn-update.path >/dev/null 2>&1 || echo "Attenzione: l'aggiornamento dall'app non è attivo."
 if systemctl is-active --quiet ezyopn; then systemctl restart ezyopn; echo "EzyOpn aggiornato."; else echo "Installato. Ora esegui: ezyopn --setup"; fi

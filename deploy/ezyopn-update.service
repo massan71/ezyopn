@@ -1,0 +1,7 @@
+[Unit]
+Description=Aggiornamento di EzyOpn richiesto dall'app
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ezyopn-update
+TimeoutStartSec=900

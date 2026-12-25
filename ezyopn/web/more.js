@@ -43,6 +43,22 @@ function slots(macs) {
   for (const m of macs) if (!colours.has(m)) colours.set(m, [1, 2, 3, 4, 5].find(n => ![...colours.values()].includes(n)));
   return colours;
 }
+// Durante il riavvio l'app non risponde: si riprova finché torna, poi si ricarica con il codice nuovo.
+let following = false;
+async function follow() {
+  if (following) return; following = true;
+  for (let lost = 0; lost < 90; lost++) {
+    await new Promise(r => setTimeout(r, 2000));
+    try {
+      const u = await api("/api/update");
+      if (!u.busy) { if (u.last?.step === "done") { location.hash = "update"; return location.reload(); } break; }
+      const t = view.querySelector("[role=status] b"); if (t && location.hash.startsWith("#update")) t.textContent = u.last.text;
+      lost = 0;
+    } catch (x) { if (x instanceof NeedLogin) break; }
+  }
+  following = false;
+  if (location.hash.startsWith("#update")) show();
+}
 const nice = v => { const p = 10 ** Math.floor(Math.log10(Math.max(v, 1))); return [1, 1.5, 2, 3, 4, 5, 6, 8, 10].map(k => k * p).find(k => k >= v); };
 
 // Linee o barre impilate. Toccando il grafico, o con le frecce, la riga sopra mostra i valori di quel momento.
@@ -251,6 +267,19 @@ Object.assign(pages, {
         el("li", {}, "Sul Mac consenti a Claude l'accesso in Impostazioni di Sistema, Privacy e sicurezza, Rete locale."), el("li", {}, "Chiudi del tutto Claude e riaprilo."))),
       el("details", { class: "card" }, el("summary", {}, el("b", {}, "Cosa può fare")), el("ul", {}, ...c.tools.map(t => el("li", {}, t.about))))];
   },
+  async update(now) {
+    const u = await api("/api/update" + (now ? "?now=1" : "")), say = saying(), l = u.last;
+    if (u.busy) { follow(); return [back("Home", "#home"), el("h1", {}, "Aggiornamento"), el("div", { class: "card", role: "status" }, el("b", {}, l.text), el("div", { class: "mute" }, "Dura circa un minuto. L'app si riavvia e torna da sola: puoi lasciare aperta questa pagina."))]; }
+    return [back("Impostazioni", "#settings"), el("h1", {}, "Aggiornamento"),
+      l?.step === "failed" ? el("div", { class: "warn" }, l.text) : null, l?.step === "done" && !u.available ? el("div", { class: "card pale" }, `Aggiornato ${when(l.ts)}.`) : null,
+      el("div", { class: "card" }, el("b", {}, u.error ? "Non riesco a controllare su GitHub" : u.available ? "C'è una nuova versione" : "Hai l'ultima versione"),
+        el("div", { class: "mute" }, u.error || `Installata ${u.revision || "non nota"}` + (u.available ? `, disponibile ${u.latest}` : "")),
+        u.news.length ? el("ul", {}, ...u.news.map(t => el("li", {}, t))) : null, say,
+        !u.ready ? el("div", { class: "mute" }, "Per attivare l'aggiornamento da qui, aggiorna una volta dalla shell di Proxmox.")
+          : u.available ? act("Aggiorna adesso", "main", async () => { await api("/api/update", { ok: true }); await show(); }, say) : null,
+        el("a", { href: "#update/now" }, "Controlla di nuovo")),
+      el("div", { class: "mute" }, "Impostazioni, regole e nomi restano. Se la nuova versione non risponde, torna da sola quella di prima. Le regole già scritte in OPNsense continuano a valere durante il riavvio.")];
+  },
   async settings() {
     const [s] = await Promise.all([api("/api/settings"), getCaps()]), say = saying();
     const save = async b => { try { await api("/api/settings", b); show(); } catch (x) { fail(x, say); } };
@@ -262,6 +291,7 @@ Object.assign(pages, {
       el("h2", {}, "Notifiche"),
       caps.notify ? el("div", { class: "card list" }, ...s.kinds.map(k => el("div", { class: "row" }, el("div", {}, el("b", {}, kinds[k])), sw(s.notify.includes(k), kinds[k], () => save({ notify: s.notify.includes(k) ? s.notify.filter(x => x !== k) : [...s.notify, k] })))),
         el("div", { class: "row" }, el("div", {}, el("b", {}, "Prova"), el("small", {}, ntfy?.error ? "Ultimo invio non riuscito: " + ntfy.error : "Manda un avviso adesso")), act("Invia", "", async () => { await api("/api/notify/test", { ok: true }); show(); }, say))) : off("--enable-notify"),
+      el("a", { class: "card row1", href: "#update" }, el("div", {}, el("b", {}, "Aggiornamento di EzyOpn"), el("div", { class: "mute" }, caps.update ? "Nuova versione disponibile" : "Controlla e installa da qui")), "›"),
       caps.ha ? null : el("h2", {}, "Home Assistant e Alexa"), caps.ha ? null : off("--enable-ha")];
   }
 });

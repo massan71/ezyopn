@@ -1,8 +1,8 @@
-import base64, hashlib, http.client, json, os, re, socket, sqlite3, ssl, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.request
+import base64, hashlib, http.client, io, json, os, re, shutil, socket, sqlite3, ssl, subprocess, sys, tarfile, tempfile, threading, time, unittest, urllib.error, urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from datetime import datetime
-from ezyopn import auth, control, dns, doctor, ettore, household, line, mcp, notify, rules, setup, speed, events, filterlog, inventory, traffic, watch
+from ezyopn import auth, control, dns, doctor, ettore, household, line, mcp, notify, rules, setup, speed, update, events, filterlog, inventory, traffic, watch
 from ezyopn.__main__ import Service
 from ezyopn.store import Store
 from ezyopn.opnsense import Opnsense, OpnError
@@ -635,6 +635,39 @@ class EndToEnd(unittest.TestCase):
             s.countries_save({"on": ["RU"]}); c.remove_all(); self.assertEqual((self.rules, self.aliases), ({}, {}))
         finally:
             s.stop.set(); th.join(20)
+
+    def test_updates(self):
+        import importlib.util
+        d = self.d; A, B = "a" * 40, "b" * 40
+        with open(d + "/REVISION", "w") as f: f.write(A + "\n")
+        commits = [{"sha": B, "commit": {"message": "Nuova cosa\n\ndettagli"}}]
+        u = update.Updates(lambda p: {"commits": commits} if p == f"/compare/{A}...main" else 1 / 0, d + "/req", d + "/state", d + "/unit", d)
+        v = u.view(); self.assertEqual((v["available"], v["news"], v["ready"], v["busy"]), (True, ["Nuova cosa"], False, False))
+        with self.assertRaises(rules.RuleError): u.start()
+        open(d + "/unit", "w").close(); u.start(); self.assertTrue(u.view()["busy"])
+        with self.assertRaises(rules.RuleError): u.start()
+        # il servizio che installa, con sistema simulato
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        sp = importlib.util.spec_from_file_location("upd", root + "/deploy/ezyopn-update.py"); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
+        from unittest import mock
+        app = d + "/app"; m.APP, m.REQUEST, m.STATE = app, d + "/req", d + "/state"
+        def pack(code="x = 1", install=f"echo nuova > {app}/v"):
+            shutil.rmtree(app, ignore_errors=True); shutil.rmtree(app + ".prima", ignore_errors=True); os.mkdir(app); open(app + "/v", "w").write("vecchia\n")
+            b = io.BytesIO()
+            with tarfile.open(fileobj=b, mode="w:gz") as t:
+                for n, c in (("install.sh", install), ("ezyopn/__main__.py", code), ("ezyopn/web/index.html", "EzyOpn")):
+                    i = tarfile.TarInfo(f"ezyopn-{B}/{n}"); i.size = len(c); t.addfile(i, io.BytesIO(c.encode()))
+            return lambda url, limit: json.dumps({"sha": B}).encode() if url.startswith("https://api.github.com/repos/massan71/ezyopn/") else b.getvalue()
+        def go(get, health):
+            with mock.patch.object(m, "get", get), mock.patch.object(m, "healthy", mock.Mock(side_effect=health)), mock.patch("builtins.print"), mock.patch.object(m.subprocess, "run", wraps=subprocess.run) as run:
+                run.side_effect = lambda a, **k: subprocess.CompletedProcess(a, 0) if a[0] == "systemctl" else mock.DEFAULT
+                m.main()
+            return u.progress()["step"], open(app + "/v").read().strip()
+        self.assertEqual(go(pack(), [True]), ("done", "nuova")); self.assertFalse(os.path.exists(d + "/req")); self.assertFalse(u.view()["busy"])
+        self.assertEqual(go(pack(), [False, True]), ("failed", "vecchia"))  # non risponde: torna la versione di prima
+        self.assertEqual(go(pack(install=f"echo rotta > {app}/v; exit 3"), [True]), ("failed", "vecchia"))
+        self.assertEqual(go(pack(code="def ("), []), ("failed", "vecchia"))  # codice rotto: non si installa nemmeno
+        self.assertEqual(go(lambda *a: b"{}", []), ("failed", "vecchia"))
 
     def test_speed(self):
         from http.server import ThreadingHTTPServer

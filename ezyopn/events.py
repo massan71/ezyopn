@@ -2,7 +2,7 @@
 import json
 from datetime import datetime, timezone
 
-VERSION = "0.5"
+VERSION = "0.6"
 SEV = {"new_device": 5, "blocks": 5, "upload": 7, "line": 4, "firewall_down": 6}
 
 

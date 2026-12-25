@@ -170,7 +170,9 @@ Stampa i comandi per Claude Code e per l'app Claude sul computer, che si collega
 
 ## Comandi
 
-Aggiornare, dal nodo Proxmox (105 è l'ID del container). Configurazione e dati restano:
+Aggiornare: nell'app, Impostazioni, «Aggiornamento di EzyOpn». Se la nuova versione non risponde, torna da sola quella di prima. L'app può solo chiedere: installa un servizio separato, sempre e solo da questo repository.
+
+In alternativa, dal nodo Proxmox (105 è l'ID del container). Configurazione e dati restano:
 
 ```bash
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/proxmox.sh)" -- update 105

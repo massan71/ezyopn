@@ -87,6 +87,7 @@ const pages = {
       !f.connected && el("div", { class: "warn", role: "status" }, f.last_sync ? `OPNsense non risponde. Dati fermi a ${when(f.last_sync)}.` : "OPNsense non ha ancora risposto. Controlla indirizzo, impronta e chiave."),
       l?.down ? el("a", { class: "warn", href: "#line" }, "Internet non funziona. Vedi da quando") : null,
       caps.proposals ? el("a", { class: "card pale row1", href: "#proposals" }, el("b", {}, caps.proposals === 1 ? "Una proposta di Claude da approvare" : `${caps.proposals} proposte di Claude da approvare`), "›") : null,
+      caps.update ? el("a", { class: "card pale row1", href: "#update" }, el("b", {}, "È pronta una nuova versione di EzyOpn"), "›") : null,
       h.brief ? el("details", { class: "card" }, el("summary", {}, el("b", {}, "Riepilogo di oggi"), h.brief.text ? el("div", { class: "says" }, h.brief.text) : null), el("ul", {}, ...JSON.parse(h.brief.facts).map(x => el("li", {}, x)))) : null,
       el("div", { class: "card dark" }, el("div", { class: "two" },
         el("div", {}, el("div", { class: "mute" }, t ? "Scaricati, 24 ore" : "Collegamenti bloccati, 24 ore"), el("div", { class: "big" }, t ? size(t.down) : num(tot))),
@@ -319,6 +320,6 @@ async function show(jump) {
   } catch (x) { if (mine === run) fail(x); }
 }
 addEventListener("hashchange", () => show(true));
-const refresh = () => { if (!document.hidden && !nav.hidden && !/^#(rule$|ettore|group|mode\/|vpn|countries)/.test(location.hash) && !document.querySelector("dialog, button:disabled, details[open]") && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName)) show(); };
+const refresh = () => { if (!document.hidden && !nav.hidden && !/^#(rule$|ettore|group|mode\/|vpn|countries|update)/.test(location.hash) && !document.querySelector("dialog, button:disabled, details[open]") && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName)) show(); };
 setInterval(refresh, 30000);
 document.addEventListener("visibilitychange", refresh);
