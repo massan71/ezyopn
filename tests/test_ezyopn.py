@@ -74,8 +74,10 @@ class EndToEnd(unittest.TestCase):
         self.posts, self.aliases, self.rules, self.refuse, self.deny = [], {}, {}, False, False
         self.dnsbl, self.states, self.stats, self.forbid, self.forwards, self.incoming, self.geo, self.pending = {}, [], {}, (), [], [], 1000, "Click to check for updates."
 
+        self.slow, self.fetch = 0, []
         self.ids, self.sets, self.alerts = {"enabled": "0", "mode": "netmap", "interfaces": "wan"}, {f: "0" for f in protect.RULESETS + ["emerging-games.rules"]}, []
         def ids(p, b):  # come IDS/Api: impostazioni, gruppi di regole, servizio
+            if p[-1] == "update_rules" and self.fetch: return {"status": self.fetch.pop(0)}
             if p[-1] == "set": self.ids.update(b["ids"]["general"]); return {"result": "saved"}
             if "toggle_ruleset" in p:
                 fs = p[-2].split(","); [self.sets.__setitem__(f, p[-1]) for f in fs if f in self.sets]; return {"status": p[-1] if all(f in self.sets for f in fs) else "error"}
@@ -89,7 +91,7 @@ class EndToEnd(unittest.TestCase):
                     {"name": "fw", "versions": ["OPNsense 26.7.1-amd64"], "updates": me.pending} if "system_information" in s.path else {"status": "ok", "stats": me.stats} if "rule_stats" in s.path else \
                     {"rule": {"gateway": {"": {"value": "none", "selected": 1}, "WAN_GW": {"value": "WAN_GW - 198.51.100.1", "selected": 0}, "VPN_GW": {"value": "VPN_GW - 10.9.0.1", "selected": 0}}}} if s.path.endswith("filter/get_rule") else \
                     {"alias": {"geoip": {"url": "https://x/?license_key=SEGRETA", "usages": 0, "address_count": me.geo, "timestamp": "2026-12-22T10:00:00"}}} if "get_geo" in s.path else {"ids": {"general": {"enabled": me.ids["enabled"], "mode": {k: {"value": k, "selected": int(k == me.ids["mode"])} for k in ("pcap", "netmap", "divert")}, "interfaces": {k: {"value": k, "selected": int(k in me.ids["interfaces"].split(","))} for k in ("wan", "lan", "opt1")}}}} if "ids/settings/get" in s.path else \
-                    {"rows": [{"filename": k, "enabled": v} for k, v in me.sets.items()]} if "list_rulesets" in s.path else {"status": "running" if me.ids["enabled"] == "1" else "stopped"} if "ids/service" in s.path else \
+                    {"rows": [{"filename": k, "enabled": v} for k, v in me.sets.items()]} if "list_rulesets" in s.path else {"status": "running" if me.ids["enabled"] == "1" and me.slow <= 0 else "stopped", "left": setattr(me, "slow", me.slow - 1)} if "ids/service" in s.path else \
                     {"rows": [{**a, "current_items": "1200"} for a in me.aliases.values()]} if "alias/search_item" in s.path else {"rows": []} if "search_dnsbl" in s.path else {"rows": me.forwards} if "d_nat" in s.path else {"rows": me.incoming} if "interface=wan" in s.path else {"interfaces": {"items": [{"value": "wan", "label": "WAN"}, {"value": "lan", "label": "LAN"}, {"value": "opt1", "label": "IoT"}]}} if "interface_list" in s.path else \
                     {"rows": [{"uuid": k} for k in me.rules]} if "search_rule" in s.path else {"rows": LEASES} if "leases" in s.path else me.arp if "get_arp" in s.path else {"uptime": "1 giorno", "memory": {"total": "100", "used": 40}}
                 b = json.dumps(data).encode()
@@ -625,7 +627,7 @@ class EndToEnd(unittest.TestCase):
             self.assertIn("CVE-2021-44228", protect.classify("X CVE_2021_44228 y")[1])
             # elenchi: un errore non lascia residui, poi si accendono e si spengono
             base = (len(self.rules), len(self.aliases)); self.refuse = True; P.save({"lists": True})
-            self.assertTrue(wait(lambda: P.errors.get("lists"))); self.assertEqual((len(self.rules), len(self.aliases)), base); self.refuse = False; P.wake.set()
+            self.assertTrue(wait(lambda: P.errors.get("lists"))); self.assertEqual((len(self.rules), len(self.aliases)), base); self.refuse = False; P.save({"lists": True})
             self.assertTrue(wait(lambda: len(P.view()["feeds"]) == 4 and not P.busy)); self.assertEqual(P.errors, {})
             a = self.by_name("_bad_drop"); self.assertEqual((a["type"], a["content"].count("https://"), a["updatefreq"], P.view()["feeds"][0]["count"]), ("urltable", 2, "0.5", 1200))
             a = self.by_name("_bad_rp"); self.assertEqual((a["type"], a["content"]), ("urljson", protect.REDPILL))
@@ -645,7 +647,11 @@ class EndToEnd(unittest.TestCase):
             for i in range(120): P.guard.see(self.CAM, "192.168.1.42", 1000 + i)
             self.assertIn("120 porte", P.guard.suspects()[-1][2]); P.save({"free": [self.CAM]}); P.behave(); self.assertIsNone(s.device({"mac": self.CAM})["hold"]); P.save({"free": []})
             # Suricata: solo avvisi, lato di casa, poi torna com'era
-            P.save({"ids": True}); self.assertTrue(wait(lambda: s.store.meta("ids_ready") and not P.busy))
+            # non parte: errore chiaro, nessun riavvio continuo, e spegnendo torna com'era
+            P.patience, self.slow = 0.5, 999; P.save({"ids": True}); self.assertTrue(wait(lambda: P.errors.get("ids"))); n = len(self.posts); P.tick(); self.assertFalse([p for p, _ in self.posts[n:] if "/ids/" in p]); self.assertIn("non è partito", P.errors["ids"])
+            P.save({"ids": False}); self.assertTrue(wait(lambda: not s.store.meta("ids_made"))); self.assertEqual((self.ids["enabled"], self.ids["mode"], set(self.sets.values())), ("0", "netmap", {"0"}))
+            P.patience, self.slow, self.fetch = 5, 3, ["", "Error (99)"]  # lento a scaricare e a partire
+            P.save({"ids": True}); self.assertTrue(wait(lambda: s.store.meta("ids_ready") and not P.busy)); self.assertEqual((P.errors, self.fetch), ({}, []))
             self.assertEqual(self.ids, {"enabled": "1", "mode": "pcap", "interfaces": "lan,opt1"}); self.assertEqual((self.sets["emerging-malware.rules"], self.sets["emerging-games.rules"]), ("1", "0"))
             ts = lambda d: datetime.fromtimestamp(time.time() + d, s.tz).strftime("%Y-%m-%dT%H:%M:%S.%f%z")
             self.alerts = [{"timestamp": ts(5), "alert": "ET MALWARE Prova CnC", "src_ip": "192.168.1.42", "dest_ip": "151.101.1.1"}, {"timestamp": ts(4), "alert": "ET EXPLOIT X CVE-2024-1234", "src_ip": "151.101.2.2", "dest_ip": "192.168.1.51"}, {"timestamp": ts(-9000), "alert": "vecchio"}]

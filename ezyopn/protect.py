@@ -97,6 +97,7 @@ class Protect(threading.Thread):
         self.svc, self.store, self.fw, self.guard = svc, svc.store, svc.fw, Guard()
         self.redpill = RedPill()
         self.wake, self.busy, self.errors, self.lock = threading.Event(), None, {}, threading.Lock()
+        self.step, self.again, self.patience = "", {}, 240  # secondi concessi a Suricata per partire
 
     def settings(self): return {"lists": False, "behave": False, "pause": False, "ids": False, "free": [], **self.svc.house.settings()["protect"]}
 
@@ -136,6 +137,7 @@ class Protect(threading.Thread):
 
     # --- Suricata, solo avvisi
     def ids_on(self):
+        self.step = "Leggo le impostazioni di Suricata"
         g = self.fw.ids()
         if g["enabled"] and not self.store.meta("ids_made"):  # lo usa gia' la persona: si leggono solo gli avvisi
             self.store.set_meta("ids_made", {"own": True})
@@ -145,12 +147,23 @@ class Protect(threading.Thread):
         if made["own"]: return
         sets = [r for r in RULESETS if r in self.fw.rulesets()]
         if not sets: raise OpnError("OPNsense non elenca le regole di Suricata")
+        self.step = f"Scelgo {len(sets)} gruppi di regole"
         self.fw.save(f"/api/ids/settings/toggle_ruleset/{','.join(sets)}/1", {}, ok=("1",))
         nets = ",".join(self.svc.control.nets())  # dal lato di casa si vede quale dispositivo e'
         self.fw.save("/api/ids/settings/set", {"ids": {"general": {"enabled": "1", "mode": "pcap", "interfaces": nets}}})
-        self.fw.save("/api/ids/service/update_rules", {}, ok=None, timeout=600)
+        self.step = "OPNsense scarica le regole, può servire qualche minuto"
+        for i in range(5):  # OPNsense smette di aspettare dopo due minuti, ma lo scaricamento continua: "99" vuol dire ancora in corso
+            got = str(self.fw.save("/api/ids/service/update_rules", {}, ok=None, timeout=600).get("status") or "").strip()
+            if got and "99" not in got: break
+            if self.svc.stop.wait(self.patience / 8): raise OpnError("interrotto")
+        log.info("suricata, regole: %s", got or "nessuna risposta")
+        self.step = "Avvio Suricata"
         self._restart()
-        if not self.fw.ids_running(): raise OpnError("Suricata non è partito: guarda Services, Intrusion Detection, Log File")
+        self.step = "Aspetto che Suricata carichi le regole"
+        end = time.monotonic() + self.patience
+        while not self.fw.ids_running():  # con molte regole impiega anche un minuto
+            if time.monotonic() > end: raise OpnError("Suricata non è partito. In OPNsense guarda Services, Intrusion Detection, Log File" + (f" (regole: {got[:80]})" if got not in ("", "OK") else ""))
+            if self.svc.stop.wait(min(5, self.patience / 10)): raise OpnError("interrotto")
 
     def _restart(self):
         got = str(self.fw.save("/api/ids/service/reconfigure", {}, ok=None, timeout=300).get("status", "")).strip()
@@ -166,6 +179,9 @@ class Protect(threading.Thread):
         self.store.set_meta("ids_made", None)
 
     def alerts(self):
+        with self.lock: self._alerts()  # due letture insieme conterebbero doppio
+
+    def _alerts(self):
         """Legge gli avvisi nuovi, dal piu' recente."""
         last, top = self.store.meta("ids_last") or time.time() - 3600, 0
         for r in self.fw.ids_alerts():
@@ -186,8 +202,9 @@ class Protect(threading.Thread):
             s, c = self.settings(), self.svc.control
             want = {"lists": s["lists"], "ids": s["ids"]}
             have = {"lists": bool(self.store.meta("feeds_made")), "ids": bool(self.store.meta("ids_ready"))}
+            if not want["ids"] and self.store.meta("ids_made"): have["ids"] = True  # acceso solo a meta': va comunque riportato com'era
             for part in want:
-                if want[part] == have[part] and not self.errors.get(part): continue
+                if want[part] == have[part] or time.time() < self.again.get(part, 0): continue
                 self.busy = part
                 try:
                     if part == "lists": c.feeds(want[part], FEEDS, MORE)
@@ -202,7 +219,8 @@ class Protect(threading.Thread):
                 except OpnError as e:
                     if str(e) != self.errors.get(part): log.warning("%s: %s", part, e)
                     self.errors[part] = str(e)
-                finally: self.busy = None
+                    self.again[part] = time.time() + 1800  # riavviarlo ogni minuto farebbe solo danni
+                finally: self.busy, self.step = None, ""
 
     def tick(self):
         c = self.svc.control
@@ -242,7 +260,9 @@ class Protect(threading.Thread):
         names = {"lists": "indirizzi pericolosi", "behave": "comportamenti", "pause": "pausa automatica", "ids": "Suricata"}
         self.svc.audit("Protezione: " + (", ".join(names[k] for k in names if s[k]) or "spenta"), "app")
         for k in ("lists", "ids"):
-            if k in b: self.errors.pop(k, None)
+            if k in b:
+                self.errors.pop(k, None)
+                self.again.pop(k, None)
         self.busy = next((k for k in ("lists", "ids") if k in b), None)
         self.wake.set()
         return self.view()
@@ -257,7 +277,7 @@ class Protect(threading.Thread):
         if self.store.meta("feeds_made"):
             try: feeds = [{"name": FEEDS[k][0], "count": v} for k, v in self.svc.control.feed_sizes(FEEDS).items()]
             except OpnError as e: self.errors["feeds"] = str(e)
-        return {**self.settings(), "busy": self.busy, "errors": self.errors, "cats": CATS, "times": [(start // step + i) * step * 3600 for i in range(n)], "step": step * 3600, "by_cat": by, "feeds": feeds,
+        return {**self.settings(), "busy": self.busy, "step": self.step, "errors": self.errors, "cats": CATS, "times": [(start // step + i) * step * 3600 for i in range(n)], "step": step * 3600, "by_cat": by, "feeds": feeds,
                 "ids_ready": bool(self.store.meta("ids_ready")), "ids_own": bool(made.get("own")), "redpill": {"count": len(self.redpill.ips), "date": self.redpill.date, "error": self.redpill.error},
                 "events": self.store.rows("SELECT t.cat, t.mac, t.text, t.detail, MAX(t.other) other, SUM(t.n) n, MAX(t.ts) ts, d.name, d.custom_name, d.vendor, d.ip FROM threats t LEFT JOIN devices d USING(mac)"
                                           " WHERE t.hour>=? GROUP BY t.cat, t.mac, t.text, t.detail ORDER BY MAX(t.ts) DESC LIMIT 40", (start,))}

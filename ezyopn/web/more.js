@@ -262,7 +262,7 @@ Object.assign(pages, {
     const set = b => async e => { e.currentTarget.disabled = true; try { await api("/api/protection", b); await show(); } catch (x) { await show(); fail(x); } };
     const sw = (k, label, ask) => el("button", { type: "button", role: "switch", class: "switch", "aria-checked": String(p[k]), "aria-label": label, disabled: !!p.busy, onclick: e => { if (ask && !p[k] && !confirm(ask)) return; set({ [k]: !p[k] })(e); } });
     const part = (k, title, about, extra, ask) => el("div", { class: "card" }, el("div", { class: "row1" }, el("div", {}, el("b", {}, title), el("div", { class: "mute" }, about)), sw(k, title, ask)),
-      p.errors[k] ? el("div", { class: "warn" }, /403/.test(p.errors[k]) ? "Manca un permesso: in OPNsense aggiungi all'utente ezyopn «Services: Intrusion Detection»." : "Non riuscito: " + p.errors[k]) : null, ...extra);
+      p.errors[k] ? el("div", { class: "warn" }, /403/.test(p.errors[k]) ? "Manca un permesso: in OPNsense aggiungi all'utente ezyopn «Services: Intrusion Detection»." : "Non riuscito: " + p.errors[k]) : null, p.errors[k] && p[k] ? act("Riprova", "", async () => { await api("/api/protection", { [k]: true }); await show(); }) : null, ...extra);
     const day = t => new Date(t * 1000).toLocaleDateString("it-IT", { weekday: "short", hour: "2-digit" });
     const series = Object.keys(p.cats).filter(k => p.by_cat[k]).map(k => ({ name: p.cats[k], cls: cls[k], values: p.by_cat[k] })), any = p.lists || p.behave || p.ids;
     return [back("Home", "#home"), el("div", {}, el("h1", {}, "Protezione"), el("div", { class: "mute" }, any ? "Ultimi 7 giorni" : "Tutto spento: scegli cosa accendere")), say,
@@ -272,7 +272,8 @@ Object.assign(pages, {
         p.lists ? el("div", { class: "mute" }, p.redpill.error ? "Red Pill non raggiungibile da EzyOpn: il blocco continua, mancano i dettagli." : p.redpill.count ? `Red Pill spiega ogni minaccia: ${num(p.redpill.count)} indirizzi, aggiornato ${p.redpill.date.replace("T", " ")} UTC` : "Red Pill in arrivo…") : null,
         p.lists && p.feeds.length ? el("div", {}, ...p.feeds.map(f => el("div", { class: "row1 mute" }, el("span", {}, f.name), el("span", {}, f.count ? num(f.count) : "in arrivo")))) : null]),
       part("behave", "Comportamenti sospetti", "Avvisa se un dispositivo fa scansioni o spedisce posta da solo", p.behave ? [el("div", { class: "row1" }, el("div", {}, el("b", {}, "Pausa automatica"), el("div", { class: "mute" }, "Toglie Internet per un'ora a chi si comporta così")), sw("pause", "Pausa automatica"))] : []),
-      part("ids", "Rilevamento delle intrusioni", "Suricata riconosce malware e attacchi a falle note. Solo avvisi: non blocca nulla", [p.busy === "ids" ? el("div", { class: "mute", role: "status" }, "OPNsense scarica le regole: può servire qualche minuto.") : null,
+      part("ids", "Rilevamento delle intrusioni", "Suricata riconosce malware e attacchi a falle note. Solo avvisi: non blocca nulla", [p.busy === "ids" ? el("div", { class: "mute", role: "status" }, (p.step || "Tra poco comincio") + "…") : null,
+        p.ids && p.ids_ready && !p.busy ? el("div", { class: "mute" }, "Attivo.") : null,
         p.ids && p.ids_own ? el("div", { class: "mute" }, "Era già acceso: EzyOpn legge gli avvisi e non cambia le tue impostazioni.") : null, p.errors.alerts ? el("div", { class: "mute" }, "Avvisi non leggibili: " + p.errors.alerts) : null],
         "Accendere Suricata in OPNsense?\n\nUsa parecchia memoria, in media tra mezzo e un gigabyte, e un po' di processore. Controlla la Home dopo qualche minuto."),
       p.events.length ? el("h2", {}, "Ultimi eventi") : null,

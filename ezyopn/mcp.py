@@ -117,7 +117,12 @@ class Server:
         s, day, (k, _) = self.svc.status(), self.svc.traffic.day() if self.svc.traffic else {}, self.svc.house.mode()
         return {"firewall": s["firewall"], "allarmi_aperti": self.store.one("SELECT COUNT(*) n FROM alarms WHERE handled=0")["n"], "modalita": k and self.svc.house.settings()["modes"][k]["name"],
                 "MB_scaricati_24h": round(day.get("down", 0) / 1e6), "MB_inviati_24h": round(day.get("up", 0) / 1e6), "linea_giu": self.svc.line.view()["down"] if self.svc.line else None,
-                "modifiche_attive": bool(self.svc.control), "gruppi": [{"nome": g["name"], "in_pausa": g["paused"], "minuti_usati_oggi": g["used"]} for g in self.svc.house.groups()]}
+                "modifiche_attive": bool(self.svc.control), "versione": VERSION, "protezione": self._shield(), "gruppi": [{"nome": g["name"], "in_pausa": g["paused"], "minuti_usati_oggi": g["used"]} for g in self.svc.house.groups()]}
+
+    def _shield(self):
+        p = self.svc.protect
+        s = p.settings()
+        return {"accesi": [k for k in ("lists", "behave", "pause", "ids") if s[k]], "suricata_attivo": bool(self.store.meta("ids_ready")), "in_corso": p.step or p.busy, "errori": p.errors}
 
     def devices(self, a):
         by, w = {m: i for i, m in self._ids().items()}, self.svc.world()
