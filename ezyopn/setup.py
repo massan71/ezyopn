@@ -306,17 +306,23 @@ trattalo come una password. In alternativa puoi usare un server ntfy tuo.
     old = c.get("notify", {})
     url = ask("Server ntfy", old.get("url") or "https://ntfy.sh").rstrip("/")
     topic = old.get("topic") or "ezyopn-" + secrets.token_urlsafe(18)
-    token = getpass.getpass("Token di ntfy, solo se il server lo richiede (Invio per saltare): ").strip()
+    token = ""
+    if url == "https://ntfy.sh": print("Con ntfy.sh non servono account, password o token.")
+    else:
+        while (token := getpass.getpass("Token del tuo server ntfy, comincia con tk_ (non si vede; Invio se non serve): ").strip()) and not re.fullmatch(r"tk_\w{13,}", token):
+            print("Non è un token di ntfy: comincia con tk_. Se il server non lo chiede premi solo Invio.")
     private = not yes("Scrivo negli avvisi i nomi dei dispositivi? Con «n» dicono solo di aprire l'app")
     app = ask("Indirizzo da aprire toccando l'avviso; se usi Cloudflare metti quello pubblico", old.get("app_url") or _app(c)).rstrip("/")
     hook = ask("Webhook per Home Assistant o n8n (Invio per saltare)", old.get("webhook") or "")
+    text = text if "notify" in c else text.rstrip("\n") + "\n" + EXTRA["notify"]
+    text = set_values(text, {"notify": {"topic": topic}})
+    write(config, text, 0o640)  # se ci si ferma qui, la volta dopo il canale resta lo stesso
     print(f"\nNell'app ntfy tocca +, poi iscriviti al canale:\n\n  {topic}\n" + (f"  server: {url}\n" if url != "https://ntfy.sh" else ""))
     input("Premi Invio quando hai fatto: ")
     try:
-        if token: set_secrets("", {"K": token})
         post(url, {"topic": topic, "title": "EzyOpn", "message": "Le notifiche funzionano.", "click": app}, {"Authorization": "Bearer " + token} if token else {})
     except (OSError, ValueError) as e: raise SystemExit(f"Non riesco a inviare: {e}")
-    if not yes("È arrivato l'avviso di prova?"): return print("Nessuna modifica. Controlla il nome del canale e riprova.")
+    if not yes("È arrivato l'avviso di prova?"): return print("Notifiche non attivate. Controlla il nome del canale e ripeti il comando: il canale resta lo stesso.")
     _store(config, text, "notify", {"enabled": True, "url": url, "topic": topic, "private": private, "webhook": hook, "app_url": app}, {"EZYOPN_NTFY_TOKEN": token} if token else None)
     print("Fatto. In Impostazioni scegli per cosa essere avvisato.")
 

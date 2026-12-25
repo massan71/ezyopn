@@ -712,6 +712,10 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual((c["notify"]["enabled"], c["ha"]["enabled"], c["mcp"]["enabled"], c["control"]["enabled"]), (True, True, True, False))
         self.assertEqual((sent[0][1]["topic"], c["notify"]["private"], c["notify"]["webhook"][-1]), (c["notify"]["topic"], False, "x"))
         mcp_token, ha_token = keys["EZYOPN_MCP_TOKEN"].strip("'"), keys["EZYOPN_HA_TOKEN"].strip("'")
+        typed, hidden, first = iter(["https://ntfy.casa.it", "s", "", "", "", "n"]), iter(["password", "tk_" + "a" * 29]), c["notify"]["topic"]  # token sbagliato: richiesto di nuovo; il canale non cambia
+        with mock.patch("builtins.input", lambda q: next(typed)), mock.patch("getpass.getpass", lambda q: next(hidden)), mock.patch("ezyopn.notify.post", lambda *a: sent.append(a)), mock.patch("builtins.print"), mock.patch.dict(os.environ, {"EZYOPN_API_KEY": KEY}):
+            setup.enable_notify(p)
+        self.assertEqual((sent[1][1]["topic"], sent[1][2]["Authorization"]), (first, "Bearer tk_" + "a" * 29))
         self.assertGreater(len(mcp_token), 40); self.assertNotEqual(mcp_token, ha_token); self.assertEqual(keys["EZYOPN_APP_TOKEN"], "resta")
         t = out.getvalue(); self.assertIn(f"EZYOPN_FINGERPRINT={self.fp}", t); self.assertIn("resource: https://127.0.0.1:8787/api/ha?item=group:1", t); self.assertIn("""body_on: '{"on": true}'""", t); self.assertIn('is_on_template: "{{ value_json.on }}"', t)
 
