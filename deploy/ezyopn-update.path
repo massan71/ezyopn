@@ -3,6 +3,7 @@ Description=Attende la richiesta di aggiornamento di EzyOpn
 
 [Path]
 PathExists=/var/lib/ezyopn/update-request
+PathExists=/var/lib/ezyopn/rollback-request
 
 [Install]
 WantedBy=multi-user.target

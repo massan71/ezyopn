@@ -107,15 +107,17 @@ def make(bind, port, token, login, reads, writes, access=None, tls=None, guarded
             except Exception:
                 log.exception("errore su %s", urlsplit(self.path).path)
                 return self.out(500, {"error": "errore interno"})
+            if isinstance(r, tuple): return self.out(200, r[1], "application/octet-stream", name=r[0])
             self.out(200, r) if r is not None else self.out(404, {"error": "non trovato"})
 
-        def out(self, code, data, kind="application/json; charset=utf-8", cookie=None):
+        def out(self, code, data, kind="application/json; charset=utf-8", cookie=None, name=None):
             b = data if isinstance(data, bytes) else json.dumps(data, ensure_ascii=False).encode()
             self.send_response(code)
             for k, v in HEAD.items(): self.send_header(k, v)
             self.send_header("Content-Type", kind)
             self.send_header("Content-Length", str(len(b)))
             if cookie: self.send_header("Set-Cookie", cookie)
+            if name: self.send_header("Content-Disposition", f'attachment; filename="{name}"')
             self.end_headers()
             self.wfile.write(b)
 

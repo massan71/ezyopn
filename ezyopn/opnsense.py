@@ -23,6 +23,7 @@ CROWD = "/api/firewall/alias/get_alias_u_u_i_d/crowdsec"  # dice solo se esiste:
 TAIL, TAIL_STATUS = "/api/tailscale/settings/get", "/api/tailscale/status/status"
 INCOMING = "/api/firewall/filter/search_rule?rowCount=-1&interface="
 STATES = "/api/diagnostics/firewall/query_states"
+BACKUP = "/api/core/backup/download/this"
 ALLOWED = {ARP, TIME, RES, NETS, RULES, NDP, SYSTEM, STATS, TEMPLATE, FORWARDS, FILTERS, GEO, OURS, IDS, IDS_SETS, IDS_STATUS, DNS_ON, DNS_LOG, DNS_WHO, DNS_HOURS, DNS_ACTIVE, DNS_TOP, DNS_STATE, CROWD, TAIL, TAIL_STATUS, *LEASES.values()}
 _ID = "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
 WRITES = re.compile(f"/api/(firewall/(alias/(set_item|del_item)/{_ID}|alias/reconfigure|filter/(set_rule|del_rule)/{_ID}"
@@ -71,6 +72,12 @@ class Opnsense:
             step = "/".join(path.split("/")[3:5])
             raise OpnError(f"{step}: " + ("; ".join(f"{k}: {v}" for k, v in why.items()) if isinstance(why, dict) and why else f"modifica rifiutata ({got})"))
         return r
+
+    def config(self):
+        """La configurazione di OPNsense, per la copia di sicurezza. Contiene chiavi e password: si cifra subito e non si mostra."""
+        x = self._send("GET", BACKUP, timeout=60, raw=True)
+        if b"<opnsense" not in x[:4000]: raise OpnError("la configurazione ricevuta non è leggibile")
+        return x
 
     def networks(self):
         r = self.get(NETS)
@@ -172,7 +179,7 @@ class Opnsense:
         if not isinstance(r, dict) or not isinstance(r.get("rows"), list): raise OpnError("elenco non leggibile")
         return r["rows"]
 
-    def _send(self, method, path, body=None, timeout=None):
+    def _send(self, method, path, body=None, timeout=None, raw=False):
         c = http.client.HTTPSConnection(self.host, self.port, timeout=timeout or self.timeout, context=self.ctx)
         try:
             c.connect()
@@ -191,7 +198,7 @@ class Opnsense:
                     hint = hint or str(j.get("errorMessage") or j.get("message") or "")[:300]
                 except (ValueError, AttributeError): pass
                 raise OpnError(f"HTTP {r.status} su {path.split('?')[0]} {hint}".strip())
-            return json.loads(data)
+            return data if raw else json.loads(data)
         except (OSError, http.client.HTTPException, ValueError) as e:
             raise OpnError(f"{path}: {e}") from e
         finally:

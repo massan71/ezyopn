@@ -18,6 +18,7 @@ UMask=0077
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
+ReadWritePaths=-/backup
 PrivateTmp=yes
 
 [Install]

@@ -1,5 +1,6 @@
 """Aggiornamenti: guarda se su GitHub c'e' una versione nuova e lascia la richiesta. Installa un servizio a parte, con i suoi permessi."""
 import json, logging, os, re, threading, time, urllib.request
+from .events import VERSION
 from .rules import RuleError
 
 log = logging.getLogger("update")
@@ -16,7 +17,7 @@ def fetch(path):
 
 class Updates:
     def __init__(self, fetch=fetch, request=REQUEST, state=STATE, unit=UNIT, here=HERE):
-        self.fetch, self.request, self.state, self.unit = fetch, request, state, unit
+        self.fetch, self.request, self.state, self.unit, self.here = fetch, request, state, unit, here
         try:
             with open(os.path.join(here, "REVISION")) as f: v = f.read().strip()
         except OSError: v = ""
@@ -49,10 +50,22 @@ class Updates:
     def view(self, force=False):
         self.check(force)
         p = self.progress()
-        waiting = os.path.exists(self.request)
+        waiting = os.path.exists(self.request) or os.path.exists(self.request.replace("update-", "rollback-"))
         busy = waiting or bool(p and p["step"] not in DONE and time.time() - p["ts"] < 900)
         return {"revision": self.revision and self.revision[:7], "latest": self.latest and self.latest[:7], "available": self.available(), "news": self.news, "error": self.error, "checked": self.at,
-                "ready": os.path.exists(self.unit), "busy": busy, "last": {"step": "wait", "text": "In attesa di partire"} if waiting else p}
+                "version": VERSION, "previous": self.previous(), "ready": os.path.exists(self.unit), "busy": busy, "last": {"step": "wait", "text": "In attesa di partire"} if waiting else p}
+
+    def previous(self):
+        """La versione messa da parte prima dell'ultimo aggiornamento."""
+        try:
+            with open(os.path.join(self.here + ".prima", "ezyopn", "events.py"), encoding="utf-8") as f: m = re.search(r'^VERSION = "([\d.]{1,12})"', f.read(), re.M)
+            return m and m[1]
+        except OSError: return None
+
+    def back(self):
+        if not os.path.exists(self.unit) or not self.previous(): raise RuleError("Non c'è una versione precedente a cui tornare.")
+        if self.view()["busy"]: raise RuleError("Un aggiornamento è già in corso.")
+        os.close(os.open(self.request.replace("update-", "rollback-"), os.O_WRONLY | os.O_CREAT, 0o600))
 
     def start(self):
         if not os.path.exists(self.unit): raise RuleError("Manca il servizio di aggiornamento: aggiorna una volta dalla shell di Proxmox.")

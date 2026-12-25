@@ -262,6 +262,28 @@ questi dati escono di casa. Non può modificare nulla: propone, e applichi tu.
     print("Fatto. Nell'app trovi Ettore in basso.")
 
 
+def restore(config, path):
+    """Rimette una copia di sicurezza."""
+    from . import backup
+    if os.geteuid(): raise SystemExit("Serve root.")
+    try:
+        with open(path, "rb") as f: blob = f.read()
+        phrase = getpass.getpass("Frase segreta della copia: ")
+        info = json.loads(backup.unpack(backup.unseal(blob, phrase)).get("leggimi.json", b"{}"))
+    except (OSError, backup.BackupError, ValueError) as e: raise SystemExit(f"Non riesco a leggerla: {e}")
+    print(f"\nCopia del {time.strftime('%d/%m/%Y alle %H:%M', time.localtime(info.get('quando', 0)))}, EzyOpn {info.get('versione', '?')}.\nSostituisce impostazioni, chiavi, nomi, gruppi e regole di questo EzyOpn. OPNsense non viene toccato.")
+    if not yes("Procedo?"): return print("Nessuna modifica.")
+    with open(config, "rb") as f: db = tomllib.load(f).get("database", "/var/lib/ezyopn/ezyopn.db")
+    env, aside = os.path.join(os.path.dirname(os.path.abspath(config)), "secrets.env"), time.strftime("/root/ezyopn-prima-%Y%m%d-%H%M%S")
+    subprocess.run(["systemctl", "stop", "ezyopn"], check=True)
+    try: done = backup.restore(blob, phrase, config, env, db, aside)
+    finally:
+        for f in (db, db + "-wal", db + "-shm"):
+            if os.path.exists(f): shutil.chown(f, "ezyopn", "ezyopn")
+        subprocess.run(["systemctl", "start", "ezyopn"])
+    print("Fatto. Ripristinati: " + "; ".join(done) + f".\nQuello che c'era prima è in {aside}. Se è un'installazione nuova, imposta la password con --set-password.")
+
+
 def enable_claude(config):
     from .detective import HIGH, LOW, Claude, cost
     from .ettore import AiError

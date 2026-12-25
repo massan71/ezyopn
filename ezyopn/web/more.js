@@ -350,6 +350,33 @@ Object.assign(pages, {
       el("div", { class: "card" }, el("b", {}, "Si accende da sola"), ...clock(f, "when")), say,
       act("Salva", "main", async () => { await api("/api/mode/save", { key: k, groups: f.groups, rules: f.rules, newcomers: f.newcomers, when: f.when }); form = null; location.hash = "modes"; }, say)];
   },
+  async status() {
+    const h = await api("/api/health"), of = (...s) => h.parts.filter(p => s.includes(p.state)), bad = of("bad", "warn"), wait = of("wait"), ok = of("ok"), off_ = of("off");
+    const word = { bad: "Fermo", warn: "Da controllare", wait: "In attesa", ok: "Attivo", off: "Spento" };
+    const row = p => el(p.page ? "a" : "div", { class: "row", ...(p.page && { href: "#" + p.page }) }, el("div", {}, el("b", { class: "key" }, el("i", { class: "dot " + p.state }), p.name), p.text ? el("small", {}, p.text) : null,
+      h.since[p.key] ? el("small", {}, "Da " + when(h.since[p.key])) : null, p.fix ? el("small", { class: "fix" }, p.fix) : null), el("div", { class: "num state-" + p.state }, word[p.state]));
+    const list = (title, x) => x.length ? [el("h2", {}, title), el("div", { class: "card list" }, ...x.map(row))] : [];
+    return [back("Home", "#home"), el("h1", {}, "Stato"), el("div", { class: "card " + (bad.some(p => p.state === "bad") ? "warn" : "pale") }, el("b", {}, !bad.length ? "Tutto quello che hai acceso funziona" : bad.length === 1 ? "Una cosa da sistemare" : bad.length + " cose da sistemare"), el("div", { class: "mute" }, `${ok.length} attive, ${off_.length} spente`)),
+      ...list("Da sistemare", bad), ...list("In attesa", wait), ...list("Attive", ok), off_.length ? el("details", { class: "card" }, el("summary", {}, el("b", {}, `Spente, ${off_.length}`)), el("div", {}, ...off_.map(row))) : null,
+      el("div", { class: "mute" }, "Se una funzione resta ferma per mezz'ora ricevi un avviso.")];
+  },
+  async backup() {
+    const b = await api("/api/backup"), say = saying(), size_ = n => n < 1e6 ? Math.max(1, Math.round(n / 1e3)) + " kB" : dec(n / 1e6) + " MB", why = { notte: "automatica", aggiornamento: "prima di un aggiornamento", mano: "a mano" };
+    const one = el("input", { id: "b1", type: "password", autocomplete: "new-password", minlength: 12 }), two = el("input", { id: "b2", type: "password", autocomplete: "new-password" });
+    const phrase = (label, first) => el("form", { onsubmit: async e => { e.preventDefault(); const go = e.submitter; if (one.value.length < 12) return say.textContent = "Usa almeno 12 caratteri, meglio se quattro o cinque parole."; if (one.value !== two.value) return say.textContent = "Le due frasi sono diverse."; go.disabled = true; say.textContent = "Preparo la copia…";
+        try { await api("/api/backup", { phrase: one.value, ...(first && { firewall: false }) }); await show(); } catch (x) { go.disabled = false; fail(x, say); } } },
+      el("label", { for: "b1" }, "Frase segreta"), one, el("label", { for: "b2" }, "Ripeti"), two, el("button", { class: "main" }, label), say);
+    const lost = el("div", { class: "warn" }, "Scrivi la frase in un posto sicuro, fuori da questo computer. Se la perdi, le copie non si possono più aprire: non la conosce nessun altro.");
+    if (!b.on) return [back("Impostazioni", "#settings"), el("h1", {}, "Copia di sicurezza"), el("div", { class: "card" }, el("div", {}, "Ogni notte, e prima di ogni aggiornamento, EzyOpn salva impostazioni, nomi, gruppi, regole e chiavi in un file cifrato. Ti serve per ripartire se il disco si rompe."), phrase("Accendi e fai la prima copia", true)), lost];
+    return [back("Impostazioni", "#settings"), el("h1", {}, "Copia di sicurezza"), b.error ? el("div", { class: "warn" }, "Ultima copia non riuscita: " + b.error) : b.note ? el("div", { class: "warn" }, b.note) : null,
+      el("div", { class: "card" }, el("b", {}, b.last ? "Ultima copia " + when(b.last.ts) : "Ancora nessuna copia"), act("Fai una copia adesso", "main", async () => { await api("/api/backup", { now: true }); await show(); }, say), b.outside ? el("div", { class: "mute" }, "Ogni copia va anche nella cartella /backup, fuori dal container.") : el("div", { class: "mute" }, "Le copie stanno sullo stesso disco di EzyOpn: scaricane una ogni tanto. La guida spiega come mandarle da sole su un altro disco.")), say,
+      b.files.length ? el("div", { class: "card list" }, ...b.files.map(f => el("div", { class: "row" }, el("div", {}, el("b", {}, when(f.ts)), el("small", {}, `${why[f.why]}, ${size_(f.size)}`)), el("a", { class: "btn plain", href: "/api/backup/file?name=" + encodeURIComponent(f.name), download: f.name }, "Scarica")))) : null,
+      el("div", { class: "card" }, el("div", { class: "row1" }, el("div", {}, el("b", {}, "Anche OPNsense"), el("div", { class: "mute" }, "Aggiunge la sua configurazione completa alle copie")), el("button", { type: "button", role: "switch", class: "switch", "aria-checked": String(!!b.with_firewall), "aria-label": "Anche OPNsense", onclick: async () => {
+          if (!b.with_firewall && !confirm("Copiare anche OPNsense?\n\nServe il permesso «Diagnostics: Configuration History», che permette a EzyOpn di leggere tutta la configurazione, password comprese, e di rimetterne una vecchia. Se fai già la copia della macchina virtuale con Proxmox, puoi farne a meno.")) return;
+          try { await api("/api/backup", { firewall: !b.with_firewall }); await show(); } catch (x) { fail(x, say); } } }))),
+      el("details", { class: "card" }, el("summary", {}, el("b", {}, "Come si ripristina")), el("div", {}, el("div", {}, "Installa EzyOpn, copia il file nel container e nella shell di Proxmox esegui:"), el("pre", {}, "pct push 105 copia.bak /root/copia.bak\npct exec 105 -- /usr/local/sbin/ezyopn --restore /root/copia.bak"), el("div", { class: "mute" }, "Ti chiede la frase segreta. OPNsense non viene toccato: la sua configurazione finisce in un file che importi tu."))),
+      el("details", { class: "card" }, el("summary", {}, el("b", {}, "Cambia frase o spegni")), el("div", {}, phrase("Cambia frase"), el("div", { class: "mute" }, "Le copie già fatte si aprono ancora con la frase di prima."), act("Spegni e cancella le copie", "stop", async () => { if (!confirm("Spegnere le copie di sicurezza?\n\nQuelle nel container vengono cancellate. Quelle che hai scaricato restano.")) return show(); await api("/api/backup", { off: true }); await show(); })))];
+  },
   async inquiry(id) {
     await getCaps();
     const q = await api("/api/inquiry?alarm=" + encodeURIComponent(id)).catch(x => { if (x instanceof NeedLogin) throw x; return null; }), say = saying(), top = [back("Allarmi", "#alarms"), el("h1", {}, "Indagine")];
@@ -607,12 +634,14 @@ Object.assign(pages, {
         !u.ready ? el("div", { class: "mute" }, "Per attivare l'aggiornamento da qui, aggiorna una volta dalla shell di Proxmox.")
           : u.available ? act("Aggiorna adesso", "main", async () => { await api("/api/update", { ok: true }); await show(); }, say) : null,
         el("a", { href: "#update/now" }, "Controlla di nuovo")),
+      u.ready && u.previous ? el("details", { class: "card" }, el("summary", {}, el("b", {}, "Qualcosa non va dopo l'aggiornamento?")), el("div", {}, el("div", {}, `Hai la ${u.version}. È ancora qui anche la ${u.previous}: puoi tornarci in un minuto. Impostazioni e regole restano.`),
+        act(`Torna alla ${u.previous}`, "stop", async () => { if (!confirm(`Tornare alla versione ${u.previous}?\n\nLe funzioni aggiunte dopo spariscono finché non aggiorni di nuovo.`)) return show(); await api("/api/update/back", { ok: true }); await show(); }, say))) : null,
       el("div", { class: "mute" }, "Impostazioni, regole e nomi restano. Se la nuova versione non risponde, torna da sola quella di prima. Le regole già scritte in OPNsense continuano a valere durante il riavvio.")];
   },
   async settings() {
     const [s, brain] = await Promise.all([api("/api/settings"), api("/api/brain"), getCaps()]), say = saying();
     const save = async b => { try { await api("/api/settings", b); show(); } catch (x) { fail(x, say); } };
-    const kinds = { new_device: "Dispositivo nuovo", blocks: "Molti blocchi insoliti", upload: "Invio di dati insolito", line: "Interruzioni di Internet", firewall: "OPNsense non risponde", brief: "Riepilogo del mattino", proposal: "Proposte di Claude", threat: "Protezione: malware, attacchi, scansioni", strange: "Abitudini insolite", offline: "Dispositivi spariti o tornati", plan: "Limite dati del mese", port: "Nuove porte aperte", site: "Avvisi sui siti", vpn: "VPN Tailscale: nuovi dispositivi e scadenza" };
+    const kinds = { new_device: "Dispositivo nuovo", blocks: "Molti blocchi insoliti", upload: "Invio di dati insolito", line: "Interruzioni di Internet", firewall: "OPNsense non risponde", brief: "Riepilogo del mattino", proposal: "Proposte di Claude", threat: "Protezione: malware, attacchi, scansioni", strange: "Abitudini insolite", offline: "Dispositivi spariti o tornati", plan: "Limite dati del mese", port: "Nuove porte aperte", site: "Avvisi sui siti", vpn: "VPN Tailscale: nuovi dispositivi e scadenza", health: "Una funzione di EzyOpn si ferma" };
     const sw = (on, label, fn) => el("button", { type: "button", role: "switch", class: "switch", "aria-checked": String(on), "aria-label": label, onclick: fn }), ntfy = s.sinks.ntfy;
     return [back("Home", "#home"), el("h1", {}, "Impostazioni"), say,
       el("div", { class: "card list" }, el("div", { class: "row" }, el("div", {}, el("b", {}, "Quarantena"), el("small", {}, "Un dispositivo nuovo resta senza Internet finché non lo accetti. Può passare qualche decina di secondi prima che sia isolato.")), sw(s.quarantine, "Quarantena", () => save({ quarantine: !s.quarantine })))),
@@ -627,6 +656,7 @@ Object.assign(pages, {
         el("div", { class: "mute" }, "Parte solo quando premi «Indaga». I nomi diventano sigle; MAC e registro dei siti non escono. Imposta un limite anche su platform.claude.com.")),
       el("h2", {}, "Riconoscimento dei dispositivi"), !s.finger ? off("--enable-fingerbank") : el("div", { class: "card" }, el("div", { class: "row1" }, el("b", {}, "Fingerbank"), el("div", {}, `${s.finger.known} su ${s.finger.total}`)), s.finger.error ? el("div", { class: "warn" }, "Fingerbank: " + s.finger.error) : null,
         el("div", { class: "mute" }, s.finger.heard ? `${s.finger.dhcp} riconosciuti dagli annunci DHCP, ultimo ${when(s.finger.heard)}.` : "Ancora nessun annuncio DHCP: per ora si vede solo il produttore. Arrivano quando un dispositivo si ricollega."), el("div", { class: "mute" }, "A Fingerbank vanno solo l'impronta DHCP e il produttore, mai nomi, indirizzi o MAC completi.")),
+      el("a", { class: "card row1", href: "#backup" }, el("div", {}, el("b", {}, "Copia di sicurezza"), el("div", { class: "mute" }, "Impostazioni di EzyOpn e OPNsense, cifrate")), "›"),
       caps.apps ? null : el("a", { class: "card row1", href: "#apps" }, el("div", {}, el("b", {}, "Plugin: app usate"), el("div", { class: "mute" }, "Facoltativo, non installato")), "›"),
       caps.ha ? null : el("h2", {}, "Home Assistant e Alexa"), caps.ha ? null : off("--enable-ha")];
   }

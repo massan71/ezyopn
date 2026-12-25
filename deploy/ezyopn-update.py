@@ -57,7 +57,32 @@ def healthy(tries=20):
     return False
 
 
+def swap(old):
+    """Scambia la versione in uso con quella messa da parte: cosi' si puo' anche cambiare idea."""
+    shutil.rmtree(APP + ".scambio", ignore_errors=True)
+    os.rename(APP, APP + ".scambio")
+    os.rename(old, APP)
+    os.rename(APP + ".scambio", old)
+    subprocess.run(["systemctl", "restart", "ezyopn"])
+    subprocess.run(["systemctl", "try-restart", "ezyopn-dhcp", "ezyopn-scan"])
+
+
+def back(old):
+    if not os.path.isfile(os.path.join(old, "ezyopn", "__main__.py")): return say("failed", "Non c'è una versione precedente a cui tornare")
+    say("rollback", "Torno alla versione di prima")
+    try:
+        swap(old)
+        if healthy(): return say("done", "È tornata la versione di prima", back=True)
+        swap(old)
+        say("failed", "La versione di prima non risponde: resta quella attuale" if healthy() else "Nessuna delle due versioni risponde: guarda journalctl -u ezyopn")
+    except OSError as e: say("failed", f"Non riuscito: {e}")
+
+
 def main():
+    undo = REQUEST.replace("update-", "rollback-")
+    if undo != REQUEST and os.path.exists(undo):
+        os.unlink(undo)
+        return back(APP + ".prima")
     try: os.unlink(REQUEST)
     except FileNotFoundError: pass
     old, tmp = APP + ".prima", tempfile.mkdtemp(prefix="ezyopn-")

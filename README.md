@@ -31,6 +31,8 @@ Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsen
 - **Dispositivi e traffico:** chi è in rete, quanti dati scambia ogni ora e verso dove, con i grafici della velocità in uso e del traffico per dispositivo.
 - **Statistiche:** richieste DNS e quante ne fermano i filtri, blocchi del firewall per motivo, dispositivo e porta ([schermata](docs/statistiche.png)).
 - **Siti visitati:** quali siti chiede ogni dispositivo, con «Blocca» e «Consenti» accanto; spento finché non lo accendi ([schermata](docs/siti.png)).
+- **Stato:** una riga per ogni funzione, attiva, spenta o ferma, con il motivo e come sistemarla ([schermata](docs/stato.png)). Avvisa se qualcosa resta fermo.
+- **Copia di sicurezza:** ogni notte e prima di ogni aggiornamento, cifrata con una frase che conosci solo tu.
 - **Avvisi sui siti:** ti avvisa se un dispositivo chiede siti per adulti, scommesse, pirateria o altri elenchi, anche tuoi. Dall'avviso blocchi il sito o l'intero elenco ([schermata](docs/avvisi-siti.png)).
 - **Segnali di ntopng:** con il plugin facoltativo, avvisa di malware noti, dati nascosti nel DNS, siti dai nomi casuali e traffico mascherato, e propone di bloccare il sito o l'indirizzo.
 - **Allarmi:** dispositivi nuovi, una telecamera che invia molto più del solito, posti mai visti, orari insoliti, contatti a intervalli regolari, collegamenti aperti per ore, DNS esterni, porte aperte, limite dati, interruzioni ([schermata](docs/allarmi.png)).
@@ -175,6 +177,21 @@ OPNsense non ha permessi di sola lettura per queste pagine: ognuno dà anche la 
 
 **Protezione.** Gli elenchi ([Red Pill](https://github.com/massan71/breach-monitor), Spamhaus DROP, abuse.ch, Emerging Threats) li scarica OPNsense. Di Red Pill si bloccano solo gli indirizzi con fiducia da 75 in su, senza le uscite di Tor; EzyOpn lo usa anche per dire di che minaccia si tratta, con un confronto fatto in casa. Suricata parte in solo avviso, sul lato di casa, con pochi gruppi di regole; se lo usavi già, EzyOpn legge gli avvisi e non cambia nulla. Il traffico tra dispositivi della stessa rete non si vede, e quello cifrato non si apre.
 
+**Copia di sicurezza.** Si accende da Impostazioni con una frase segreta di almeno 12 caratteri. Contiene configurazione, chiavi, nomi, gruppi, regole e impostazioni; non statistiche, registro dei siti e password dell'app. EzyOpn non conserva la frase: se la perdi, le copie non si aprono. Restano nel container le ultime sette notti, tre prima degli aggiornamenti e tre fatte a mano. Per averle anche su un altro disco del nodo, nella shell di Proxmox (cambia il percorso):
+
+```bash
+mkdir -p /mnt/altro-disco/ezyopn
+chown $((100000 + $(pct exec 105 -- id -u ezyopn))) /mnt/altro-disco/ezyopn
+pct set 105 -mp0 /mnt/altro-disco/ezyopn,mp=/backup
+pct reboot 105
+```
+
+La configurazione di OPNsense è facoltativa: serve il permesso `Diagnostics: Configuration History`, che permette di leggerla tutta, password comprese, e di rimetterne una vecchia. La copia della macchina virtuale con Proxmox (Datacenter, Backup) salva OPNsense per intero senza dare questo permesso, ed è la scelta più semplice.
+
+Per ripristinare: `pct push 105 copia.bak /root/copia.bak` e poi `pct exec 105 -- /usr/local/sbin/ezyopn --restore /root/copia.bak`.
+
+**Tornare alla versione precedente.** Se un aggiornamento non risponde, EzyOpn torna da solo a quello di prima. Se risponde ma qualcosa non va, c'è il pulsante in Impostazioni, Aggiornamento.
+
 **Tailscale.** Installa in OPNsense il plugin della comunità `os-tailscale` e dai all'utente `ezyopn` il permesso `Tailscale`. Poi apri VPN nell'app: accendi, accedi al tuo account con il link e approva le reti su login.tailscale.com. Nessuna chiave passa da EzyOpn. Chi entra si presenta alla rete come OPNsense, quindi le regole per dispositivo di EzyOpn non lo riconoscono: gli accessi si limitano da Tailscale. Quando lo spegni, EzyOpn toglie le reti che ha aggiunto e riporta com'erano le impostazioni che ha cambiato.
 
 **VPN.** Prima crea in OPNsense la VPN, il suo gateway e la regola NAT in uscita. Se il gateway cade, OPNsense usa la linea normale; per evitarlo attiva «Skip rules when gateway is down» in Firewall, Settings, Advanced. Una regola «Consenti» creata nell'app viene prima e fa uscire dalla linea normale.
@@ -263,6 +280,7 @@ Dentro il container:
 | `ezyopn --enable-control` | Attiva pausa, blocco e regole |
 | `ezyopn --disable-control` | Toglie da OPNsense ciò che EzyOpn ha creato |
 | `ezyopn --enable-ai` | Collega Ettore a Ollama |
+| `ezyopn --restore FILE` | Rimette una copia di sicurezza |
 | `ezyopn --enable-claude` | Indagini sugli avvisi con Claude; `--disable-claude` le toglie |
 | `ezyopn --enable-cloudflare` | Accesso da fuori casa |
 | `ezyopn --enable-nuclei` | Controllo dei dispositivi |

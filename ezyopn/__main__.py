@@ -1,7 +1,7 @@
 import argparse, getpass, hashlib, json, logging, os, queue, signal, socket, ssl, sys, threading, time, tomllib
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from . import api, apps, auth, control, detective, dns, ettore, events, filterlog, fingerbank, habits, household, inventory, line, lookout, mcp, notify, nuclei, protect, rules, sites, speed, stats, tail, traffic, update, watch
+from . import api, apps, auth, backup, control, detective, dns, ettore, events, filterlog, fingerbank, habits, health, household, inventory, line, lookout, mcp, notify, nuclei, protect, rules, sites, speed, stats, tail, traffic, update, watch
 from .opnsense import Opnsense, OpnError
 from .siem import Sender
 from .store import Store
@@ -30,6 +30,7 @@ class Service:
         self.store = Store(cfg.get("database", "/var/lib/ezyopn/ezyopn.db"), cfg["siem"].get("max_queue", 200_000))
         self.stop, self.by_ip, self.inbox = threading.Event(), {}, queue.Queue(20_000)
         self.last_sync = self.fw_error = None
+        self.heard, self.parts = 0, {}
         self.system, self.blocked, self.lost = {}, 0, 0
         self.siem_on = cfg["siem"].get("enabled", True)
         self.sender = Sender(cfg["siem"], self.store, self.stop) if self.siem_on else None
@@ -48,6 +49,8 @@ class Service:
         self.finger = fingerbank.Fingerbank(self, secret("EZYOPN_FINGERBANK_KEY"), os.path.dirname(os.path.abspath(cfg.get("database", "/var/lib/ezyopn/ezyopn.db"))), cfg["fingerbank"].get("url") or fingerbank.URL) if cfg.get("fingerbank", {}).get("enabled") else None
         self.lookout = lookout.Lookout(self, os.path.dirname(os.path.abspath(cfg.get("database", "/var/lib/ezyopn/ezyopn.db"))))
         self.tail = tail.Tailscale(self)
+        self.backup = backup.Backup(self, os.path.join(os.path.dirname(os.path.abspath(cfg.get("database", "/var/lib/ezyopn/ezyopn.db"))), "copie"), cfg.get("config_path", "/etc/ezyopn/ezyopn.toml"))
+        self.health = health.Health(self)
         self.sites, self.stats = sites.Sites(self), stats.Stats(self)
         self.watch, self.speed = watch.Watch(self), speed.Speed(self.store, self.stop)
         reads = {"/api/status": lambda q: self.status(), "/api/home": self.home, "/api/devices": self.devices,
@@ -55,13 +58,13 @@ class Service:
         writes = {"/api/alarm": self.handle_alarm, "/api/device": self.rename, "/api/rule/preview": self.preview, "/api/ask": self.ask}
         reads |= {"/api/caps": self.caps, "/api/rules": self.rules_page, "/api/people": self.people, "/api/settings": self.settings, "/api/filters": lambda q: self.filters.view() if self.filters else self.need(),
                   "/api/traffic": lambda q: self.traffic.day(q.get("mac")) if self.traffic else None, "/api/line": lambda q: {**(self.line.view() if self.line else {"off": True}), "test": self.speed.view()},
-                  "/api/security": lambda q: self.watch.security(), "/api/vpn": self.vpn, "/api/inquiry": lambda q: self.detective and self.detective.get(q), "/api/brain": lambda q: self.claude_ai.view() if self.claude_ai else {"off": True}, "/api/tailscale": lambda q: self.need() and self.tail.view(), "/api/countries": self.countries, "/api/habits": lambda q: self.habits.view(), "/api/sites": self.sites.view, "/api/watch": lambda q: self.need() and self.lookout.view(), "/api/scan": lambda q: self.scanner().view(q), "/api/apps": lambda q: self.ntopng().view(q), "/api/stats/dns": lambda q: self.stats.dns(), "/api/stats/blocks": self.stats.blocks, "/api/protection": lambda q: self.need() and self.protect.view(), "/api/update": lambda q: self.updates.view(q.get("now") == "1"), "/api/proposals": self.proposals}
+                  "/api/security": lambda q: self.watch.security(), "/api/vpn": self.vpn, "/api/health": lambda q: self.health.view(), "/api/backup": lambda q: self.backup.view(), "/api/backup/file": self.backup.read, "/api/inquiry": lambda q: self.detective and self.detective.get(q), "/api/brain": lambda q: self.claude_ai.view() if self.claude_ai else {"off": True}, "/api/tailscale": lambda q: self.need() and self.tail.view(), "/api/countries": self.countries, "/api/habits": lambda q: self.habits.view(), "/api/sites": self.sites.view, "/api/watch": lambda q: self.need() and self.lookout.view(), "/api/scan": lambda q: self.scanner().view(q), "/api/apps": lambda q: self.ntopng().view(q), "/api/stats/dns": lambda q: self.stats.dns(), "/api/stats/blocks": self.stats.blocks, "/api/protection": lambda q: self.need() and self.protect.view(), "/api/update": lambda q: self.updates.view(q.get("now") == "1"), "/api/proposals": self.proposals}
         guard = {"/api/hold": lambda b: self.need().hold(str(b["mac"]), b["mode"], int(b["minutes"]) if b.get("minutes") else None),
                  "/api/rule/add": lambda b: self.need().add(b["spec"]), "/api/rule/confirm": lambda b: self.need().confirm(b["id"]),
                  "/api/rule/toggle": lambda b: self.need().toggle(b["id"], b["on"] is True), "/api/rule/delete": lambda b: self.need().delete(b["id"])}
         guard |= {"/api/group/save": self.group_save, "/api/group/delete": self.group_delete, "/api/group/pause": self.group_pause, "/api/group/extra": self.group_extra,
                   "/api/mode": self.mode_set, "/api/mode/save": self.mode_save, "/api/settings": self.settings_save, "/api/filters": lambda b: self.need() and self.filters.save(b),
-                  "/api/vpn": self.vpn_save, "/api/investigate": self.investigate, "/api/brain": self.claude_save, "/api/tailscale": lambda b: self.need() and self.tail.save(b), "/api/countries": self.countries_save, "/api/protection": self.protect.save, "/api/protection/block": self.protect.block, "/api/apps": lambda b: self.ntopng().save(b), "/api/apps/update": lambda b: self.ntopng().update(b), "/api/scan": lambda b: self.scanner().start(b), "/api/scan/stop": lambda b: self.scanner().stop(b), "/api/sites": lambda b: self.need() and self.sites.save(b), "/api/site": lambda b: self.need() and self.filters.choose(b), "/api/watch": lambda b: self.need() and self.lookout.save(b), "/api/list/save": lambda b: self.need() and self.lookout.list_save(b), "/api/list/delete": lambda b: self.need() and self.lookout.list_delete(b), "/api/update": self.update_start, "/api/countries/confirm": self.countries_end, "/api/accept": self.accept, "/api/proposal": self.decide}
+                  "/api/vpn": self.vpn_save, "/api/backup": self.backup.save, "/api/update/back": self.update_back, "/api/investigate": self.investigate, "/api/brain": self.claude_save, "/api/tailscale": lambda b: self.need() and self.tail.save(b), "/api/countries": self.countries_save, "/api/protection": self.protect.save, "/api/protection/block": self.protect.block, "/api/apps": lambda b: self.ntopng().save(b), "/api/apps/update": lambda b: self.ntopng().update(b), "/api/scan": lambda b: self.scanner().start(b), "/api/scan/stop": lambda b: self.scanner().stop(b), "/api/sites": lambda b: self.need() and self.sites.save(b), "/api/site": lambda b: self.need() and self.filters.choose(b), "/api/watch": lambda b: self.need() and self.lookout.save(b), "/api/list/save": lambda b: self.need() and self.lookout.list_save(b), "/api/list/delete": lambda b: self.need() and self.lookout.list_delete(b), "/api/update": self.update_start, "/api/countries/confirm": self.countries_end, "/api/accept": self.accept, "/api/proposal": self.decide}
         writes |= guard | {"/api/notify/test": self.notify_test, "/api/habits": self.habits.save, "/api/mute": self.mute, "/api/speed": lambda b: self.speed.start()}
         c = cfg.get("control", {})
         self.control = control.Control(c, self.fw, self.store, self.world, self.audit, self.house) if c.get("enabled") else None
@@ -121,7 +124,7 @@ class Service:
         d = self.store.one("SELECT * FROM devices WHERE mac=?", (mac,)) if mac else None
         who = d and (d["custom_name"] or d["name"] or d["vendor"] or d["ip"])
         if self.siem_on and kind != "new_device": self.store.push([events.alarm(kind, f"{who}: {text}" if who else text, d and {**d, "name": who}, self.name)])
-        if kind != "line": self.notify.push(kind, {"new_device": "Nuovo dispositivo", "blocks": "Attività insolita", "upload": "Attività insolita", "firewall": "Firewall", "threat": "Protezione", "strange": "Attività insolita", "offline": "Dispositivo", "plan": "Limite dati", "port": "Attenzione al firewall", "vpn": "VPN"}.get(kind, "EzyOpn"),
+        if kind != "line": self.notify.push(kind, {"new_device": "Nuovo dispositivo", "blocks": "Attività insolita", "upload": "Attività insolita", "firewall": "Firewall", "threat": "Protezione", "strange": "Attività insolita", "offline": "Dispositivo", "plan": "Limite dati", "port": "Attenzione al firewall", "vpn": "VPN", "health": "Stato di EzyOpn"}.get(kind, "EzyOpn"),
                                             text if kind == "new_device" or not who else f"{who}. {text}", page or "alarms")
 
     def line_changed(self, down, start, stop):
@@ -249,7 +252,15 @@ class Service:
         self.audit(f"VPN: {len(macs)} dispositivi tramite {g}" if macs else "VPN: nessun dispositivo", "app")
         return self.vpn(None)
 
+    def update_back(self, b):
+        self.updates.back()
+        self.audit("Ritorno alla versione precedente di EzyOpn richiesto", "app")
+        return {"ok": True}
+
     def update_start(self, b):
+        if self.store.meta("backup_key"):
+            try: self.backup.make("aggiornamento")
+            except backup.BackupError as e: log.warning("copia prima dell'aggiornamento: %s", e)  # non ferma l'aggiornamento
         self.updates.start()
         self.audit("Aggiornamento di EzyOpn richiesto", "app")
         return {"ok": True}
@@ -356,7 +367,7 @@ class Service:
         n = self.store.one("SELECT COUNT(*) total, COALESCE(SUM(online),0) online FROM devices")
         return {"status": self.status(), "devices": n, "brief": self.store.one("SELECT * FROM briefs WHERE ts>? ORDER BY day DESC LIMIT 1", (time.time() - 86400,)),
                 "traffic": self.traffic.day() if self.traffic else None, "line": self.line.view() if self.line else None,
-                "alarms": self.store.one("SELECT COUNT(*) n FROM alarms WHERE handled=0")["n"],
+                "alarms": self.store.one("SELECT COUNT(*) n FROM alarms WHERE handled=0")["n"], "broken": [p["name"] for p in self.health.check() if p["state"] == "bad" and p["key"] != "firewall"],
                 "hours": [{"t": h * 3600, "n": by.get(h, 0)} for h in range(now - 23, now + 1)]}
 
     DEVICE = ("SELECT d.*, h.mode hold, h.until hold_until, COALESCE((SELECT SUM(n) FROM blocks b WHERE b.mac=d.mac AND b.hour>?),0) blocked FROM devices d"
@@ -446,6 +457,7 @@ class Service:
             except TimeoutError: continue
             except OSError: return
             if src[0] in self.allowed:
+                self.heard = time.time()
                 try: self.inbox.put_nowait(data)
                 except queue.Full: self.lost += 1
 
@@ -488,8 +500,10 @@ class Service:
         for t in work: t.start()
         if self.sender: self.sender.start()
         if self.control: threading.Thread(target=self.control.loop, args=(self.stop,), daemon=True).start()
-        for t in (self.traffic, self.line, self.watch, self.filters, self.notify, self.protect, self.sites if self.control else None, self.lookout if self.control else None, self.tail if self.control else None, self.finger, self.apps):
-            if t: t.start()
+        for t in (self.traffic, self.line, self.watch, self.filters, self.notify, self.protect, self.sites if self.control else None, self.lookout if self.control else None, self.tail if self.control else None, self.finger, self.apps, self.backup, self.health):
+            if t:
+                t.start()
+                if isinstance(t, threading.Thread): self.parts[t.name] = t
         for w in self.web: threading.Thread(target=w.serve_forever, daemon=True).start()
         if not self.login.ready(): log.warning("password dell'app non impostata: usa --set-password")
         log.info("EzyOpn attivo, modifiche %s, Ettore %s", "attive" if self.control else "spente", "attivo" if self.ettore else "spento")
@@ -514,7 +528,12 @@ def main():
              "enable_nuclei": "controllo dei dispositivi con Nuclei", "disable_nuclei": "toglie Nuclei",
              "enable_ntopng": "collega il plugin delle app usate (lo fa il suo script di installazione)", "disable_ntopng": "scollega il plugin delle app usate"}
     for k, v in extra.items(): ap.add_argument("--" + k.replace("_", "-"), action="store_true", help=v)
+    ap.add_argument("--restore", metavar="FILE", help="rimette una copia di sicurezza")
     a = ap.parse_args()
+    if a.restore:
+        from . import setup
+        try: return setup.restore(a.config, a.restore)
+        except (KeyboardInterrupt, EOFError): sys.exit("\nInterrotto, nessuna modifica.")
     for k in extra:
         if getattr(a, k):
             from . import setup
@@ -526,6 +545,7 @@ def main():
         except (KeyboardInterrupt, EOFError): sys.exit("\nInterrotto, nessuna modifica.")
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     with open(a.config, "rb") as f: cfg = tomllib.load(f)
+    cfg["config_path"] = a.config
     if a.set_password:
         pw = getpass.getpass(f"Nuova password (almeno {auth.MIN_PASSWORD} caratteri): ")
         if len(pw) < auth.MIN_PASSWORD: sys.exit("Troppo corta.")

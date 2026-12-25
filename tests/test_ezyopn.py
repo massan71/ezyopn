@@ -2,7 +2,7 @@ import base64, hashlib, http.client, io, json, os, re, shutil, socket, sqlite3, 
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from datetime import datetime
-from ezyopn import apps, auth, control, detective, dhcp, dns, fingerbank, doctor, ettore, habits, household, line, lookout, mcp, notify, protect, rules, scanner, setup, signs, sites, speed, update, events, filterlog, inventory, traffic, watch
+from ezyopn import apps, auth, backup, control, detective, dhcp, dns, fingerbank, doctor, ettore, habits, household, line, lookout, mcp, notify, protect, rules, scanner, setup, signs, sites, speed, update, events, filterlog, inventory, traffic, watch
 from ezyopn.__main__ import Service
 from ezyopn.store import Store
 from ezyopn.opnsense import Opnsense, OpnError
@@ -117,6 +117,7 @@ class EndToEnd(unittest.TestCase):
                 if "/api/tailscale/" in s.path:
                     code = 404 if me.tail is None else 200; raw = json.dumps({"errorMessage": "Endpoint not found"} if code == 404 else {"settings": {**me.tail, "subnets": {"subnet4": me.tailnets or []}}} if "settings" in s.path else me.tailstate).encode()
                     s.send_response(code); s.send_header("Content-Length", str(len(raw))); s.end_headers(); s.wfile.write(raw); return
+                if "core/backup" in s.path: raw = b'<?xml version="1.0"?>\n<opnsense><system/>SEGRETO-FW</opnsense>'; s.send_response(200); s.send_header("Content-Length", str(len(raw))); s.end_headers(); s.wfile.write(raw); return
                 data = {"enabled": me.dnson} if "overview/is_enabled" in s.path else {"rows": me.queries[:1000], "total": len(me.queries)} if "search_queries" in s.path else me.hours if s.path.endswith("rolling/24") else me.totals if "overview/totals" in s.path else {"status": "ok", "data": {"total": {"recursion": {"time": {"avg": "0.0321", "median": "0.01"}}}}} if "unbound/diagnostics" in s.path else {"1790000000": me.clients, "1790000600": me.clients} if "overview/rolling" in s.path else ({"uuid": "x"} if me.crowd else []) if "get_alias_u_u" in s.path else [{"mac": "aa:00:00:00:00:51", "ip": "2a00:1:2:3::51", "intf": "igb1", "intf_description": "LAN"}] if "get_ndp" in s.path else \
                     {"name": "fw", "versions": ["OPNsense 26.7.1-amd64"], "updates": me.pending} if "system_information" in s.path else {"status": "ok", "stats": me.stats} if "rule_stats" in s.path else \
                     {"rule": {"gateway": {"": {"value": "none", "selected": 1}, "WAN_GW": {"value": "WAN_GW - 198.51.100.1", "selected": 0}, "VPN_GW": {"value": "VPN_GW - 10.9.0.1", "selected": 0}}}} if s.path.endswith("filter/get_rule") else \
@@ -482,6 +483,33 @@ class EndToEnd(unittest.TestCase):
             for secret in (self.TV, self.CAM, KEY, TOKEN): self.assertNotIn(secret, sent)
         finally:
             s.stop.set(); th.join(20); o.shutdown(); o.server_close()
+
+    def test_backup_and_health(self):
+        with unittest.mock.patch.dict(os.environ, {"EZYOPN_API_KEY": KEY, "EZYOPN_API_SECRET": SECRET}): s, th = self.controlled(database=self.d + "/b.db"); B, H = s.backup, s.health; state = lambda: {p["key"]: p for p in H.check()}
+        try:
+            with open(self.d + "/c.toml", "w") as f: f.write('database = "x"\n')
+            B.config, B.outside = self.d + "/c.toml", self.d + "/fuori"; B.tick(); self.assertEqual(B.view()["files"], []); self.assertRaises(rules.RuleError, B.make); self.assertRaises(rules.RuleError, B.save, {"phrase": "corta"})
+            s.rename({"mac": self.TV, "name": "TV di casa"}); s.group_save({"name": "Ragazzi", "macs": [self.TV], "daily": None, "when": None}); s.store.set_meta("prova", 7); os.mkdir(B.outside)
+            with unittest.mock.patch.dict(os.environ, {"EZYOPN_API_KEY": KEY}): v = B.save({"phrase": "cavallo batteria graffetta", "firewall": True})
+            n, blob = B.read({"name": v["files"][0]["name"]}); self.assertEqual((os.listdir(B.outside), v["note"], v["outside"], oct(os.stat(B.folder + "/" + n).st_mode)[-3:]), ([n], "", True, "600"))
+            for x in (b"TV di casa", KEY.encode(), b"SEGRETO-FW", b"cavallo"): self.assertNotIn(x, blob)
+            for x in ({"name": "../b.db"}, {"name": "ezyopn-20200101-000000-notte.bak"}, {}): self.assertIsNone(B.read(x))
+            self.assertRaises(backup.BackupError, backup.unseal, blob, "altra frase"); self.assertRaises(backup.BackupError, backup.unseal, blob[:-1] + bytes([blob[-1] ^ 1]), "cavallo batteria graffetta"); self.assertRaises(backup.BackupError, backup.unseal, b"ciao", "x")
+            f = backup.unpack(backup.unseal(blob, "cavallo batteria graffetta")); self.assertEqual(set(f), {"dati.json", "leggimi.json", "secrets.env", "ezyopn.toml", "opnsense.xml"}); self.assertIn(KEY.encode(), f["secrets.env"]); self.assertNotIn(b"backup_key", f["dati.json"])
+            # ripristino su un'installazione nuova
+            new, env, db, aside = (self.d + "/" + x for x in ("n.toml", "n.env", "n.db", "prima")); open(env, "w").write("VECCHIO='1'\n" * 50); done = backup.restore(blob, "cavallo batteria graffetta", new, env, db, aside); n2 = Store(db); self.assertEqual((n2.one("SELECT custom_name c FROM devices WHERE mac=?", (self.TV,))["c"], n2.one("SELECT name FROM groups")["name"], n2.meta("prova"), n2.meta("backup_key")), ("TV di casa", "Ragazzi", 7, None)); self.assertIn("OPNsense", done[-1]); self.assertNotIn("VECCHIO", open(env).read()); self.assertIn(b"SEGRETO-FW", open(aside + "/opnsense-config.xml", "rb").read())
+            # senza permesso resta la copia di EzyOpn, e lo dice; le vecchie si tolgono
+            self.forbid = ("core/backup",); B.make(); self.assertIn("Configuration History", B.view()["note"]); self.assertEqual(state()["backup"]["state"], "warn"); self.forbid = ()
+            for i in range(5): open(B.folder + f"/ezyopn-2020010{i + 1}-000000-mano.bak", "w").close()
+            B.make(); self.assertEqual(len([x for x in B.files() if x["why"] == "mano"]), 3); B.tick(); B.tick(); self.assertLessEqual(len([x for x in B.files() if x["why"] == "notte"]), 1)
+            # lo stato: cosa va, cosa e' spento, cosa si e' fermato, con un solo avviso
+            x = state(); self.assertEqual({k: x[k]["state"] for k in ("firewall", "control", "lists", "ntopng", "ai", "claude", "backup")}, {"firewall": "ok", "control": "ok", "lists": "off", "ntopng": "off", "ai": "off", "claude": "off", "backup": "ok"}); self.assertEqual(x["password"]["state"], "bad")
+            s.protect.wake.wait = lambda t=None: s.stop.wait(t); s.house.change(protect={"ids": True}); s.protect.errors["ids"] = "HTTP 403 su x"; H.at = time.time(); H.tick(); msgs = lambda: [a["message"] for a in s.alarms(None) if a["kind"] == "health" and "Suricata" in a["message"]]; self.assertEqual(msgs(), []); H.since["ids"] -= 3600; H.tick(); H.tick(); self.assertEqual(len(msgs()), 1); self.assertIn("Intrusion Detection", state()["ids"]["fix"])
+            self.assertIn("ids", H.view()["since"]); self.assertIn("Suricata", s.home(None)["broken"]); got = mcp.Server(s).status({})["funzioni"]; self.assertIn({"nome": "Suricata", "stato": "ferma", "motivo": "HTTP 403 su x"}, got)
+            H.look(); self.assertEqual(state()["tail"]["state"], "off"); t = threading.Thread(target=int); t.start(); t.join(); s.parts["finto"] = t; self.assertIn("finto", state()["threads"]["text"])
+            B.save({"off": True}); self.assertEqual((B.view()["on"], B.view()["files"]), (False, []))
+        finally:
+            s.stop.set(); th.join(20)
 
     def test_detective(self):
         D = detective; self.assertAlmostEqual(D.cost("claude-sonnet-5-6", 8000, 3000), .046); self.assertEqual((D.price("claude-opus-9"), D.price("boh")), ((5, 25), (10, 50))); self.assertRaises(ValueError, D.Claude, {"url": "http://altrove.it"}, "k")
@@ -1091,6 +1119,10 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(go(pack(install=f"echo rotta > {app}/v; exit 3"), [True]), ("failed", "vecchia"))
         self.assertEqual(go(pack(code="def ("), []), ("failed", "vecchia"))  # codice rotto: non si installa nemmeno
         self.assertEqual(go(lambda *a: b"{}", []), ("failed", "vecchia"))
+        # tornare indietro a mano, e cambiare idea
+        m.REQUEST = u.request = d + "/update-req"; u.here = app; self.assertRaises(rules.RuleError, u.back)
+        for n, v in ((app, "nuova"), (app + ".prima", "vecchia")): shutil.rmtree(n, ignore_errors=True); os.makedirs(n + "/ezyopn"); open(n + "/v", "w").write(v); open(n + "/ezyopn/__main__.py", "w").close(); open(n + "/ezyopn/events.py", "w").write('VERSION = "0.7"\n')
+        self.assertEqual(u.previous(), "0.7"); u.back(); self.assertTrue(u.view()["busy"]); self.assertEqual(go(None, [True]), ("done", "vecchia")); self.assertFalse(u.view()["busy"]); u.back(); self.assertEqual(go(None, [False, True]), ("failed", "vecchia")); u.back(); self.assertEqual(go(None, [True]), ("done", "nuova"))
 
     def test_speed(self):
         from http.server import ThreadingHTTPServer
