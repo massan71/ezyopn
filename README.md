@@ -2,7 +2,7 @@
 
 Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsense.org), dal telefono o dal PC.
 
-![Home, pausa, regole ed Ettore di EzyOpn, con dati di prova](docs/anteprima.png)
+![Pausa, regole ed Ettore di EzyOpn, con dati di prova](docs/anteprima.png)
 
 - **Home:** collegamenti bloccati ora per ora, stato del firewall e del SIEM.
 - **Dispositivi:** chi è in rete, con nomi scelti da te e ciò che gli è stato bloccato.
