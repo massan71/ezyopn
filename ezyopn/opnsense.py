@@ -1,0 +1,79 @@
+"""Client OPNsense in sola lettura: conosce solo GET e solo questi percorsi."""
+import base64, hashlib, http.client, json, ssl
+from urllib.parse import urlsplit
+
+ARP = "/api/diagnostics/interface/get_arp?resolve=yes"
+LEASES = {"kea": "/api/kea/leases4/search", "dnsmasq": "/api/dnsmasq/leases/search"}
+TIME = "/api/diagnostics/system/system_time"
+RES = "/api/diagnostics/system/system_resources"
+ALLOWED = {ARP, TIME, RES, *LEASES.values()}
+MAX_BODY = 20_000_000
+
+
+class OpnError(Exception):
+    pass
+
+
+class Opnsense:
+    def __init__(self, url, key, secret, dhcp="none", ca_file="", fingerprint="", timeout=30):
+        u = urlsplit(url)
+        if u.scheme != "https" or not u.hostname:
+            raise ValueError("opnsense.url deve iniziare con https://")
+        if dhcp not in ("none", *LEASES):
+            raise ValueError("opnsense.dhcp deve essere none, kea o dnsmasq")
+        self.host, self.port, self.dhcp, self.timeout = u.hostname, u.port or 443, dhcp, timeout
+        self.auth = "Basic " + base64.b64encode(f"{key}:{secret}".encode()).decode()
+        self.fp = fingerprint.replace(":", "").strip().lower()
+        if self.fp and len(self.fp) != 64:
+            raise ValueError("opnsense.fingerprint deve essere uno SHA-256 (64 cifre esadecimali)")
+        self.ctx = ssl.create_default_context(cafile=ca_file or None)
+        if self.fp:  # l'identita' e' verificata con l'impronta, prima di inviare la chiave
+            self.ctx.check_hostname = False
+            self.ctx.verify_mode = ssl.CERT_NONE
+
+    def get(self, path):
+        if path not in ALLOWED:
+            raise OpnError(f"percorso non consentito: {path}")
+        c = http.client.HTTPSConnection(self.host, self.port, timeout=self.timeout, context=self.ctx)
+        try:
+            c.connect()
+            if self.fp:
+                got = hashlib.sha256(c.sock.getpeercert(binary_form=True)).hexdigest()
+                if got != self.fp:
+                    raise OpnError(f"certificato diverso da quello atteso (impronta {got})")
+            c.request("GET", path, headers={"Authorization": self.auth, "Accept": "application/json"})
+            r = c.getresponse()
+            body = r.read(MAX_BODY)
+            if r.status != 200:
+                hint = {401: "chiave API non valida", 403: "permesso mancante per l'utente"}.get(r.status, "")
+                raise OpnError(f"HTTP {r.status} su {path} {hint}".strip())
+            return json.loads(body)
+        except (OSError, http.client.HTTPException, ValueError) as e:
+            raise OpnError(f"{path}: {e}") from e
+        finally:
+            c.close()
+
+    def arp(self):
+        r = self.get(ARP)
+        if not isinstance(r, list):  # mai scambiare una risposta anomala per "nessun dispositivo"
+            raise OpnError("tabella ARP non leggibile")
+        return [dict(mac=a.get("mac"), ip=a.get("ip"), name=a.get("hostname"), vendor=a.get("manufacturer"),
+                     interface=a.get("intf_description") or a.get("intf"))
+                for a in r if not a.get("permanent") and not a.get("expired")]
+
+    def leases(self):
+        if self.dhcp == "none":
+            return []
+        r = self.get(LEASES[self.dhcp])
+        rows = r.get("rows") if isinstance(r, dict) else None
+        if not isinstance(rows, list):
+            raise OpnError("lease DHCP non leggibili")
+        return [dict(mac=l.get("hwaddr"), ip=l.get("address"), name=l.get("hostname"), vendor=l.get("mac_info"),
+                     interface=l.get("if_descr"))
+                for l in rows if self.dhcp != "kea" or l.get("state") == 0]
+
+    def status(self):
+        t, m = self.get(TIME), (self.get(RES) or {}).get("memory") or {}
+        total = float(m.get("total") or 0)
+        return {"uptime": t.get("uptime"), "loadavg": t.get("loadavg"),
+                "mem_usage": round(100 * float(m.get("used") or 0) / total, 1) if total else None}

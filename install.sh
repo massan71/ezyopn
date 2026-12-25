@@ -1,0 +1,31 @@
+#!/bin/sh
+# Installa o aggiorna EzyOpn su Debian 12 o successiva. Non sovrascrive la configurazione.
+set -eu
+[ "$(id -u)" = 0 ] || { echo "Esegui come root"; exit 1; }
+cd "$(dirname "$0")"
+python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' || { echo "Serve Python 3.11 o successivo"; exit 1; }
+id ezyopn >/dev/null 2>&1 || useradd --system --home-dir /var/lib/ezyopn --shell /usr/sbin/nologin ezyopn
+install -d -m 0755 /opt/ezyopn/ezyopn
+install -m 0644 ezyopn/*.py /opt/ezyopn/ezyopn/
+install -d -m 0755 /opt/ezyopn/ezyopn/web
+install -m 0644 ezyopn/web/* /opt/ezyopn/ezyopn/web/
+install -d -m 0750 -g ezyopn /etc/ezyopn
+[ -e /etc/ezyopn/ezyopn.toml ] || install -m 0640 -g ezyopn deploy/ezyopn.toml.example /etc/ezyopn/ezyopn.toml
+if [ ! -e /etc/ezyopn/secrets.env ]; then
+  (umask 077; printf 'EZYOPN_API_KEY=\nEZYOPN_API_SECRET=\nEZYOPN_APP_TOKEN=%s\n' "$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')" > /etc/ezyopn/secrets.env)
+fi
+if [ ! -e /etc/ezyopn/cert.pem ]; then
+  (umask 077; openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 -subj "/CN=ezyopn" \
+    -addext "subjectAltName=DNS:ezyopn,DNS:localhost" -keyout /etc/ezyopn/key.pem -out /etc/ezyopn/cert.pem 2>/dev/null)
+  chgrp ezyopn /etc/ezyopn/key.pem /etc/ezyopn/cert.pem
+  chmod 0640 /etc/ezyopn/key.pem /etc/ezyopn/cert.pem
+fi
+cat > /usr/local/sbin/ezyopn <<'W'
+#!/bin/sh
+set -a; . /etc/ezyopn/secrets.env; set +a
+cd /opt/ezyopn && exec python3 -B -m ezyopn "$@"
+W
+chmod 0755 /usr/local/sbin/ezyopn
+install -m 0644 deploy/ezyopn.service /etc/systemd/system/ezyopn.service
+systemctl daemon-reload
+if systemctl is-active --quiet ezyopn; then systemctl restart ezyopn; echo "EzyOpn aggiornato."; else echo "Installato. Ora esegui: ezyopn --setup"; fi

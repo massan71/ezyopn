@@ -1,0 +1,110 @@
+"""Stato su SQLite: dispositivi, allarmi e coda verso il SIEM."""
+import json, sqlite3, threading, time
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS devices(mac TEXT PRIMARY KEY, ip TEXT, name TEXT, vendor TEXT, interface TEXT,
+  online INTEGER, random_mac INTEGER, first_seen REAL, last_seen REAL);
+CREATE TABLE IF NOT EXISTS alarms(id INTEGER PRIMARY KEY, ts REAL, kind TEXT, mac TEXT, message TEXT);
+CREATE TABLE IF NOT EXISTS queue(id INTEGER PRIMARY KEY AUTOINCREMENT, event TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS sessions(sid TEXT PRIMARY KEY, expires REAL);
+CREATE TABLE IF NOT EXISTS blocks(hour INTEGER, mac TEXT, dst TEXT, port INTEGER, n INTEGER,
+  PRIMARY KEY(hour, mac, dst, port)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
+"""
+
+
+class Store:
+    def __init__(self, path, max_queue=200_000):
+        self.db = sqlite3.connect(path, check_same_thread=False)
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.executescript(SCHEMA)
+        for table, col, kind in (("alarms", "handled", "INTEGER DEFAULT 0"), ("devices", "custom_name", "TEXT DEFAULT ''")):
+            if col not in {r[1] for r in self.db.execute(f"PRAGMA table_info({table})")}:  # aggiorna i dati della 0.1
+                self.db.execute(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
+        self.db.commit()
+        self.lock = threading.RLock()
+        self.seen_hour, self.seen = 0, {}
+        self.max_queue = max_queue
+        self.dropped = 0
+
+    def rows(self, sql, args=()):
+        with self.lock:
+            return [dict(r) for r in self.db.execute(sql, args)]
+
+    def sync(self, found):
+        """Aggiorna i dispositivi. Restituisce quelli mai visti (nessuno al primo avvio)."""
+        now, new = time.time(), []
+        with self.lock, self.db:
+            baseline = not self.db.execute("SELECT 1 FROM meta WHERE k='baseline'").fetchone()
+            known = {r[0] for r in self.db.execute("SELECT mac FROM devices")}
+            self.db.execute("UPDATE devices SET online=0")
+            for d in found:
+                if d["mac"] in known:
+                    self.db.execute(
+                        "UPDATE devices SET ip=?, name=CASE WHEN ?='' THEN name ELSE ? END, interface=?,"
+                        " online=?, last_seen=CASE WHEN ? THEN ? ELSE last_seen END WHERE mac=?",
+                        (d["ip"], d["name"], d["name"], d["interface"], d["online"], d["online"], now, d["mac"]))
+                else:
+                    self.db.execute("INSERT INTO devices(mac,ip,name,vendor,interface,online,random_mac,first_seen,last_seen) VALUES(?,?,?,?,?,?,?,?,?)",
+                                    (d["mac"], d["ip"], d["name"], d["vendor"], d["interface"], d["online"],
+                                     d["random_mac"], now, now))
+                    if not baseline:
+                        new.append(d)
+                        self.db.execute("INSERT INTO alarms(ts,kind,mac,message) VALUES(?,?,?,?)",
+                                        (now, "new_device", d["mac"], f"Nuovo dispositivo: {d['name'] or d['ip']}"))
+            if baseline and found:
+                self.db.execute("INSERT INTO meta VALUES('baseline',?)", (str(now),))
+        return new
+
+    def one(self, sql, args=()):
+        r = self.rows(sql, args)
+        return r[0] if r else None
+
+    def write(self, sql, args=()):
+        with self.lock, self.db:
+            return self.db.execute(sql, args).rowcount
+
+    def add_session(self, sid, expires):
+        self.write("DELETE FROM sessions WHERE expires<?", (time.time(),))
+        self.write("INSERT INTO sessions VALUES(?,?)", (sid, expires))
+
+    def has_session(self, sid):
+        return self.one("SELECT 1 FROM sessions WHERE sid=? AND expires>?", (sid, time.time())) is not None
+
+    def del_session(self, sid):
+        self.write("DELETE FROM sessions WHERE sid=?", (sid,))
+
+    def count_blocks(self, items):
+        """items: (mac, destinazione, porta). Oltre 300 destinazioni l'ora per dispositivo si sommano in una riga."""
+        hour = int(time.time() // 3600)
+        with self.lock, self.db:
+            if hour != self.seen_hour:
+                self.seen_hour, self.seen = hour, {}
+                self.db.execute("DELETE FROM blocks WHERE hour<?", (hour - 24 * 7,))
+            for mac, dst, port in items:
+                s = self.seen.setdefault(mac, set())
+                if not mac or ((dst, port) not in s and len(s) >= 300): dst, port = "", 0
+                s.add((dst, port))
+                self.db.execute("INSERT INTO blocks VALUES(?,?,?,?,1) ON CONFLICT DO UPDATE SET n=n+1", (hour, mac, dst, port))
+
+    def push(self, events):
+        with self.lock, self.db:
+            self.db.executemany("INSERT INTO queue(event) VALUES(?)",
+                                [(json.dumps(e, ensure_ascii=False),) for e in events])
+            extra = self.db.execute("SELECT COUNT(*) FROM queue").fetchone()[0] - self.max_queue
+            if extra > 0:  # disco protetto: si perdono i piu' vecchi, e si contano
+                self.db.execute("DELETE FROM queue WHERE id IN (SELECT id FROM queue ORDER BY id LIMIT ?)", (extra,))
+                self.dropped += extra
+
+    def peek(self, n=200):
+        with self.lock:
+            return [(r[0], json.loads(r[1])) for r in
+                    self.db.execute("SELECT id,event FROM queue ORDER BY id LIMIT ?", (n,))]
+
+    def ack(self, ids):
+        with self.lock, self.db:
+            self.db.executemany("DELETE FROM queue WHERE id=?", [(i,) for i in ids])
+
+    def queued(self):
+        return self.rows("SELECT COUNT(*) n FROM queue")[0]["n"]

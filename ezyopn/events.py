@@ -1,0 +1,72 @@
+"""Eventi in stile ECS e conversione nei tre formati di uscita."""
+import json
+from datetime import datetime, timezone
+
+SEV = {"new_device": 5, "firewall": 3}
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _side(ip, port, dev):
+    s = {"ip": ip}
+    if port is not None:
+        s["port"] = port
+    if dev:
+        s["mac"] = dev["mac"].replace(":", "-").upper()
+        if dev["name"]:
+            s["domain"] = dev["name"]
+    return s
+
+
+def firewall(e, by_ip, host):
+    s, d = by_ip.get(e["src"]), by_ip.get(e["dst"])
+    who = (s or d or {}).get("name") or e["src"]
+    denied = e["action"] in ("block", "reject")
+    port = f":{e['dport']}" if "dport" in e else ""
+    return {"@timestamp": now(), "ecs": {"version": "8.11.0"},
+            "message": f"{who}: {e['action']} {e['proto']} verso {e['dst']}{port}",
+            "event": {"kind": "event", "module": "ezyopn", "dataset": "opnsense.firewall", "category": ["network"],
+                      "type": ["connection", "denied" if denied else "allowed"], "action": e["action"]},
+            "observer": {"vendor": "Deciso", "product": "OPNsense", "type": "firewall", "name": host,
+                         "ingress" if e["direction"] == "in" else "egress": {"interface": {"name": e["interface"]}}},
+            "rule": {"id": e["tracker"] or e["rule"]},
+            "network": {"transport": e["proto"], "type": f"ipv{e['ipver']}"},
+            "source": _side(e["src"], e.get("sport"), s), "destination": _side(e["dst"], e.get("dport"), d)}
+
+
+def new_device(d, host):
+    return {"@timestamp": now(), "ecs": {"version": "8.11.0"},
+            "message": f"Nuovo dispositivo: {d['name'] or 'senza nome'} ({d['ip']})",
+            "event": {"kind": "alert", "module": "ezyopn", "dataset": "ezyopn.alarm", "category": ["network"],
+                      "type": ["info"], "action": "new_device"},
+            "observer": {"vendor": "Deciso", "product": "OPNsense", "type": "firewall", "name": host},
+            "source": _side(d["ip"], None, d), "labels": {"random_mac": str(bool(d["random_mac"])).lower()}}
+
+
+def _hdr(e):
+    alert = e["event"]["kind"] == "alert"
+    pri = 16 * 8 + (4 if alert else 6)  # local0, warning o info
+    return f"<{pri}>1 {e['@timestamp']} ezyopn ezyopn - {e['event']['action']} - "
+
+
+def _h(s): return str(s).replace("\\", "\\\\").replace("|", "\\|")
+def _x(s): return str(s).replace("\\", "\\\\").replace("=", "\\=").replace("\n", "\\n").replace("\r", "")
+
+
+def render(e, fmt):
+    if fmt == "ecs":
+        return json.dumps(e, ensure_ascii=False, separators=(",", ":"))
+    if fmt == "syslog":
+        return _hdr(e) + e["message"]
+    if fmt == "cef":
+        act = e["event"]["action"]
+        s, d = e["source"], e.get("destination", {})
+        ext = {"src": s["ip"], "spt": s.get("port"), "shost": s.get("domain"),
+               "smac": s.get("mac", "").replace("-", ":"), "dst": d.get("ip"), "dpt": d.get("port"),
+               "dhost": d.get("domain"), "proto": e.get("network", {}).get("transport"), "act": act, "msg": e["message"]}
+        body = " ".join(f"{k}={_x(v)}" for k, v in ext.items() if v not in (None, ""))
+        sev = SEV["new_device" if act == "new_device" else "firewall"]
+        return _hdr(e) + f"CEF:0|EzyOpn|EzyOpn|0.3|{_h(act)}|{_h(e['event']['dataset'])}|{sev}|{body}"
+    raise ValueError(f"formato sconosciuto: {fmt}")

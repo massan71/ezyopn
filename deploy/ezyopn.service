@@ -1,0 +1,24 @@
+[Unit]
+Description=EzyOpn, ponte tra OPNsense, app e SIEM
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ezyopn
+Group=ezyopn
+WorkingDirectory=/opt/ezyopn
+EnvironmentFile=/etc/ezyopn/secrets.env
+ExecStart=/usr/bin/python3 -m ezyopn
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+StateDirectory=ezyopn
+StateDirectoryMode=0750
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

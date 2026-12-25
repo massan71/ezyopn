@@ -1,0 +1,41 @@
+database = "/var/lib/ezyopn/ezyopn.db"
+
+[opnsense]
+name = "Casa"
+url = "https://192.168.1.1"
+# OPNsense ha di solito un certificato autofirmato: metti qui la sua impronta SHA-256.
+# Con un certificato valido lascia vuoto; con una tua CA usa ca_file.
+fingerprint = ""
+ca_file = ""
+dhcp = "none"                  # none, kea, dnsmasq: vedi il README prima di cambiarlo
+interval = 60                  # secondi tra due letture
+skip_interfaces = ["WAN"]      # reti da non elencare
+
+[syslog]                       # qui OPNsense manda i suoi log
+bind = "0.0.0.0"
+port = 5514
+allow_from = ["192.168.1.1"]      # accetta log solo da OPNsense
+include_pass = false           # true = anche i collegamenti permessi (molti eventi)
+
+[siem]
+enabled = false                # true per inviare gli eventi
+host = "siem.esempio.lan"
+port = 6514
+protocol = "tls"               # tls, tcp, udp
+format = "ecs"                 # ecs (JSON per riga), cef, syslog
+framing = "newline"            # newline oppure octet (RFC 5425)
+ca_file = ""                   # CA del SIEM, se privata
+max_queue = 200000             # eventi conservati se il SIEM e' spento
+
+[api]                          # app web, ingresso locale
+bind = "0.0.0.0"               # rete locale, in HTTPS; non aprire questa porta verso Internet
+port = 8787
+cert_file = "/etc/ezyopn/cert.pem"
+key_file = "/etc/ezyopn/key.pem"
+
+[access]                       # ingresso per Cloudflare Tunnel, solo richieste firmate da Access
+enabled = false
+port = 8788                    # il tunnel deve puntare qui, mai alla 8787
+team = ""                      # nome.cloudflareaccess.com
+aud = ""                       # "Application Audience (AUD) Tag" dell'applicazione in Access
+emails = []                    # chi puo' entrare, per esempio ["tu@esempio.it"]
