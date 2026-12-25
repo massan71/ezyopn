@@ -70,20 +70,21 @@ TSTORE=$(pvesm status -content vztmpl | awk 'NR>1 && $3=="active" {print $1; exi
 
 echo "Cerco il template Debian..."
 pveam update >/dev/null || echo "Elenco dei template non aggiornato, uso quello presente."
+ARCH=$(dpkg --print-architecture) # l'elenco contiene template per più processori
 AVAILABLE=$(pveam available --section system | awk '{print $2}')
 CREATED=
 for DEB in 13 12; do # i Proxmox meno recenti elencano Debian 13 ma non sanno crearlo: in quel caso si usa la 12
-  TEMPLATE=$(grep "^debian-$DEB-standard" <<<"$AVAILABLE" | sort -V | tail -n1 || true)
+  TEMPLATE=$(grep "^debian-$DEB-standard.*_$ARCH\.tar" <<<"$AVAILABLE" | sort -V | tail -n1 || true)
   [ -n "$TEMPLATE" ] || continue
   [[ "$(pveam list "$TSTORE")" == *"$TEMPLATE"* ]] || pveam download "$TSTORE" "$TEMPLATE" || { echo "Download di Debian $DEB non riuscito." >&2; continue; }
   echo "Creo il container $ID con Debian $DEB..."
-  if pct create "$ID" "$TSTORE:vztmpl/$TEMPLATE" --hostname ezyopn --ostype debian --unprivileged 1 --features nesting=1 \
+  if pct create "$ID" "$TSTORE:vztmpl/$TEMPLATE" --hostname ezyopn --arch "$ARCH" --ostype debian --unprivileged 1 --features nesting=1 \
     --cores 1 --memory 512 --swap 256 --rootfs "$STORE:4" --net0 "$NET" --onboot 1; then CREATED=1; break; fi
   if pct status "$ID" >/dev/null 2>&1; then die "creazione interrotta: controlla il container $ID prima di riprovare"; fi
   echo "Debian $DEB non riuscita." >&2
 done
 [ -n "$CREATED" ] || die "container non creato. Il motivo è nelle righe qui sopra"
-pct start "$ID"
+pct start "$ID" || die "il container $ID è stato creato ma non parte. Per il motivo: pct start $ID --debug"
 
 echo "Attendo la rete del container..."
 for i in $(seq 30); do
