@@ -43,7 +43,7 @@ class Service:
         self.watch, self.speed = watch.Watch(self), speed.Speed(self.store, self.stop)
         reads = {"/api/status": lambda q: self.status(), "/api/home": self.home, "/api/devices": self.devices,
                  "/api/device": self.device, "/api/alarms": self.alarms}
-        writes = {"/api/alarm": self.handle_alarm, "/api/device": self.rename, "/api/rule/preview": self.preview, "/api/ask": self.ask}
+        writes = {"/api/alarm": self.handle_alarm, "/api/device": self.rename, "/api/names": self.names, "/api/rule/preview": self.preview, "/api/ask": self.ask}
         reads |= {"/api/caps": self.caps, "/api/rules": self.rules_page, "/api/people": self.people, "/api/settings": self.settings, "/api/filters": lambda q: self.filters.view() if self.filters else self.need(),
                   "/api/traffic": lambda q: self.traffic.day(q.get("mac")) if self.traffic else None, "/api/line": lambda q: {**(self.line.view() if self.line else {"off": True}), "test": self.speed.view()},
                   "/api/security": lambda q: self.watch.security(), "/api/vpn": self.vpn, "/api/proposals": self.proposals}
@@ -242,7 +242,7 @@ class Service:
             if not p: raise rules.RuleError("Questa proposta non è più in attesa.")
             r, x = {"ok": True}, json.loads(p["body"])
             if b["ok"] is True:
-                r = self.control.hold(x["mac"], x["mode"], x["minutes"], "Claude, approvato") if p["kind"] == "hold" else self.control.add(x, "Claude, approvato") if p["kind"] == "rule" else self.control.delete(x["id"])
+                r = self.control.hold(x["mac"], x["mode"], x["minutes"], "Claude, approvato") if p["kind"] == "hold" else self.control.add(x, "Claude, approvato") if p["kind"] == "rule" else {"ok": bool(self.set_names(x["names"]))} if p["kind"] == "names" else self.control.delete(x["id"])
             self.store.write("UPDATE proposals SET state=? WHERE id=?", ("approvata" if b["ok"] is True else "rifiutata", p["id"]))
         return {**r, "kind": p["kind"]}
 
@@ -311,11 +311,26 @@ class Service:
         return {"ok": True} if self.store.write("UPDATE alarms SET handled=1 WHERE id=?", (int(b["id"]),)) else None
 
     def rename(self, b):
-        name = inventory.clean(b["name"], 40)
-        if not self.store.write("UPDATE devices SET custom_name=? WHERE mac=?", (name, str(b["mac"]))): return None
-        for d in list(self.by_ip.values()):
-            if name and d["mac"] == b["mac"]: d["name"] = name
-        return {"ok": True, "name": name}
+        return {"ok": True, "name": inventory.clean(b["name"], 40)} if self.set_names({str(b["mac"]): b["name"]}) else None
+
+    def set_names(self, names):
+        """Restituisce quanti dispositivi conosciuti hanno ricevuto un nome."""
+        n = 0
+        for mac, name in names.items():
+            name = inventory.clean(name, 40)
+            if not self.store.write("UPDATE devices SET custom_name=? WHERE mac=?", (name, mac)): continue
+            n += 1
+            for d in list(self.by_ip.values()):
+                if name and d["mac"] == mac: d["name"] = name
+        return n
+
+    def names(self, b):
+        """Molti nomi insieme: scritti uno per uno, oppure incollati come elenco."""
+        names = inventory.read_names(b["text"]) if "text" in b else {str(k).lower(): v for k, v in dict(b["names"]).items() if inventory.clean(v, 40)}
+        if not names: raise rules.RuleError("Non trovo nessun nome: serve una riga per dispositivo, con MAC e nome.")
+        n = self.set_names(names)
+        if n: self.audit(f"Dati {n} nomi ai dispositivi", "app")
+        return {"ok": True, "done": n, "unknown": len(names) - n}
 
     def sync(self):
         found, by_ip = inventory.merge(self.fw.leases(), self.fw.arp(), self.skip)

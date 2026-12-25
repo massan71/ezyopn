@@ -705,6 +705,12 @@ class EndToEnd(unittest.TestCase):
             s.decide({"id": ps["hold"], "ok": True}); self.assertEqual(self.by_name("_pause")["content"], self.TV)
             s.decide({"id": ps["rule"], "ok": False}); self.assertEqual(s.control.list(), [])
             with self.assertRaises(rules.RuleError): s.decide({"id": ps["hold"], "ok": True})
+            # nomi: da un elenco incollato e da una proposta
+            self.assertEqual(s.names({"text": f"{self.TV.upper().replace(':', '-')}\tTV <b>sala</b>\n# nota\nCucina; 11:22:33:44:55:66\nsenza mac"}), {"ok": True, "done": 1, "unknown": 1})
+            self.assertEqual(s.by_ip["192.168.1.42"]["name"], "TV <b>sala</b>")
+            with self.assertRaises(rules.RuleError): s.names({"text": "niente"})
+            r = web("POST", "/mcp", M, call("proponi_nomi", nomi=[{"dispositivo": tv, "nome": "TV sala"}], motivo="dal vecchio router"))[1]["result"]; self.assertFalse(r["isError"]); self.assertIn("192.168.1.42: TV sala", r["content"][0]["text"])
+            s.decide({"id": s.proposals(None)[0]["id"], "ok": True}); self.assertEqual(s.device({"mac": self.TV})["custom_name"], "TV sala")
             # Home Assistant
             g = s.group_save({"name": "Bambini", "macs": [self.CAM]})["id"]; it = f"/api/ha?item=group:{g}"
             self.assertEqual([i["item"] for i in web("GET", "/api/ha", H)[1]["items"]], [f"group:{g}", "mode:night", "mode:guests", "mode:away"])

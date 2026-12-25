@@ -203,7 +203,7 @@ git clone https://github.com/massan71/ezyopn && cd ezyopn && ./install.sh && ezy
 
 ## Nomi dei dispositivi
 
-I nomi arrivano dal DNS di OPNsense, oppure li scegli tu nell'app. Se ne mancano molti, imposta `dhcp` a `kea` o `dnsmasq` e aggiungi all'utente `Services: DHCP: Kea(v4)` oppure `Services: Dnsmasq DNS/DHCP: Settings`. OPNsense non ha un permesso separato per leggere i lease: quella chiave potrebbe anche riavviare il servizio DHCP.
+I nomi arrivano dal DNS di OPNsense, oppure li scegli tu nell'app: uno alla volta, o tutti insieme in Dispositivi, «Dai i nomi», anche incollando un elenco di MAC e nomi. Se ne mancano molti, imposta `dhcp` a `kea` o `dnsmasq` e aggiungi all'utente `Services: DHCP: Kea(v4)` oppure `Services: Dnsmasq DNS/DHCP: Settings`. OPNsense non ha un permesso separato per leggere i lease: quella chiave potrebbe anche riavviare il servizio DHCP.
 
 ## SIEM
 

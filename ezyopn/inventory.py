@@ -10,6 +10,15 @@ def clean(s, n=80):
     return "" if s in ("?", "*") else s
 
 
+def read_names(text):
+    """{mac: nome} da un elenco, un dispositivo per riga: MAC e nome in qualsiasi ordine."""
+    out = {}
+    for line in str(text).splitlines()[:500]:
+        if m := re.search(r"(?i)(?<![0-9a-f])[0-9a-f]{2}([:-][0-9a-f]{2}){5}(?![0-9a-f])", line):
+            if name := clean((line[:m.start()] + " " + line[m.end():]).strip(" \t,;|=\"'"), 40): out[m[0].lower().replace("-", ":")] = name
+    return out
+
+
 def is_random(mac):
     return bool(int(mac[:2], 16) & 2)
 
