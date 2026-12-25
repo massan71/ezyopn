@@ -1,13 +1,21 @@
 #!/usr/bin/env bash
 # Crea un LXC Debian con EzyOpn. Da eseguire nella shell del nodo Proxmox.
 #   installa:  bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/proxmox.sh)"
+#   senza domande, configurazione dopo:  aggiungi  -- auto
 #   aggiorna:  bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/proxmox.sh)" -- update ID
 set -euo pipefail
 
 REPO=massan71/ezyopn
 BRANCH_SRC=main
+AUTO=
 die() { echo "Errore: $*" >&2; exit 1; }
-ask() { local v; read -rp "$1 [$2]: " v; echo "${v:-$2}"; }
+ask() { local v; if [ -n "$AUTO" ]; then echo "$1: $2" >&2; echo "$2"; return; fi; read -rp "$1 [$2]: " v; echo "${v:-$2}"; }
+
+prefer() { # prefer "nomi preferiti" disponibili...: il primo preferito che esiste, altrimenti il primo disponibile
+  local want=$1 p; shift
+  for p in $want; do [[ " $* " == *" $p "* ]] && { echo "$p"; return; }; done
+  echo "${1:-}"
+}
 
 deploy() { # scarica l'ultima versione e la installa nel container $1
   local tmp; tmp=$(mktemp -d)
@@ -29,16 +37,18 @@ if [ "${1:-}" = update ]; then
   deploy "$2"
   exit
 fi
-[ -t 0 ] || die "serve un terminale interattivo"
+[ "${1:-}" = auto ] && AUTO=1
+[ -n "$AUTO" ] || [ -t 0 ] || die "serve un terminale interattivo"
 
-echo "EzyOpn: nuovo container LXC. Premi Invio per accettare i valori proposti."
+echo "EzyOpn: nuovo container LXC."
+[ -n "$AUTO" ] || echo "Premi Invio per accettare i valori proposti."
 ID=$(ask "ID del container" "$(pvesh get /cluster/nextid)")
 [[ "$ID" =~ ^[0-9]+$ ]] || die "ID non valido"
 if pct status "$ID" >/dev/null 2>&1 || qm status "$ID" >/dev/null 2>&1; then die "l'ID $ID è già in uso"; fi
 
 mapfile -t BRIDGES < <(ip -o link show type bridge | awk -F': ' '$2 ~ /^vmbr/ {print $2}')
 echo "Reti disponibili: ${BRIDGES[*]:-nessuna}"
-BRIDGE=$(ask "Rete da cui si raggiunge OPNsense (la sua LAN)" "${BRIDGES[0]:-vmbr0}")
+BRIDGE=$(ask "Rete da cui si raggiunge OPNsense (la sua LAN)" "$(prefer "vmbr0" "${BRIDGES[@]}")")
 ip link show "$BRIDGE" >/dev/null 2>&1 || die "la rete $BRIDGE non esiste"
 IP=$(ask "Indirizzo IP, per esempio 192.168.1.10/24, oppure dhcp" dhcp)
 NET="name=eth0,bridge=$BRIDGE,ip=$IP"
@@ -52,7 +62,7 @@ fi
 mapfile -t STORES < <(pvesm status -content rootdir | awk 'NR>1 && $3=="active" {print $1}')
 [ "${#STORES[@]}" -gt 0 ] || die "nessuno storage accetta container"
 echo "Storage disponibili: ${STORES[*]}"
-STORE=$(ask "Storage per il disco" "${STORES[0]}")
+STORE=$(ask "Storage per il disco" "$(prefer "local-lvm local-zfs" "${STORES[@]}")")
 [[ " ${STORES[*]} " == *" $STORE "* ]] || die "storage non valido"
 TSTORE=$(pvesm status -content vztmpl | awk 'NR>1 && $3=="active" {print $1; exit}')
 [ -n "$TSTORE" ] || die "nessuno storage accetta i template"
@@ -78,5 +88,10 @@ if ! pct exec "$ID" -- sh -c 'command -v python3 && command -v openssl' >/dev/nu
     || die "il container $ID non riesce a installare Python: controlla che esca su Internet"
 fi
 deploy "$ID"
+if [ -n "$AUTO" ]; then
+  echo "Fatto: container $ID creato, EzyOpn installato e ancora spento. Quando OPNsense è pronto:"
+  echo "  pct exec $ID -- /usr/local/sbin/ezyopn --setup"
+  exit
+fi
 pct exec "$ID" -- /usr/local/sbin/ezyopn --setup || true
 echo "Container $ID. Per rifare la configurazione: pct exec $ID -- /usr/local/sbin/ezyopn --setup"

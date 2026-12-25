@@ -35,6 +35,8 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/pro
 
 Lo script crea un LXC Debian non privilegiato (1 core, 512 MB, 4 GB), installa EzyOpn e ti guida nella configurazione: indirizzo di OPNsense, chiave, SIEM e password dell'app. Come sempre con gli script dalla rete, [leggilo](proxmox.sh) prima di eseguirlo.
 
+Per accettare tutti i valori proposti senza domande aggiungi ` -- auto` in fondo al comando: usa `vmbr0` in DHCP e lascia la configurazione a dopo.
+
 Se OPNsense non è ancora pronto, rispondi `dopo`: il container resta installato e completi la configurazione più tardi.
 
 Il container deve avere un indirizzo che non cambia: scegli un IP fisso, oppure riserva quello assegnato dal DHCP.
