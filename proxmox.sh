@@ -8,6 +8,7 @@ set -euo pipefail
 REPO=massan71/ezyopn
 BRANCH_SRC=main
 AUTO=
+trap 'echo "Interrotto alla riga $LINENO: $BASH_COMMAND" >&2' ERR
 die() { echo "Errore: $*" >&2; exit 1; }
 ask() { local v; if [ -n "$AUTO" ]; then echo "$1: $2" >&2; echo "$2"; return; fi; read -rp "$1 [$2]: " v; echo "${v:-$2}"; }
 
@@ -48,7 +49,7 @@ if pct status "$ID" >/dev/null 2>&1 || qm status "$ID" >/dev/null 2>&1; then die
 
 mapfile -t BRIDGES < <(ip -o link show type bridge | awk -F': ' '$2 ~ /^vmbr/ {print $2}')
 echo "Reti disponibili: ${BRIDGES[*]:-nessuna}"
-BRIDGE=$(ask "Rete da cui si raggiunge OPNsense (la sua LAN)" "$(prefer "vmbr0" "${BRIDGES[@]}")")
+BRIDGE=$(ask "Rete da cui si raggiunge OPNsense (la sua LAN)" "$(prefer "vmbr0" "${BRIDGES[@]:-vmbr0}")")
 ip link show "$BRIDGE" >/dev/null 2>&1 || die "la rete $BRIDGE non esiste"
 IP=$(ask "Indirizzo IP, per esempio 192.168.1.10/24, oppure dhcp" dhcp)
 NET="name=eth0,bridge=$BRIDGE,ip=$IP"
@@ -69,12 +70,19 @@ TSTORE=$(pvesm status -content vztmpl | awk 'NR>1 && $3=="active" {print $1; exi
 
 echo "Cerco il template Debian..."
 pveam update >/dev/null || echo "Elenco dei template non aggiornato, uso quello presente."
-TEMPLATE=$(pveam available --section system | awk '$2 ~ /^debian-1[23]-standard/ {print $2}' | sort -V | tail -n1)
-[ -n "$TEMPLATE" ] || die "template Debian 12 o 13 non trovato"
-[[ "$(pveam list "$TSTORE")" == *"$TEMPLATE"* ]] || pveam download "$TSTORE" "$TEMPLATE"
-
-pct create "$ID" "$TSTORE:vztmpl/$TEMPLATE" --hostname ezyopn --ostype debian --unprivileged 1 --features nesting=1 \
-  --cores 1 --memory 512 --swap 256 --rootfs "$STORE:4" --net0 "$NET" --onboot 1
+AVAILABLE=$(pveam available --section system | awk '{print $2}')
+CREATED=
+for DEB in 13 12; do # i Proxmox meno recenti elencano Debian 13 ma non sanno crearlo: in quel caso si usa la 12
+  TEMPLATE=$(grep "^debian-$DEB-standard" <<<"$AVAILABLE" | sort -V | tail -n1 || true)
+  [ -n "$TEMPLATE" ] || continue
+  [[ "$(pveam list "$TSTORE")" == *"$TEMPLATE"* ]] || pveam download "$TSTORE" "$TEMPLATE" || { echo "Download di Debian $DEB non riuscito." >&2; continue; }
+  echo "Creo il container $ID con Debian $DEB..."
+  if pct create "$ID" "$TSTORE:vztmpl/$TEMPLATE" --hostname ezyopn --ostype debian --unprivileged 1 --features nesting=1 \
+    --cores 1 --memory 512 --swap 256 --rootfs "$STORE:4" --net0 "$NET" --onboot 1; then CREATED=1; break; fi
+  if pct status "$ID" >/dev/null 2>&1; then die "creazione interrotta: controlla il container $ID prima di riprovare"; fi
+  echo "Debian $DEB non riuscita." >&2
+done
+[ -n "$CREATED" ] || die "container non creato. Il motivo è nelle righe qui sopra"
 pct start "$ID"
 
 echo "Attendo la rete del container..."
