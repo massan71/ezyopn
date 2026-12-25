@@ -222,6 +222,11 @@ def disable_control(config):
         store = Store(c["database"])
         ctl = Control(c["control"], fw, store, None, None)
         Filters(fw, store, None, ctl, None, None).apply({})
+        if store.meta("ids_made"):  # Suricata torna com'era
+            from types import SimpleNamespace
+            from .protect import Protect
+            Protect(SimpleNamespace(store=store, fw=fw, control=ctl)).ids_off()
+            store.set_meta("ids_ready", False)
         ctl.remove_all()
     except OpnError as e:
         subprocess.run(["systemctl", "start", "ezyopn"], check=True)

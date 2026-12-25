@@ -34,6 +34,7 @@ class Server:
             "leggi_allarmi": (self.alarms, "Ultimi allarmi", obj()),
             "leggi_regole": (self.rules, "Regole di EzyOpn, reti disponibili e regole da rivedere", obj()),
             "leggi_sicurezza": (lambda a: self.svc.watch.security(), "Controllo di sicurezza: porte aperte, aggiornamenti, quarantena, filtri", obj()),
+            "leggi_protezione": (self.protection, "Protezione: cosa è acceso e gli ultimi eventi, come indirizzi pericolosi, scansioni e avvisi di Suricata", obj()),
             "leggi_linea": (lambda a: self.svc.line.view() if self.svc.line else "Misura della linea spenta", "Ritardo, perdite e interruzioni della linea Internet", obj()),
             "leggi_proposte": (self.proposals, "Proposte già fatte e il loro esito", obj()),
             "proponi_pausa": (self.pause, "Propone di togliere Internet a un dispositivo per un certo tempo, oppure di bloccarlo o liberarlo", obj(["dispositivo", "azione", "motivo"], dispositivo=I("id da leggi_dispositivi"),
@@ -129,6 +130,13 @@ class Server:
         mac = self._mac(a["dispositivo"])
         t = self.svc.traffic.day(mac) if self.svc.traffic else {"top": []}
         return {"bloccati_24h": self.svc.device({"mac": mac})["destinations"], "traffico_24h": [{"verso": x["name"] or x["dst"] or "altre", "MB_scaricati": round(x["down"] / 1e6, 1), "MB_inviati": round(x["up"] / 1e6, 1)} for x in t["top"]]}
+
+    def protection(self, a):
+        self.svc.need()
+        v, by, w = self.svc.protect.view(), {m: i for i, m in self._ids().items()}, self.svc.world()
+        return {"accesi": {k: v[k] for k in ("lists", "behave", "pause", "ids")}, "errori": v["errors"], "elenchi": v["feeds"],
+                "eventi_7_giorni": [{"quando": self._when(e["ts"]), "tipo": v["cats"][e["cat"]], "dispositivo": by.get(e["mac"]), "nome": w.name(e["mac"]) if e["mac"] in w.devices else None,
+                                     "testo": e["text"], "dettaglio": e["detail"], "altro_indirizzo": e["other"], "volte": e["n"]} for e in v["events"]]}
 
     def alarms(self, a):
         by, w = {m: i for i, m in self._ids().items()}, self.svc.world()

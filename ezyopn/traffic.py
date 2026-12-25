@@ -27,8 +27,10 @@ class Traffic(threading.Thread):
             if not isinstance(b, list) or len(b) != 2 or not r.get("id") or str(r.get("interface", "")).lower() in skip: continue
             here, there = ("src_addr", "dst_addr") if r.get("direction") == "in" else ("dst_addr", "src_addr")
             there, dev = str(r.get(there, "")), by_ip.get(str(r.get(here, "")).split("%")[0])
+            if dev and r.get("direction") == "in": self.svc.protect.guard.see(dev["mac"], there, r.get("dst_port") if str(r.get("dst_port")).isdigit() else 0)
             if not dev or not outside(there): continue
             # il primo valore e' il verso di chi ha aperto il collegamento
+            self.svc.protect.contact(dev["mac"], there)
             up, down = (int(b[0]), int(b[1])) if r.get("direction") == "in" else (int(b[1]), int(b[0]))
             key = (r["id"], r.get("iface"))
             now[key] = (up, down)

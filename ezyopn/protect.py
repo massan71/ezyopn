@@ -1,0 +1,263 @@
+"""Protezione: indirizzi pericolosi, comportamenti sospetti e avvisi di Suricata. Ogni parte si accende da sola."""
+import ipaddress, json, logging, re, threading, time, urllib.error, urllib.request
+from datetime import datetime
+from .opnsense import OpnError
+from .rules import RuleError
+
+log = logging.getLogger("protect")
+# elenchi pubblici, scaricati da OPNsense: (nome, indirizzi, ogni quanti giorni)
+REDPILL, SURE = "https://massan71.github.io/breach-monitor/api/iocs.json", 75
+FEEDS = {"rp": ("Red Pill, server di malware e attacchi", [REDPILL], "0.25"), "drop": ("Reti in mano a criminali (Spamhaus)", ["https://www.spamhaus.org/drop/drop.txt", "https://www.spamhaus.org/drop/dropv6.txt"], "0.5"),
+         "c2": ("Server di comando di malware (abuse.ch)", ["https://feodotracker.abuse.ch/downloads/ipblocklist.txt"], "0.25"),
+         "et": ("Indirizzi ostili noti (Emerging Threats)", ["https://rules.emergingthreats.net/fwrules/emerging-Block-IPs.txt"], "0.5")}
+# Red Pill pubblica un JSON: OPNsense ne estrae solo indirizzi con fiducia alta, senza le uscite di Tor. Gli indirizzi di casa si scartano anche se ci finissero per errore
+MORE = {"rp": {"type": "urljson", "path_expression": f'.data[] | select((.type=="ip" or .type=="ip:port" or .type=="cidr") and (.confidence // 0) >= {SURE} and (.tor // false | not)) | select(.ioc | test("^(10|127|0|169[.]254|192[.]168|172[.](1[6-9]|2[0-9]|3[01]))[.]") | not) | if .type=="ip:port" then (.ioc | split(":")[0]) else .ioc end'}}
+# gruppi di regole utili in casa, senza quelli che segnalano traffico normale
+RULESETS = ["emerging-malware.rules", "emerging-mobile_malware.rules", "emerging-exploit.rules", "emerging-exploit_kit.rules", "emerging-attack_response.rules", "emerging-worm.rules",
+            "emerging-coinminer.rules", "emerging-phishing.rules", "emerging-scan.rules", "botcc.rules", "compromised.rules", "threatview_CS_c2.rules",
+            "abuse.ch.feodotracker.rules", "abuse.ch.sslblacklist.rules"]
+CATS = {"list": "Indirizzi pericolosi", "malware": "Malware", "exploit": "Attacchi", "scan": "Scansioni", "behave": "Comportamenti", "other": "Altri avvisi"}
+# porte che un dispositivo di casa non ha motivo di cercare su molti indirizzi
+PORTS = {21: "FTP", 22: "SSH", 23: "Telnet", 135: "RPC", 139: "NetBIOS", 445: "condivisione file", 1433: "SQL Server", 2323: "Telnet", 3306: "MySQL", 3389: "desktop remoto", 5432: "PostgreSQL",
+         5555: "ADB", 5900: "VNC", 6379: "Redis", 7547: "TR-069", 8291: "Winbox", 37215: "router Huawei", 52869: "UPnP"}
+WINDOW, WIDE, TALL, MAIL = 600, 20, 100, 10
+
+
+class RedPill:
+    """Il contesto: di che minaccia si tratta, quanto e' sicura e chi l'ha segnalata. Il confronto avviene qui: nessun dato della rete esce."""
+    def __init__(self): self.ips, self.etag, self.at, self.date, self.error = {}, None, 0, None, None
+
+    @staticmethod
+    def read(data):
+        out = {}
+        for r in data["data"]:
+            t, v = str(r.get("type")), str(r.get("ioc"))
+            if t not in ("ip", "ip:port") or r.get("tor"): continue
+            if t == "ip:port": v = v.split(":")[0]
+            try:
+                if not ipaddress.ip_address(v).is_global: continue
+            except ValueError: continue
+            c = int(r.get("confidence") or 0)
+            if v not in out or out[v][1] < c: out[v] = ("".join(x for x in str(r.get("malware") or "minaccia") if x.isprintable())[:80], c, str(r.get("source") or "")[:40])
+        return out
+
+    def refresh(self):
+        if time.time() - self.at < 6 * 3600: return
+        self.at = time.time() - 5.5 * 3600  # se non riesce, riprova tra mezz'ora
+        q = urllib.request.Request(REDPILL, headers={"User-Agent": "EzyOpn", **({"If-None-Match": self.etag} if self.etag else {})})
+        try:
+            with urllib.request.urlopen(q, timeout=60) as r:
+                d = json.loads(r.read(30_000_000))
+                self.ips, self.date, self.etag = self.read(d), str(d.get("generated") or "")[:16], r.headers.get("ETag")
+        except urllib.error.HTTPError as e:
+            if e.code != 304: raise
+        self.at = time.time()
+
+    def about(self, ip):
+        x = self.ips.get(ip)
+        return x and f"{x[0]}, fiducia {x[1]}, segnalato da {x[2]}"
+
+
+def classify(sig):
+    """(categoria, spiegazione) dalla firma di Suricata."""
+    s = sig.upper()
+    if m := re.search(r"CVE[-_ ]?(\d{4})[-_ ](\d{3,7})", s): return "exploit", f"Attacco a una falla nota, CVE-{m[1]}-{m[2]}"
+    if re.search(r"MALWARE|TROJAN|CNC|\bC2\b|FEODO|SSLBL|SSL BLACKLIST|BOTCC|COINMINER|WORM|COBALT", s): return "malware", "Traffico tipico di un malware"
+    if re.search(r"\bSCAN\b", s): return "scan", "Scansione"
+    if re.search(r"EXPLOIT|ATTACK_RESPONSE|SHELLCODE", s): return "exploit", "Tentativo di attacco"
+    if "PHISH" in s: return "malware", "Pagina di phishing"
+    if re.search(r"COMPROMISED|\bDROP\b|DSHIELD|CINS", s): return "list", "Indirizzo pericoloso"
+    return "other", "Avviso"
+
+
+class Guard:
+    """Ricorda per dieci minuti chi ha cercato cosa. Riceve i collegamenti in corso e quelli bloccati."""
+    def __init__(self): self.seen, self.lock = {}, threading.Lock()
+
+    def see(self, mac, dst, port):
+        if not mac or not port: return
+        with self.lock:
+            if len(self.seen) < 200_000: self.seen[(mac, dst, int(port))] = time.monotonic()
+
+    def suspects(self):
+        """[(mac, testo, dettaglio)]"""
+        old, wide, tall = time.monotonic() - WINDOW, {}, {}
+        with self.lock:
+            self.seen = {k: t for k, t in self.seen.items() if t > old}
+            for mac, dst, port in self.seen:
+                if port in PORTS or port == 25: wide.setdefault((mac, port), set()).add(dst)
+                tall.setdefault((mac, dst), set()).add(port)
+        out = [(m, "Cerca di spedire posta da solo, come fa lo spam" if p == 25 else f"Prova molti indirizzi sulla porta {p} ({PORTS[p]}), come una scansione", f"{len(d)} indirizzi") for (m, p), d in wide.items() if len(d) >= (MAIL if p == 25 else WIDE)]
+        return out + [(m, "Prova molte porte dello stesso indirizzo, come una scansione", f"{len(p)} porte di {d}") for (m, d), p in tall.items() if len(p) >= TALL]
+
+
+class Protect(threading.Thread):
+    def __init__(self, svc):
+        super().__init__(daemon=True, name="protect")
+        self.svc, self.store, self.fw, self.guard = svc, svc.store, svc.fw, Guard()
+        self.redpill = RedPill()
+        self.wake, self.busy, self.errors, self.lock = threading.Event(), None, {}, threading.Lock()
+
+    def settings(self): return {"lists": False, "behave": False, "pause": False, "ids": False, "free": [], **self.svc.house.settings()["protect"]}
+
+    # --- eventi
+    def record(self, cat, mac, other, text, detail="", n=1):
+        s = self.settings()
+        if mac in s["free"]: return
+        now = time.time()
+        with self.store.lock:
+            if self.store.one("SELECT COUNT(*) n FROM threats WHERE hour=?", (int(now // 3600),))["n"] > 500: other, detail = "", ""  # un'ondata non deve riempire il disco
+            self.store.write("INSERT INTO threats VALUES(?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET n=n+excluded.n, ts=excluded.ts", (int(now // 3600), cat, mac or "", text, other or "", detail, n, now))
+        if cat == "other" or not mac: return
+        if self.store.one("SELECT 1 FROM alarms WHERE kind='threat' AND mac=? AND message LIKE ? ESCAPE '!' AND ts>?", (mac, text.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%", now - 86400)): return
+        if self.store.one("SELECT COUNT(*) n FROM alarms WHERE kind='threat' AND ts>?", (now - 3600,))["n"] >= 10: return
+        self.svc.alarm("threat", mac, text + (f": {detail}" if detail else f", {other}" if other else ""))
+
+    def blocked(self, items):
+        """Collegamenti fermati dagli elenchi: (mac, destinazione, elenco)."""
+        for mac, dst, feed in items: self.record("list", mac, dst, "Ha cercato un indirizzo pericoloso", self.redpill.about(dst) or FEEDS[feed][0])
+
+    def contact(self, mac, dst):
+        """Collegamento in corso verso un indirizzo segnalato con fiducia piu' bassa: si annota, senza bloccare ne' allarmare."""
+        x = self.redpill.ips.get(dst)
+        if x and x[1] < SURE and self.settings()["lists"] and not self.store.one("SELECT 1 FROM threats WHERE hour>=? AND mac=? AND other=?", (int(time.time() // 3600) - 24, mac, dst)):
+            self.record("other", mac, dst, "Collegato a un indirizzo sospetto, non bloccato", self.redpill.about(dst))
+
+    def behave(self):
+        s, c = self.settings(), self.svc.control
+        found = self.guard.suspects()  # anche da spento: libera la memoria
+        if not s["behave"]: return
+        for mac, text, detail in found:
+            if mac in s["free"] or self.store.one("SELECT 1 FROM threats WHERE cat='behave' AND mac=? AND text=? AND ts>?", (mac, text, time.time() - WINDOW)): continue
+            self.record("behave", mac, "", text, detail)
+            if s["pause"] and c and not self.store.one("SELECT 1 FROM holds WHERE mac=?", (mac,)):
+                try: c.hold(mac, "pause", 60, "protezione")
+                except (RuleError, OpnError) as e: log.warning("pausa di protezione: %s", e)
+
+    # --- Suricata, solo avvisi
+    def ids_on(self):
+        g = self.fw.ids()
+        if g["enabled"] and not self.store.meta("ids_made"):  # lo usa gia' la persona: si leggono solo gli avvisi
+            self.store.set_meta("ids_made", {"own": True})
+            return
+        if not self.store.meta("ids_made"): self.store.set_meta("ids_made", {"own": False, "mode": g["mode"], "interfaces": g["interfaces"], "sets": [r for r, on in self.fw.rulesets().items() if r in RULESETS and not on]})
+        made = self.store.meta("ids_made")
+        if made["own"]: return
+        sets = [r for r in RULESETS if r in self.fw.rulesets()]
+        if not sets: raise OpnError("OPNsense non elenca le regole di Suricata")
+        self.fw.save(f"/api/ids/settings/toggle_ruleset/{','.join(sets)}/1", {}, ok=("1",))
+        nets = ",".join(self.svc.control.nets())  # dal lato di casa si vede quale dispositivo e'
+        self.fw.save("/api/ids/settings/set", {"ids": {"general": {"enabled": "1", "mode": "pcap", "interfaces": nets}}})
+        self.fw.save("/api/ids/service/update_rules", {}, ok=None, timeout=600)
+        self._restart()
+        if not self.fw.ids_running(): raise OpnError("Suricata non è partito: guarda Services, Intrusion Detection, Log File")
+
+    def _restart(self):
+        got = str(self.fw.save("/api/ids/service/reconfigure", {}, ok=None, timeout=300).get("status", "")).strip()
+        if "error" in got.lower() or got == "failed": raise OpnError(f"Suricata: {got[:150]}")
+
+    def ids_off(self):
+        made = self.store.meta("ids_made")
+        if not made: return
+        if not made["own"]:
+            self.fw.save("/api/ids/settings/set", {"ids": {"general": {"enabled": "0", "mode": made["mode"], "interfaces": made["interfaces"] or "wan"}}})
+            if made["sets"]: self.fw.save(f"/api/ids/settings/toggle_ruleset/{','.join(made['sets'])}/0", {}, ok=("0",))
+            self._restart()
+        self.store.set_meta("ids_made", None)
+
+    def alerts(self):
+        """Legge gli avvisi nuovi, dal piu' recente."""
+        last, top = self.store.meta("ids_last") or time.time() - 3600, 0
+        for r in self.fw.ids_alerts():
+            try: t = datetime.strptime(r["timestamp"], "%Y-%m-%dT%H:%M:%S.%f%z").timestamp()
+            except (KeyError, ValueError, TypeError): continue
+            top = max(top, t)
+            if t <= last: break
+            src, dst, by = str(r.get("src_ip", "")), str(r.get("dest_ip", "")), self.svc.by_ip
+            dev, other = (by[src], dst) if src in by else (by[dst], src) if dst in by else (None, src)
+            sig = "".join(c for c in str(r.get("alert", "")) if c.isprintable())[:160]
+            cat, text = classify(sig)
+            self.record(cat, dev and dev["mac"], other, text, sig + (f" ({x})" if (x := self.redpill.about(other)) else ""))
+        if top > last: self.store.set_meta("ids_last", top)
+
+    # --- lavoro in secondo piano: Suricata impiega minuti a scaricare le regole
+    def apply(self):
+        with self.lock:
+            s, c = self.settings(), self.svc.control
+            want = {"lists": s["lists"], "ids": s["ids"]}
+            have = {"lists": bool(self.store.meta("feeds_made")), "ids": bool(self.store.meta("ids_ready"))}
+            for part in want:
+                if want[part] == have[part] and not self.errors.get(part): continue
+                self.busy = part
+                try:
+                    if part == "lists": c.feeds(want[part], FEEDS, MORE)
+                    elif want[part]:
+                        self.ids_on()
+                        self.store.set_meta("ids_last", time.time())
+                        self.store.set_meta("ids_ready", True)
+                    else:
+                        self.ids_off()
+                        self.store.set_meta("ids_ready", False)
+                    self.errors.pop(part, None)
+                except OpnError as e:
+                    if str(e) != self.errors.get(part): log.warning("%s: %s", part, e)
+                    self.errors[part] = str(e)
+                finally: self.busy = None
+
+    def tick(self):
+        c = self.svc.control
+        if c and c.ready: self.apply()
+        self.behave()
+        if self.settings()["lists"] or self.settings()["ids"]:
+            try:
+                self.redpill.refresh()
+                self.redpill.error = None
+            except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+                if str(e) != self.redpill.error: log.warning("Red Pill: %s", e)
+                self.redpill.error = str(e)
+        if self.settings()["ids"] and self.store.meta("ids_ready"):
+            try:
+                self.alerts()
+                self.errors.pop("alerts", None)
+            except OpnError as e: self.errors["alerts"] = str(e)
+
+    def run(self):
+        while not self.svc.stop.is_set():
+            self.wake.wait(60)
+            self.wake.clear()
+            if self.svc.stop.is_set(): return
+            try: self.tick()
+            except Exception: log.exception("protezione")
+
+    def save(self, b):
+        self.svc.need()
+        s = self.settings()
+        for k in ("lists", "behave", "pause", "ids"):
+            if k in b: s[k] = b[k] is True
+        if "free" in b:
+            free = sorted({str(m).lower() for m in b["free"]})
+            if not set(free) <= {r["mac"] for r in self.store.rows("SELECT mac FROM devices")}: raise RuleError("Uno dei dispositivi non è conosciuto.")
+            s["free"] = free
+        self.svc.house.change(protect=s)
+        names = {"lists": "indirizzi pericolosi", "behave": "comportamenti", "pause": "pausa automatica", "ids": "Suricata"}
+        self.svc.audit("Protezione: " + (", ".join(names[k] for k in names if s[k]) or "spenta"), "app")
+        for k in ("lists", "ids"):
+            if k in b: self.errors.pop(k, None)
+        self.busy = next((k for k in ("lists", "ids") if k in b), None)
+        self.wake.set()
+        return self.view()
+
+    def view(self):
+        step, n = 6, 28
+        last = int(time.time() // 3600) // step
+        by, start = {}, (last - n + 1) * step
+        for r in self.store.rows("SELECT hour, cat, SUM(n) n FROM threats WHERE hour>=? GROUP BY hour, cat", (start,)):
+            if 0 <= (i := r["hour"] // step - last + n - 1) < n: by.setdefault(r["cat"], [0] * n)[i] += r["n"]
+        made, feeds = self.store.meta("ids_made") or {}, []
+        if self.store.meta("feeds_made"):
+            try: feeds = [{"name": FEEDS[k][0], "count": v} for k, v in self.svc.control.feed_sizes(FEEDS).items()]
+            except OpnError as e: self.errors["feeds"] = str(e)
+        return {**self.settings(), "busy": self.busy, "errors": self.errors, "cats": CATS, "times": [(start // step + i) * step * 3600 for i in range(n)], "step": step * 3600, "by_cat": by, "feeds": feeds,
+                "ids_ready": bool(self.store.meta("ids_ready")), "ids_own": bool(made.get("own")), "redpill": {"count": len(self.redpill.ips), "date": self.redpill.date, "error": self.redpill.error},
+                "events": self.store.rows("SELECT t.cat, t.mac, t.text, t.detail, MAX(t.other) other, SUM(t.n) n, MAX(t.ts) ts, d.name, d.custom_name, d.vendor, d.ip FROM threats t LEFT JOIN devices d USING(mac)"
+                                          " WHERE t.hour>=? GROUP BY t.cat, t.mac, t.text, t.detail ORDER BY MAX(t.ts) DESC LIMIT 40", (start,))}

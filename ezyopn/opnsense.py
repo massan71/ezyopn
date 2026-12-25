@@ -13,15 +13,18 @@ SYSTEM = "/api/diagnostics/system/system_information"
 STATS = "/api/firewall/filter_util/rule_stats"
 TEMPLATE = "/api/firewall/filter/get_rule"
 FORWARDS = "/api/firewall/d_nat/search_rule?rowCount=-1"
+OURS = "/api/firewall/alias/search_item?rowCount=-1&searchPhrase=ezyopn_"
+IDS, IDS_SETS, IDS_STATUS = "/api/ids/settings/get", "/api/ids/settings/list_rulesets?rowCount=-1", "/api/ids/service/status"
 GEO = "/api/firewall/alias/get_geo_i_p"
 FILTERS = "/api/unbound/settings/search_dnsbl"
 INCOMING = "/api/firewall/filter/search_rule?rowCount=-1&interface="
 STATES = "/api/diagnostics/firewall/query_states"
-ALLOWED = {ARP, TIME, RES, NETS, RULES, NDP, SYSTEM, STATS, TEMPLATE, FORWARDS, FILTERS, GEO, *LEASES.values()}
+ALLOWED = {ARP, TIME, RES, NETS, RULES, NDP, SYSTEM, STATS, TEMPLATE, FORWARDS, FILTERS, GEO, OURS, IDS, IDS_SETS, IDS_STATUS, *LEASES.values()}
 _ID = "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
 WRITES = re.compile(f"/api/(firewall/(alias/(set_item|del_item)/{_ID}|alias/reconfigure|filter/(set_rule|del_rule)/{_ID}"
                     f"|filter/toggle_rule/{_ID}/[01]|filter/apply)|diagnostics/firewall/kill_states"
-                    f"|unbound/(settings/(set_dnsbl|del_dnsbl)/{_ID}|service/dnsbl))")
+                    f"|unbound/(settings/(set_dnsbl|del_dnsbl)/{_ID}|service/dnsbl)"
+                    r"|ids/(settings/(set|toggle_ruleset/[\w.,-]+/[01])|service/(update_rules|reconfigure)))")
 MAX_BODY = 20_000_000
 
 
@@ -94,6 +97,24 @@ class Opnsense:
         try: g = self.get(GEO)["alias"]["geoip"]
         except (KeyError, TypeError): raise OpnError("dati dei paesi non leggibili") from None
         return {"count": int(g.get("address_count") or 0), "date": str(g.get("timestamp") or "")[:10], "set": bool(g.get("url"))}
+
+    def ids(self):
+        """Impostazioni di Suricata: acceso, modo, interfacce."""
+        try: g = self.get(IDS)["ids"]["general"]
+        except (KeyError, TypeError): raise OpnError("impostazioni di Suricata non leggibili") from None
+        pick = lambda v: ",".join(k for k, x in v.items() if isinstance(x, dict) and str(x.get("selected")) in ("1", "True") and k) if isinstance(v, dict) else str(v or "")
+        return {"enabled": str(g.get("enabled")) == "1", "mode": pick(g.get("mode")) or "pcap", "interfaces": pick(g.get("interfaces"))}
+
+    def rulesets(self): return {str(r.get("filename")): str(r.get("enabled")) == "1" for r in self.table(IDS_SETS)}
+
+    def ids_running(self):
+        r = self.get(IDS_STATUS)
+        return isinstance(r, dict) and r.get("status") == "running"
+
+    def ids_alerts(self, n=300):
+        """Gli ultimi avvisi, dal piu' recente. E' una lettura, anche se OPNsense la vuole in POST."""
+        r = self._send("POST", "/api/ids/service/query_alerts", {"current": 1, "rowCount": n})
+        return r.get("rows") or [] if isinstance(r, dict) else []
 
     def rule_stats(self):
         r = self.get(STATS)

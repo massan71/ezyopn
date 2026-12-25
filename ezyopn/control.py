@@ -4,7 +4,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 from . import rules
 from .household import COUNTRIES
-from .opnsense import OpnError
+from .opnsense import OURS, OpnError
 
 log = logging.getLogger("control")
 SINGLE = 24  # paesi con una regola ciascuno
@@ -240,6 +240,10 @@ class Control:
                 self._drop("vpnstop", [])
                 self._drop("vpn", [self.tag + "_vpn"])
                 self.store.set_meta("vpn_made", False)
+            if self.store.meta("feeds_made", False):
+                from .protect import FEEDS
+                self._geo_drop([f"bad_{k}" for k in FEEDS])
+                self.store.set_meta("feeds_made", False)
             if parts := self._geo_parts():
                 self._geo_drop([*parts, "geofree"])
                 self.store.set_meta("geo_parts", [])
@@ -361,6 +365,37 @@ class Control:
             self.home.change(geo=self.store.meta("geo_prev", {"on": [], "free": []}), geo_trial=None)
             self.audit("Paesi bloccati: tornati come prima", who)
             self._geo(self.world())
+
+    # --- elenchi di indirizzi pericolosi, scaricati da OPNsense
+    def feeds(self, on, feeds, more={}):
+        with self.lock:
+            self._need()
+            names = [f"bad_{k}" for k in feeds]
+            def drop():
+                self._geo_drop(names)
+                self._reload()
+                self.store.set_meta("feeds_made", False)
+            if not on: return drop() if self.store.meta("feeds_made") else None
+            self.store.set_meta("feeds_made", True)
+            try:
+                for k, (title, urls, days) in feeds.items(): self._alias(f"{self.tag}_bad_{k}", "urltable", urls, title, **{"updatefreq": days, **more.get(k, {})})
+                self.fw.save("/api/firewall/alias/reconfigure", {}, ok=("ok",), timeout=170)
+                for n, (k, f) in enumerate(feeds.items()):
+                    self._rule(f"bad_{k}", {"action": "block", "quick": "1", "interfacenot": "1", "interface": self.wan, "direction": "in", "ipprotocol": "inet46", "protocol": "any", "log": "1",
+                                            "source_net": "any", "source_not": "0", "destination_net": f"{self.tag}_bad_{k}", "destination_not": "0"}, 70000 + n, "pericolosi: " + f[0], True)
+                self._apply()
+                time.sleep(1)
+                self.fw.arp()  # OPNsense risponde ancora? Altrimenti si torna indietro
+            except OpnError:
+                try: drop()
+                except OpnError as e: log.error("elenchi non ripuliti: %s", e)
+                raise
+
+    def feed_codes(self, feeds): return {self._id(f"rule:bad_{k}"): k for k in feeds}
+
+    def feed_sizes(self, feeds):
+        rows = {r.get("name"): r for r in self.fw.table(OURS)}
+        return {k: int(rows.get(f"{self.tag}_bad_{k}", {}).get("current_items") or 0) for k in feeds}
 
     # --- VPN per dispositivo
     def _vpn(self, w):

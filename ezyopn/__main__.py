@@ -1,7 +1,7 @@
 import argparse, getpass, hashlib, json, logging, os, queue, signal, socket, ssl, sys, threading, time, tomllib
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from . import api, auth, control, dns, ettore, events, filterlog, household, inventory, line, mcp, notify, rules, speed, traffic, update, watch
+from . import api, auth, control, dns, ettore, events, filterlog, household, inventory, line, mcp, notify, protect, rules, speed, traffic, update, watch
 from .opnsense import Opnsense, OpnError
 from .siem import Sender
 from .store import Store
@@ -41,19 +41,20 @@ class Service:
         self.line = line.Line(x, self.store, self.stop, self.line_changed) if x.get("enabled", True) else None
         self.traffic = traffic.Traffic(self) if cfg.get("traffic", {}).get("enabled", True) else None
         self.updates = update.Updates()
+        self.protect = protect.Protect(self)
         self.watch, self.speed = watch.Watch(self), speed.Speed(self.store, self.stop)
         reads = {"/api/status": lambda q: self.status(), "/api/home": self.home, "/api/devices": self.devices,
                  "/api/device": self.device, "/api/alarms": self.alarms}
         writes = {"/api/alarm": self.handle_alarm, "/api/device": self.rename, "/api/rule/preview": self.preview, "/api/ask": self.ask}
         reads |= {"/api/caps": self.caps, "/api/rules": self.rules_page, "/api/people": self.people, "/api/settings": self.settings, "/api/filters": lambda q: self.filters.view() if self.filters else self.need(),
                   "/api/traffic": lambda q: self.traffic.day(q.get("mac")) if self.traffic else None, "/api/line": lambda q: {**(self.line.view() if self.line else {"off": True}), "test": self.speed.view()},
-                  "/api/security": lambda q: self.watch.security(), "/api/vpn": self.vpn, "/api/countries": self.countries, "/api/update": lambda q: self.updates.view(q.get("now") == "1"), "/api/proposals": self.proposals}
+                  "/api/security": lambda q: self.watch.security(), "/api/vpn": self.vpn, "/api/countries": self.countries, "/api/protection": lambda q: self.need() and self.protect.view(), "/api/update": lambda q: self.updates.view(q.get("now") == "1"), "/api/proposals": self.proposals}
         guard = {"/api/hold": lambda b: self.need().hold(str(b["mac"]), b["mode"], int(b["minutes"]) if b.get("minutes") else None),
                  "/api/rule/add": lambda b: self.need().add(b["spec"]), "/api/rule/confirm": lambda b: self.need().confirm(b["id"]),
                  "/api/rule/toggle": lambda b: self.need().toggle(b["id"], b["on"] is True), "/api/rule/delete": lambda b: self.need().delete(b["id"])}
         guard |= {"/api/group/save": self.group_save, "/api/group/delete": self.group_delete, "/api/group/pause": self.group_pause, "/api/group/extra": self.group_extra,
                   "/api/mode": self.mode_set, "/api/mode/save": self.mode_save, "/api/settings": self.settings_save, "/api/filters": lambda b: self.need() and self.filters.save(b),
-                  "/api/vpn": self.vpn_save, "/api/countries": self.countries_save, "/api/update": self.update_start, "/api/countries/confirm": self.countries_end, "/api/accept": self.accept, "/api/proposal": self.decide}
+                  "/api/vpn": self.vpn_save, "/api/countries": self.countries_save, "/api/protection": self.protect.save, "/api/update": self.update_start, "/api/countries/confirm": self.countries_end, "/api/accept": self.accept, "/api/proposal": self.decide}
         writes |= guard | {"/api/notify/test": self.notify_test, "/api/speed": lambda b: self.speed.start()}
         c = cfg.get("control", {})
         self.control = control.Control(c, self.fw, self.store, self.world, self.audit, self.house) if c.get("enabled") else None
@@ -100,7 +101,7 @@ class Service:
         d = self.store.one("SELECT * FROM devices WHERE mac=?", (mac,)) if mac else None
         who = d and (d["custom_name"] or d["name"] or d["vendor"] or d["ip"])
         if self.siem_on and kind != "new_device": self.store.push([events.alarm(kind, f"{who}: {text}" if who else text, d and {**d, "name": who}, self.name)])
-        if kind != "line": self.notify.push(kind, {"new_device": "Nuovo dispositivo", "blocks": "Attività insolita", "upload": "Attività insolita", "firewall": "Firewall"}.get(kind, "EzyOpn"),
+        if kind != "line": self.notify.push(kind, {"new_device": "Nuovo dispositivo", "blocks": "Attività insolita", "upload": "Attività insolita", "firewall": "Firewall", "threat": "Protezione"}.get(kind, "EzyOpn"),
                                             text if kind == "new_device" or not who else f"{who}. {text}", page or "alarms")
 
     def line_changed(self, down, start, stop):
@@ -417,7 +418,8 @@ class Service:
             while len(batch) < 500:
                 try: batch.append(self.inbox.get_nowait())
                 except queue.Empty: break
-            out, hits, geo = [], [], []
+            out, hits, geo, bad = [], [], [], []
+            feeds = self.control.feed_codes(protect.FEEDS) if self.control else {}
             codes = self.control.geo_codes() if self.control else {}
             for raw in batch:
                 e = filterlog.parse(raw.decode("utf-8", "replace"))
@@ -427,6 +429,8 @@ class Service:
                 if denied:
                     dev = self.by_ip.get(e["src"]) or self.by_ip.get(e["dst"]) or {"mac": ""}
                     hits.append((dev["mac"], e["dst"], e.get("dport", 0)))
+                    if s := self.by_ip.get(e["src"]): self.protect.guard.see(s["mac"], e["dst"], e.get("dport", 0))
+                    if e["tracker"] in feeds: bad.append((dev["mac"], e["dst"], feeds[e["tracker"]]))
                     if e["tracker"] in codes: geo.append((dev["mac"], e["dst"], codes[e["tracker"]]))
                 if self.siem_on and (denied or self.passes): out.append(events.firewall(e, self.by_ip, self.name))
             if out or hits:
@@ -434,6 +438,7 @@ class Service:
                     self.store.push(out)
                     self.store.count_blocks(hits)
                     if geo: self.store.count_geo(geo)
+                    self.protect.blocked(bad)
                 except Exception: self.lost += len(out); log.exception("coda non scrivibile")
 
     def run(self):
@@ -441,7 +446,7 @@ class Service:
         for t in work: t.start()
         if self.sender: self.sender.start()
         if self.control: threading.Thread(target=self.control.loop, args=(self.stop,), daemon=True).start()
-        for t in (self.traffic, self.line, self.watch, self.filters, self.notify):
+        for t in (self.traffic, self.line, self.watch, self.filters, self.notify, self.protect):
             if t: t.start()
         for w in self.web: threading.Thread(target=w.serve_forever, daemon=True).start()
         if not self.login.ready(): log.warning("password dell'app non impostata: usa --set-password")

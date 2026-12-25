@@ -254,6 +254,32 @@ Object.assign(pages, {
       c.top.length ? el("h2", {}, "Verso") : null, c.top.length ? el("div", { class: "card list" }, ...c.top.map(x => info(site(x), [x.name && x.dst, x.country && nome(x.country)].filter(Boolean).join(", "), num(x.n)))) : null,
       el("div", { class: "mute" }, "Conta dove si trova il server, non chi lo gestisce. Una regola «Consenti» verso un indirizzo preciso vale più del blocco. I collegamenti già aperti finiscono da soli.")];
   },
+  async protection() {
+    await getCaps();
+    if (!caps.control) return [back("Home", "#home"), el("h1", {}, "Protezione"), off("--enable-control")];
+    const p = await api("/api/protection"), say = saying(), all = Object.values(p.by_cat).flat().reduce((a, b) => a + b, 0), cls = { list: "c1", exploit: "c2", scan: "c3", behave: "c4", malware: "c5", other: "cx" };
+    if (p.busy) setTimeout(() => location.hash === "#protection" && !document.querySelector("dialog, details[open]") && show(), 4000);
+    const set = b => async e => { e.currentTarget.disabled = true; try { await api("/api/protection", b); await show(); } catch (x) { await show(); fail(x); } };
+    const sw = (k, label, ask) => el("button", { type: "button", role: "switch", class: "switch", "aria-checked": String(p[k]), "aria-label": label, disabled: !!p.busy, onclick: e => { if (ask && !p[k] && !confirm(ask)) return; set({ [k]: !p[k] })(e); } });
+    const part = (k, title, about, extra, ask) => el("div", { class: "card" }, el("div", { class: "row1" }, el("div", {}, el("b", {}, title), el("div", { class: "mute" }, about)), sw(k, title, ask)),
+      p.errors[k] ? el("div", { class: "warn" }, /403/.test(p.errors[k]) ? "Manca un permesso: in OPNsense aggiungi all'utente ezyopn «Services: Intrusion Detection»." : "Non riuscito: " + p.errors[k]) : null, ...extra);
+    const day = t => new Date(t * 1000).toLocaleDateString("it-IT", { weekday: "short", hour: "2-digit" });
+    const series = Object.keys(p.cats).filter(k => p.by_cat[k]).map(k => ({ name: p.cats[k], cls: cls[k], values: p.by_cat[k] })), any = p.lists || p.behave || p.ids;
+    return [back("Home", "#home"), el("div", {}, el("h1", {}, "Protezione"), el("div", { class: "mute" }, any ? "Ultimi 7 giorni" : "Tutto spento: scegli cosa accendere")), say,
+      any || all ? el("div", { class: "card" }, el("div", { class: "row1" }, el("b", {}, "Eventi"), el("div", { class: "big" }, num(all))),
+        all ? plot({ kind: "stack", xs: p.times, step: p.step, stamp: day, total: "Totale 7 giorni", series, show: num, label: "Eventi di protezione per tipo" }) : el("div", { class: "mute" }, "Nessuno, ed è una buona notizia.")) : null,
+      part("lists", "Indirizzi pericolosi", "Blocca reti criminali e server usati dai malware", [p.busy === "lists" ? el("div", { class: "mute", role: "status" }, "Applico…") : null,
+        p.lists ? el("div", { class: "mute" }, p.redpill.error ? "Red Pill non raggiungibile da EzyOpn: il blocco continua, mancano i dettagli." : p.redpill.count ? `Red Pill spiega ogni minaccia: ${num(p.redpill.count)} indirizzi, aggiornato ${p.redpill.date.replace("T", " ")} UTC` : "Red Pill in arrivo…") : null,
+        p.lists && p.feeds.length ? el("div", {}, ...p.feeds.map(f => el("div", { class: "row1 mute" }, el("span", {}, f.name), el("span", {}, f.count ? num(f.count) : "in arrivo")))) : null]),
+      part("behave", "Comportamenti sospetti", "Avvisa se un dispositivo fa scansioni o spedisce posta da solo", p.behave ? [el("div", { class: "row1" }, el("div", {}, el("b", {}, "Pausa automatica"), el("div", { class: "mute" }, "Toglie Internet per un'ora a chi si comporta così")), sw("pause", "Pausa automatica"))] : []),
+      part("ids", "Rilevamento delle intrusioni", "Suricata riconosce malware e attacchi a falle note. Solo avvisi: non blocca nulla", [p.busy === "ids" ? el("div", { class: "mute", role: "status" }, "OPNsense scarica le regole: può servire qualche minuto.") : null,
+        p.ids && p.ids_own ? el("div", { class: "mute" }, "Era già acceso: EzyOpn legge gli avvisi e non cambia le tue impostazioni.") : null, p.errors.alerts ? el("div", { class: "mute" }, "Avvisi non leggibili: " + p.errors.alerts) : null],
+        "Accendere Suricata in OPNsense?\n\nUsa parecchia memoria, in media tra mezzo e un gigabyte, e un po' di processore. Controlla la Home dopo qualche minuto."),
+      p.events.length ? el("h2", {}, "Ultimi eventi") : null,
+      p.events.length ? el("div", { class: "card list" }, ...p.events.map(e => el(e.mac ? "a" : "div", { class: "row", ...(e.mac && { href: "#device/" + encodeURIComponent(e.mac) }) }, el("div", { class: "grow" }, el("b", { class: "key" }, el("i", { class: cls[e.cat] }), e.mac ? distinct(e) : "Dispositivo non noto"), e.text, el("small", {}, [e.detail, e.other, when(e.ts)].filter(Boolean).join(", "))), el("div", { class: "num" }, num(e.n))))) : null,
+      el("details", { class: "card" }, el("summary", {}, el("b", {}, "Dispositivi esclusi" + (p.free.length ? `, ${p.free.length}` : ""))), el("div", { class: "mute" }, "Per esempio un computer con cui fai prove di sicurezza. Gli indirizzi pericolosi restano bloccati anche per loro."), await devicePicks(p.free, v => p.free = v), act("Salva", "", async () => { await api("/api/protection", { free: p.free }); show(); }, say)),
+      el("div", { class: "mute" }, "Non vede cosa succede tra due dispositivi della stessa rete, né dentro il traffico cifrato. Contro il ransomware servono anche copie dei dati staccate dalla rete e computer aggiornati.")];
+  },
   async proposals() {
     const [p] = await Promise.all([api("/api/proposals"), getCaps()]), open = p.filter(x => x.state === "in attesa"), old = p.filter(x => x.state !== "in attesa"), say = saying();
     const go = (x, ok) => async () => { const r = await api("/api/proposal", { id: x.id, ok }); if (ok && r.kind === "rule") location.hash = "rules"; else await show(); };
@@ -294,7 +320,7 @@ Object.assign(pages, {
   async settings() {
     const [s] = await Promise.all([api("/api/settings"), getCaps()]), say = saying();
     const save = async b => { try { await api("/api/settings", b); show(); } catch (x) { fail(x, say); } };
-    const kinds = { new_device: "Dispositivo nuovo", blocks: "Molti blocchi insoliti", upload: "Invio di dati insolito", line: "Interruzioni di Internet", firewall: "OPNsense non risponde", brief: "Riepilogo del mattino", proposal: "Proposte di Claude" };
+    const kinds = { new_device: "Dispositivo nuovo", blocks: "Molti blocchi insoliti", upload: "Invio di dati insolito", line: "Interruzioni di Internet", firewall: "OPNsense non risponde", brief: "Riepilogo del mattino", proposal: "Proposte di Claude", threat: "Protezione: malware, attacchi, scansioni" };
     const sw = (on, label, fn) => el("button", { type: "button", role: "switch", class: "switch", "aria-checked": String(on), "aria-label": label, onclick: fn }), ntfy = s.sinks.ntfy;
     return [back("Home", "#home"), el("h1", {}, "Impostazioni"), say,
       el("div", { class: "card list" }, el("div", { class: "row" }, el("div", {}, el("b", {}, "Quarantena"), el("small", {}, "Un dispositivo nuovo resta senza Internet finché non lo accetti. Può passare qualche decina di secondi prima che sia isolato.")), sw(s.quarantine, "Quarantena", () => save({ quarantine: !s.quarantine })))),

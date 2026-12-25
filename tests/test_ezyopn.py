@@ -2,7 +2,7 @@ import base64, hashlib, http.client, io, json, os, re, shutil, socket, sqlite3, 
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from datetime import datetime
-from ezyopn import auth, control, dns, doctor, ettore, household, line, mcp, notify, rules, setup, speed, update, events, filterlog, inventory, traffic, watch
+from ezyopn import auth, control, dns, doctor, ettore, household, line, mcp, notify, protect, rules, setup, speed, update, events, filterlog, inventory, traffic, watch
 from ezyopn.__main__ import Service
 from ezyopn.store import Store
 from ezyopn.opnsense import Opnsense, OpnError
@@ -74,6 +74,13 @@ class EndToEnd(unittest.TestCase):
         self.posts, self.aliases, self.rules, self.refuse, self.deny = [], {}, {}, False, False
         self.dnsbl, self.states, self.stats, self.forbid, self.forwards, self.incoming, self.geo, self.pending = {}, [], {}, (), [], [], 1000, "Click to check for updates."
 
+        self.ids, self.sets, self.alerts = {"enabled": "0", "mode": "netmap", "interfaces": "wan"}, {f: "0" for f in protect.RULESETS + ["emerging-games.rules"]}, []
+        def ids(p, b):  # come IDS/Api: impostazioni, gruppi di regole, servizio
+            if p[-1] == "set": self.ids.update(b["ids"]["general"]); return {"result": "saved"}
+            if "toggle_ruleset" in p:
+                fs = p[-2].split(","); [self.sets.__setitem__(f, p[-1]) for f in fs if f in self.sets]; return {"status": p[-1] if all(f in self.sets for f in fs) else "error"}
+            return {"rows": self.alerts, "total": len(self.alerts)} if p[-1] == "query_alerts" else {"status": "OK"}
+
         class H(BaseHTTPRequestHandler):
             def do_GET(s):
                 me.seen.append((s.command, s.headers.get("Authorization")))
@@ -81,7 +88,9 @@ class EndToEnd(unittest.TestCase):
                 data = [{"mac": "aa:00:00:00:00:51", "ip": "2a00:1:2:3::51", "intf": "igb1", "intf_description": "LAN"}] if "get_ndp" in s.path else \
                     {"name": "fw", "versions": ["OPNsense 26.7.1-amd64"], "updates": me.pending} if "system_information" in s.path else {"status": "ok", "stats": me.stats} if "rule_stats" in s.path else \
                     {"rule": {"gateway": {"": {"value": "none", "selected": 1}, "WAN_GW": {"value": "WAN_GW - 198.51.100.1", "selected": 0}, "VPN_GW": {"value": "VPN_GW - 10.9.0.1", "selected": 0}}}} if s.path.endswith("filter/get_rule") else \
-                    {"alias": {"geoip": {"url": "https://x/?license_key=SEGRETA", "usages": 0, "address_count": me.geo, "timestamp": "2026-12-22T10:00:00"}}} if "get_geo" in s.path else {"rows": []} if "search_dnsbl" in s.path else {"rows": me.forwards} if "d_nat" in s.path else {"rows": me.incoming} if "interface=wan" in s.path else {"interfaces": {"items": [{"value": "wan", "label": "WAN"}, {"value": "lan", "label": "LAN"}, {"value": "opt1", "label": "IoT"}]}} if "interface_list" in s.path else \
+                    {"alias": {"geoip": {"url": "https://x/?license_key=SEGRETA", "usages": 0, "address_count": me.geo, "timestamp": "2026-12-22T10:00:00"}}} if "get_geo" in s.path else {"ids": {"general": {"enabled": me.ids["enabled"], "mode": {k: {"value": k, "selected": int(k == me.ids["mode"])} for k in ("pcap", "netmap", "divert")}, "interfaces": {k: {"value": k, "selected": int(k in me.ids["interfaces"].split(","))} for k in ("wan", "lan", "opt1")}}}} if "ids/settings/get" in s.path else \
+                    {"rows": [{"filename": k, "enabled": v} for k, v in me.sets.items()]} if "list_rulesets" in s.path else {"status": "running" if me.ids["enabled"] == "1" else "stopped"} if "ids/service" in s.path else \
+                    {"rows": [{**a, "current_items": "1200"} for a in me.aliases.values()]} if "alias/search_item" in s.path else {"rows": []} if "search_dnsbl" in s.path else {"rows": me.forwards} if "d_nat" in s.path else {"rows": me.incoming} if "interface=wan" in s.path else {"interfaces": {"items": [{"value": "wan", "label": "WAN"}, {"value": "lan", "label": "LAN"}, {"value": "opt1", "label": "IoT"}]}} if "interface_list" in s.path else \
                     {"rows": [{"uuid": k} for k in me.rules]} if "search_rule" in s.path else {"rows": LEASES} if "leases" in s.path else me.arp if "get_arp" in s.path else {"uptime": "1 giorno", "memory": {"total": "100", "used": 40}}
                 b = json.dumps(data).encode()
                 s.send_response(200); s.send_header("Content-Length", str(len(b))); s.end_headers(); s.wfile.write(b)
@@ -89,6 +98,7 @@ class EndToEnd(unittest.TestCase):
                 b = json.loads(s.rfile.read(int(s.headers["Content-Length"]))); p = s.path.split("/"); me.posts.append((s.path, b)); out = {"status": "OK"}
                 if me.deny or any(x in s.path for x in me.forbid): s.send_response(403); s.send_header("Content-Length", "2"); s.end_headers(); s.wfile.write(b"{}"); return
                 if p[-2] in ("set_item", "set_rule") and not re.fullmatch("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", p[-1]): out = {"result": "failed"}  # come Type::isUUID
+                elif "/api/ids/" in s.path: out = ids(p, b)
                 elif "set_item" in p and b["alias"]["type"] == "geoip" and not (set(b["alias"]["content"].split("\n")) <= set(household.COUNTRIES) and b["alias"]["proto"] == "IPv4,IPv6"): out = {"result": "failed"}
                 elif "set_item" in p: me.aliases[p[-1]] = b["alias"]; out = {"result": "saved"}
                 elif "set_rule" in p:
@@ -605,6 +615,52 @@ class EndToEnd(unittest.TestCase):
         l.step(now + 90); self.assertEqual(told[1:], [(False, now + 30, now + 90)])
         v = l.view(); self.assertEqual((v["down"], v["ms"], v["loss"], len(v["hours"])), (False, 16.0, 66.7, 24))
 
+    def test_protection(self):
+        s, th = self.controlled()
+        P = s.protect; rp = {"generated": "2026-12-25T19:01:00Z", "data": [{"type": "ip:port", "ioc": "151.101.5.5:443", "malware": "Cobalt Strike", "confidence": 90, "source": "ThreatFox"}, {"type": "ip", "ioc": "151.101.6.6", "malware": "Sliver", "confidence": 55, "source": "X"},
+              {"type": "ip", "ioc": "192.168.1.1", "confidence": 99}, {"type": "ip", "ioc": "151.101.7.7", "confidence": 90, "tor": True}, {"type": "url", "ioc": "http://a"}, {"type": "cidr", "ioc": "151.101.8.0/24", "confidence": 95}]}
+        P.redpill.refresh = lambda: None; P.redpill.ips = protect.RedPill.read(rp); self.assertEqual(set(P.redpill.ips), {"151.101.5.5", "151.101.6.6"})
+        try:
+            for sig, cat in (("ET EXPLOIT Apache log4j RCE Attempt (CVE-2021-44228)", "exploit"), ("ET MALWARE Win32/Emotet CnC Activity", "malware"), ("ET SCAN Potential SSH Scan OUTBOUND", "scan"), ("ET WEB boh", "other")): self.assertEqual(protect.classify(sig)[0], cat)
+            self.assertIn("CVE-2021-44228", protect.classify("X CVE_2021_44228 y")[1])
+            # elenchi: un errore non lascia residui, poi si accendono e si spengono
+            base = (len(self.rules), len(self.aliases)); self.refuse = True; P.save({"lists": True})
+            self.assertTrue(wait(lambda: P.errors.get("lists"))); self.assertEqual((len(self.rules), len(self.aliases)), base); self.refuse = False; P.wake.set()
+            self.assertTrue(wait(lambda: len(P.view()["feeds"]) == 4 and not P.busy)); self.assertEqual(P.errors, {})
+            a = self.by_name("_bad_drop"); self.assertEqual((a["type"], a["content"].count("https://"), a["updatefreq"], P.view()["feeds"][0]["count"]), ("urltable", 2, "0.5", 1200))
+            a = self.by_name("_bad_rp"); self.assertEqual((a["type"], a["content"]), ("urljson", protect.REDPILL))
+            if shutil.which("jq"): self.assertEqual(subprocess.run(["jq", "-r", a["path_expression"]], input=json.dumps(rp), capture_output=True, text=True, check=True).stdout.split(), ["151.101.5.5", "151.101.8.0/24"])
+            u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            for _ in range(3): u.sendto((BSD + V4.replace("1000000103", s.control._id("rule:bad_c2"))).encode(), s.udp.getsockname())
+            u.close(); self.assertTrue(wait(lambda: [e["n"] for e in P.view()["events"]] == [3]))
+            self.assertEqual([(x["kind"], x["mac"]) for x in s.alarms(None)], [("threat", self.CAM)])  # tre eventi, un solo allarme
+            P.blocked([(self.CAM, "151.101.5.5", "rp")]); self.assertIn("Cobalt Strike, fiducia 90, segnalato da ThreatFox", [e["detail"] for e in P.view()["events"]])
+            n = len(s.alarms(None)); [P.contact(self.TV, i) for i in ("151.101.6.6", "151.101.6.6", "151.101.5.5", "8.8.8.8")]; self.assertEqual(([e["n"] for e in P.view()["events"] if e["cat"] == "other"], len(s.alarms(None))), ([1], n))
+            # comportamenti: normale navigazione no, scansione si', con pausa
+            for i in range(300): P.guard.see(self.TV, f"151.101.{i // 250}.{i % 250}", 443)
+            for i in range(19): P.guard.see(self.TV, f"151.101.9.{i}", 23)
+            self.assertEqual(P.guard.suspects(), [])
+            P.save({"behave": True, "pause": True}); P.guard.see(self.TV, "151.101.9.99", 23); P.behave(); P.behave()
+            self.assertEqual((s.device({"mac": self.TV})["hold"], len([e for e in P.view()["events"] if e["cat"] == "behave"])), ("pause", 1))
+            for i in range(120): P.guard.see(self.CAM, "192.168.1.42", 1000 + i)
+            self.assertIn("120 porte", P.guard.suspects()[-1][2]); P.save({"free": [self.CAM]}); P.behave(); self.assertIsNone(s.device({"mac": self.CAM})["hold"]); P.save({"free": []})
+            # Suricata: solo avvisi, lato di casa, poi torna com'era
+            P.save({"ids": True}); self.assertTrue(wait(lambda: s.store.meta("ids_ready") and not P.busy))
+            self.assertEqual(self.ids, {"enabled": "1", "mode": "pcap", "interfaces": "lan,opt1"}); self.assertEqual((self.sets["emerging-malware.rules"], self.sets["emerging-games.rules"]), ("1", "0"))
+            ts = lambda d: datetime.fromtimestamp(time.time() + d, s.tz).strftime("%Y-%m-%dT%H:%M:%S.%f%z")
+            self.alerts = [{"timestamp": ts(5), "alert": "ET MALWARE Prova CnC", "src_ip": "192.168.1.42", "dest_ip": "151.101.1.1"}, {"timestamp": ts(4), "alert": "ET EXPLOIT X CVE-2024-1234", "src_ip": "151.101.2.2", "dest_ip": "192.168.1.51"}, {"timestamp": ts(-9000), "alert": "vecchio"}]
+            P.alerts(); P.alerts(); ev = {e["cat"]: e for e in P.view()["events"]}
+            self.assertEqual((ev["malware"]["mac"], ev["malware"]["n"], ev["exploit"]["mac"], ev["exploit"]["other"], len([e for e in P.view()["events"] if e["cat"] == "other"])), (self.TV, 1, self.CAM, "151.101.2.2", 1))
+            self.assertIn("CVE-2024-1234", " ".join(x["message"] for x in s.alarms(None)))
+            P.save({"ids": False, "lists": False}); self.assertTrue(wait(lambda: not s.store.meta("ids_ready") and not s.store.meta("feeds_made") and not P.busy))
+            self.assertEqual((self.ids, set(self.sets.values()), len(self.rules)), ({"enabled": "0", "mode": "netmap", "interfaces": "wan"}, {"0"}, 2))
+            # gia' acceso dalla persona: non si tocca
+            self.ids = {"enabled": "1", "mode": "netmap", "interfaces": "wan"}; n = len([1 for p, _ in self.posts if "/ids/settings" in p]); P.save({"ids": True}); self.assertTrue(wait(lambda: s.store.meta("ids_ready"))); P.save({"ids": False}); self.assertTrue(wait(lambda: not s.store.meta("ids_ready")))
+            self.assertEqual((self.ids["mode"], len([1 for p, _ in self.posts if "/ids/settings" in p])), ("netmap", n))
+            self.assertIn("threat", s.house.settings()["notify"]); s.house.change(notify=["line"]); self.assertEqual(s.house.settings()["notify"], ["line", "threat"]); s.house.save_settings({"notify": ["line"]}); self.assertEqual(s.house.settings()["notify"], ["line"])
+        finally:
+            s.stop.set(); P.wake.set(); th.join(20)
+
     def test_countries(self):
         s, th = self.controlled()
         c = s.control; off = lambda: next((r for r in self.rules.values() if r["description"].startswith("EzyOpn: paesi bloccati")), None)
@@ -761,7 +817,7 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual([x["id"] for x in a], [1, 2, 3, 4]); devs = json.loads(a[2]["result"]["content"][0]["text"])
             self.assertNotIn(self.TV, a[2]["result"]["content"][0]["text"]); tv = next(d["id"] for d in devs if d["nome"] == "TV")
             self.assertIn("certificato", bridge(rpc("tools/list"), EZYOPN_FINGERPRINT="0" * 64)[0]["error"]["message"])
-            for t in ("leggi_stato", "leggi_allarmi", "leggi_regole", "leggi_sicurezza", "leggi_linea", "leggi_proposte"): self.assertFalse(web("POST", "/mcp", M, call(t))[1]["result"]["isError"], t)
+            for t in ("leggi_stato", "leggi_allarmi", "leggi_regole", "leggi_sicurezza", "leggi_linea", "leggi_protezione", "leggi_proposte"): self.assertFalse(web("POST", "/mcp", M, call(t))[1]["result"]["isError"], t)
             self.assertFalse(web("POST", "/mcp", M, call("leggi_dispositivo", dispositivo=tv))[1]["result"]["isError"])
             self.assertTrue(s.claude(mcp.Server(s))["last"])
             # le proposte non toccano OPNsense finche' la persona non approva
