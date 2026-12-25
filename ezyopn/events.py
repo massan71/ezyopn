@@ -45,6 +45,12 @@ def new_device(d, host):
             "source": _side(d["ip"], None, d), "labels": {"random_mac": str(bool(d["random_mac"])).lower()}}
 
 
+def audit(text, who, host):
+    return {"@timestamp": now(), "ecs": {"version": "8.11.0"}, "message": text,
+            "event": {"kind": "event", "module": "ezyopn", "dataset": "ezyopn.audit", "category": ["configuration"], "type": ["change"], "action": "change"},
+            "observer": {"vendor": "Deciso", "product": "OPNsense", "type": "firewall", "name": host}, "labels": {"origin": who}}
+
+
 def _hdr(e):
     alert = e["event"]["kind"] == "alert"
     pri = 16 * 8 + (4 if alert else 6)  # local0, warning o info
@@ -62,11 +68,11 @@ def render(e, fmt):
         return _hdr(e) + e["message"]
     if fmt == "cef":
         act = e["event"]["action"]
-        s, d = e["source"], e.get("destination", {})
-        ext = {"src": s["ip"], "spt": s.get("port"), "shost": s.get("domain"),
+        s, d = e.get("source", {}), e.get("destination", {})
+        ext = {"src": s.get("ip"), "spt": s.get("port"), "shost": s.get("domain"),
                "smac": s.get("mac", "").replace("-", ":"), "dst": d.get("ip"), "dpt": d.get("port"),
                "dhost": d.get("domain"), "proto": e.get("network", {}).get("transport"), "act": act, "msg": e["message"]}
         body = " ".join(f"{k}={_x(v)}" for k, v in ext.items() if v not in (None, ""))
         sev = SEV["new_device" if act == "new_device" else "firewall"]
-        return _hdr(e) + f"CEF:0|EzyOpn|EzyOpn|0.3|{_h(act)}|{_h(e['event']['dataset'])}|{sev}|{body}"
+        return _hdr(e) + f"CEF:0|EzyOpn|EzyOpn|0.4|{_h(act)}|{_h(e['event']['dataset'])}|{sev}|{body}"
     raise ValueError(f"formato sconosciuto: {fmt}")

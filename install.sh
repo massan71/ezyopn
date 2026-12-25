@@ -4,6 +4,9 @@ set -eu
 [ "$(id -u)" = 0 ] || { echo "Esegui come root"; exit 1; }
 cd "$(dirname "$0")"
 python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' || { echo "Serve Python 3.11 o successivo"; exit 1; }
+if [ ! -e /usr/share/zoneinfo/Europe/Rome ] || [ ! -s /etc/ssl/certs/ca-certificates.crt ]; then # servono per orari e HTTPS
+  apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq tzdata ca-certificates >/dev/null
+fi
 id ezyopn >/dev/null 2>&1 || useradd --system --home-dir /var/lib/ezyopn --shell /usr/sbin/nologin ezyopn
 install -d -m 0755 /opt/ezyopn/ezyopn
 install -m 0644 ezyopn/*.py /opt/ezyopn/ezyopn/
@@ -27,5 +30,6 @@ cd /opt/ezyopn && exec python3 -B -m ezyopn "$@"
 W
 chmod 0755 /usr/local/sbin/ezyopn
 install -m 0644 deploy/ezyopn.service /etc/systemd/system/ezyopn.service
+install -m 0644 deploy/ezyopn-tunnel.service /etc/systemd/system/ezyopn-tunnel.service
 systemctl daemon-reload
 if systemctl is-active --quiet ezyopn; then systemctl restart ezyopn; echo "EzyOpn aggiornato."; else echo "Installato. Ora esegui: ezyopn --setup"; fi

@@ -1,5 +1,7 @@
 import argparse, getpass, logging, os, queue, signal, socket, sys, threading, time, tomllib
-from . import api, auth, events, filterlog, inventory
+from datetime import datetime
+from zoneinfo import ZoneInfo
+from . import api, auth, control, ettore, events, filterlog, inventory, rules
 from .opnsense import Opnsense, OpnError
 from .siem import Sender
 from .store import Store
@@ -34,13 +36,23 @@ class Service:
         self.login = auth.Login(cfg.get("password_file", PASSWORD), self.store)
         reads = {"/api/status": lambda q: self.status(), "/api/home": self.home, "/api/devices": self.devices,
                  "/api/device": self.device, "/api/alarms": self.alarms}
-        writes = {"/api/alarm": self.handle_alarm, "/api/device": self.rename}
+        writes = {"/api/alarm": self.handle_alarm, "/api/device": self.rename, "/api/rule/preview": self.preview, "/api/ask": self.ask}
+        reads |= {"/api/caps": self.caps, "/api/rules": self.rules_page}
+        guard = {"/api/hold": lambda b: self.need().hold(str(b["mac"]), b["mode"], int(b["minutes"]) if b.get("minutes") else None),
+                 "/api/rule/add": lambda b: self.need().add(b["spec"]), "/api/rule/confirm": lambda b: self.need().confirm(b["id"]),
+                 "/api/rule/toggle": lambda b: self.need().toggle(b["id"], b["on"] is True), "/api/rule/delete": lambda b: self.need().delete(b["id"])}
+        writes |= guard
+        c = cfg.get("control", {})
+        self.control = control.Control(c, self.fw, self.store, self.world, self.audit) if c.get("enabled") else None
+        self.fw_ip = socket.gethostbyname(self.fw.host)
+        x = cfg.get("ai", {})
+        self.ettore = ettore.Ettore(x, os.environ.get("EZYOPN_AI_KEY", "")) if x.get("enabled") else None
         a, x = cfg.get("api", {}), cfg.get("access", {})
-        self.web = [api.make(a.get("bind", "127.0.0.1"), a.get("port", 8787), token, self.login, reads, writes,
+        self.web = [api.make(a.get("bind", "127.0.0.1"), a.get("port", 8787), token, self.login, reads, writes, guarded=guard,
                              tls=(a["cert_file"], a["key_file"]) if a.get("cert_file") else None)]
         if x.get("enabled"):  # senza configurazione completa il servizio non parte: mai un tunnel senza controllo
             check = auth.Access(x.get("team", ""), x.get("aud", ""), x.get("emails", []))
-            self.web.append(api.make("127.0.0.1", x.get("port", 8788), token, self.login, reads, writes, check))
+            self.web.append(api.make("127.0.0.1", x.get("port", 8788), token, self.login, reads, writes, check, guarded=guard))
         s = cfg["syslog"]
         self.allowed = set(s["allow_from"])
         self.passes = s.get("include_pass", False)
@@ -48,6 +60,41 @@ class Service:
         self.udp.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 << 20)
         self.udp.bind((s.get("bind", "0.0.0.0"), int(s.get("port", 5514))))
         self.udp.settimeout(1)
+
+    def need(self):
+        if not self.control: raise rules.RuleError("Le modifiche non sono attive. Nel container esegui: ezyopn --enable-control")
+        return self.control
+
+    def audit(self, text, who):
+        self.store.write("INSERT INTO audit(ts,who,message) VALUES(?,?,?)", (time.time(), who, text))
+        if self.siem_on: self.store.push([events.audit(text, who, self.name)])
+
+    def world(self):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect((self.fw_ip, 9))
+            me = self.by_ip.get(s.getsockname()[0], {})
+        return rules.World(self.store.rows("SELECT * FROM devices"), self.control.nets() if self.control and self.control.ready else {}, self.fw_ip, me.get("mac", ""), me.get("interface", ""))
+
+    def caps(self, q):
+        c = self.control
+        return {"control": bool(c), "control_error": c.error if c and not c.ready else None, "ai": self.ettore.model if self.ettore else None,
+                "ai_cloud": bool(self.ettore and self.ettore.cloud), "nets": c.nets() if c and c.ready else {}}
+
+    def rules_page(self, q):
+        return {"rules": self.need().list(), "history": self.store.rows("SELECT * FROM audit ORDER BY id DESC LIMIT 15")}
+
+    def preview(self, b):
+        self.need()
+        w = self.world()
+        s = rules.check(b["spec"], w)
+        return {"sentence": rules.sentence(s, w), "effects": rules.effects(s, w)}
+
+    def ask(self, b):
+        if not self.ettore: raise ettore.AiError("Ettore non è attivo. Nel container esegui: ezyopn --enable-ai")
+        w = self.world()
+        a = self.ettore.ask(b["turns"], ettore.snapshot(self, w, datetime.now(ZoneInfo(self.cfg.get("control", {}).get("timezone", "Europe/Rome")))), w)
+        if not self.control and (a.pop("rule", None) or a.pop("pause", None)): a["note"] = "Per applicare le proposte attiva prima le modifiche: ezyopn --enable-control"
+        return a
 
     def status(self):
         return {"firewall": {"name": self.name, "connected": self.fw_error is None and self.last_sync is not None,
@@ -67,20 +114,21 @@ class Service:
                 "alarms": self.store.one("SELECT COUNT(*) n FROM alarms WHERE handled=0")["n"],
                 "hours": [{"t": h * 3600, "n": by.get(h, 0)} for h in range(now - 23, now + 1)]}
 
-    DEVICE = ("SELECT d.*, COALESCE((SELECT SUM(n) FROM blocks b WHERE b.mac=d.mac AND b.hour>?),0) blocked FROM devices d ")
+    DEVICE = ("SELECT d.*, h.mode hold, h.until hold_until, COALESCE((SELECT SUM(n) FROM blocks b WHERE b.mac=d.mac AND b.hour>?),0) blocked FROM devices d"
+              " LEFT JOIN holds h ON h.mac=d.mac ")
 
     def devices(self, q):
         return self.store.rows(self.DEVICE + "ORDER BY online DESC, blocked DESC, ip", (int(time.time() // 3600) - 24,))
 
     def device(self, q):
         h, mac = int(time.time() // 3600) - 24, q["mac"]
-        d = self.store.one(self.DEVICE + "WHERE mac=?", (h, mac))
+        d = self.store.one(self.DEVICE + "WHERE d.mac=?", (h, mac))
         return d and {**d, "destinations": self.store.rows(
             "SELECT dst, port, SUM(n) n FROM blocks WHERE mac=? AND hour>? GROUP BY dst, port ORDER BY n DESC LIMIT 12", (mac, h))}
 
     def alarms(self, q):
-        return self.store.rows("SELECT a.*, d.ip, d.name, d.custom_name, d.vendor, d.random_mac FROM alarms a"
-                               " LEFT JOIN devices d USING(mac) ORDER BY a.handled, a.id DESC LIMIT 100")
+        return self.store.rows("SELECT a.*, d.ip, d.name, d.custom_name, d.vendor, d.random_mac, h.mode hold FROM alarms a"
+                               " LEFT JOIN devices d USING(mac) LEFT JOIN holds h USING(mac) ORDER BY a.handled, a.id DESC LIMIT 100")
 
     def handle_alarm(self, b):
         return {"ok": True} if self.store.write("UPDATE alarms SET handled=1 WHERE id=?", (int(b["id"]),)) else None
@@ -153,9 +201,10 @@ class Service:
         work = [threading.Thread(target=t, daemon=True) for t in (self.poll, self.receive, self.process)]
         for t in work: t.start()
         if self.sender: self.sender.start()
+        if self.control: threading.Thread(target=self.control.loop, args=(self.stop,), daemon=True).start()
         for w in self.web: threading.Thread(target=w.serve_forever, daemon=True).start()
         if not self.login.ready(): log.warning("password dell'app non impostata: usa --set-password")
-        log.info("EzyOpn attivo, sola lettura")
+        log.info("EzyOpn attivo, modifiche %s, Ettore %s", "attive" if self.control else "spente", "attivo" if self.ettore else "spento")
         self.stop.wait()
         for w in self.web: w.shutdown(); w.server_close()
         for t in work[1:]: t.join(5)
@@ -169,7 +218,15 @@ def main():
     ap.add_argument("--check", action="store_true", help="prova la lettura da OPNsense e termina")
     ap.add_argument("--set-password", action="store_true", help="imposta la password dell'app e termina")
     ap.add_argument("--setup", action="store_true", help="configurazione guidata")
+    extra = {"enable_control": "attiva pausa, blocco e regole", "disable_control": "toglie da OPNsense cio' che EzyOpn ha creato e disattiva le modifiche",
+             "enable_ai": "collega Ettore a Ollama", "enable_cloudflare": "accesso da fuori casa con Cloudflare"}
+    for k, v in extra.items(): ap.add_argument("--" + k.replace("_", "-"), action="store_true", help=v)
     a = ap.parse_args()
+    for k in extra:
+        if getattr(a, k):
+            from . import setup
+            try: return getattr(setup, k)(a.config)
+            except (KeyboardInterrupt, EOFError): sys.exit("\nInterrotto, nessuna modifica.")
     if a.setup:
         from . import setup
         try: return setup.run(a.config)

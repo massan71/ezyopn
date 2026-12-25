@@ -1,17 +1,20 @@
 # EzyOpn
 
-Un'app semplice per tenere d'occhio la tua rete con [OPNsense](https://opnsense.org), dal telefono o dal PC.
+Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsense.org), dal telefono o dal PC.
 
-![Home, dispositivi e allarmi di EzyOpn, con dati di prova](docs/anteprima.png)
+![Home, pausa, regole ed Ettore di EzyOpn, con dati di prova](docs/anteprima.png)
 
 - **Home:** collegamenti bloccati ora per ora, stato del firewall e del SIEM.
 - **Dispositivi:** chi è in rete, con nomi scelti da te e ciò che gli è stato bloccato.
+- **Pausa e blocco:** togli Internet a un dispositivo per un'ora, o bloccalo del tutto.
+- **Regole:** una procedura guidata in cinque passi. Ogni regola parte in prova e si spegne da sola se non la confermi.
+- **Ettore:** il copilota, con l'API di Ollama. Risponde sulla rete e prepara le regole; le applichi tu.
 - **Allarmi:** avviso quando compare un dispositivo mai visto.
 - **SIEM (facoltativo):** inoltra blocchi e allarmi in ECS, CEF o syslog, con una coda su disco se il SIEM è spento.
 
-Legge soltanto: non può modificare OPNsense. Usa l'API ufficiale e la libreria standard di Python, senza altre dipendenze.
+Appena installato legge soltanto. Pausa, regole ed Ettore si attivano a parte. Usa l'API ufficiale e la libreria standard di Python, senza altre dipendenze.
 
-> Versione iniziale, provata con un firewall simulato. Le segnalazioni sono benvenute.
+> Versione iniziale. Lettura, app e installazione sono state provate su un OPNsense vero; pausa, regole, Ettore e tunnel per ora solo con sistemi simulati. Le segnalazioni sono benvenute.
 
 EzyOpn è un progetto indipendente, non affiliato a OPNsense o Deciso.
 
@@ -55,6 +58,37 @@ Se il container sta in una rete raggiungibile solo da Proxmox, apri un tunnel da
 ssh -L 8787:IP-DEL-CONTAINER:8787 root@IP-DI-PROXMOX
 ```
 
+## 5. Attiva pausa, blocco e regole
+
+In OPNsense modifica l'utente `ezyopn`: togli `System: Deny config write` e aggiungi `Firewall: Rules`, `Firewall: Alias: Edit` e `Diagnostics: Show States`. Poi, dal nodo Proxmox:
+
+```bash
+pct exec 105 -- /usr/local/sbin/ezyopn --enable-control
+```
+
+Come si comporta:
+
+- Tocca solo ciò che crea: regole con descrizione `EzyOpn: …` ed elenchi `ezyopn_…`. La sua chiave però può modificare tutte le regole: proteggi il container.
+- Una regola nuova resta in prova due minuti. Se ti chiude fuori e non la confermi, si spegne da sola.
+- Rifiuta le regole che bloccherebbero OPNsense o EzyOpn stesso.
+- Riconosce i dispositivi dal MAC. Un telefono con MAC casuale può sfuggire se lo cambia.
+- Il traffico tra dispositivi della stessa rete non passa da OPNsense e non si può bloccare da qui.
+- Orari e scadenze li gestisce EzyOpn: se il container è spento, le regole restano come sono.
+- Mettendo in pausa si chiudono i collegamenti IPv4 aperti; quelli IPv6 già aperti possono durare ancora un po'.
+- I siti si bloccano per indirizzo: con social e video il blocco è parziale.
+
+Ogni modifica resta anche nello storico di OPNsense, System > Configuration > History. Per togliere tutto: `ezyopn --disable-control`.
+
+## 6. Attiva Ettore
+
+```bash
+pct exec 105 -- /usr/local/sbin/ezyopn --enable-ai
+```
+
+Funziona con Ollama sulla tua rete (sul suo computer imposta `OLLAMA_HOST=0.0.0.0`) o con il servizio online `https://ollama.com` e una chiave. Riceve nomi, IP e produttori dei dispositivi, blocchi, allarmi e regole; mai MAC, chiavi o password. Con il servizio online questi dati escono di casa.
+
+Ettore può solo proporre. Ogni proposta passa dagli stessi controlli della procedura guidata e la applichi tu. Può comunque sbagliare, soprattutto con modelli piccoli: leggi sempre il riepilogo.
+
 ## Comandi
 
 Aggiornare, dal nodo Proxmox (105 è l'ID del container). Configurazione e dati restano:
@@ -70,6 +104,10 @@ Dentro il container:
 | `ezyopn --setup` | Ripete la configurazione guidata |
 | `ezyopn --check` | Prova la lettura da OPNsense |
 | `ezyopn --set-password` | Cambia la password dell'app |
+| `ezyopn --enable-control` | Attiva pausa, blocco e regole |
+| `ezyopn --disable-control` | Toglie da OPNsense ciò che EzyOpn ha creato |
+| `ezyopn --enable-ai` | Collega Ettore a Ollama |
+| `ezyopn --enable-cloudflare` | Accesso da fuori casa |
 | `journalctl -u ezyopn -f` | Mostra i log |
 
 La configurazione è in `/etc/ezyopn/ezyopn.toml`, le chiavi in `/etc/ezyopn/secrets.env`.
@@ -97,11 +135,17 @@ I nomi arrivano dal DNS di OPNsense, oppure li scegli tu nell'app. Se ne mancano
 
 Fallo solo dopo aver provato l'app in casa.
 
-1. In Cloudflare Zero Trust crea prima l'applicazione in Access, di tipo self-hosted, per esempio `ezyopn.tuodominio.it`. Una sola regola: consenti la tua email. Attiva la verifica a più fattori. Copia l'"Application Audience (AUD) Tag".
-2. In `/etc/ezyopn/ezyopn.toml`, sezione `[access]`, imposta `enabled = true`, `team`, `aud` ed `emails`, poi `systemctl restart ezyopn`.
-3. Crea il tunnel e installa `cloudflared` nell'LXC con il comando che ti mostra Cloudflare. Il token del tunnel è un segreto.
-4. Collega il nome pubblico a `http://127.0.0.1:8788`. **Non alla 8787**: quella rifiuta le richieste che arrivano da Cloudflare.
-5. Prova dal telefono con il Wi-Fi spento. Una finestra anonima deve fermarsi alla pagina di Cloudflare.
+1. In Cloudflare, Zero Trust > Access controls > Applications, crea un'applicazione "Self-hosted and private" con un nome pubblico, per esempio `ezyopn.tuodominio.it`. Una sola regola: consenti la tua email. Attiva la verifica a più fattori e copia l'"Application Audience (AUD) Tag".
+2. Crea un tunnel, copia il suo token e collega il nome pubblico a `http://127.0.0.1:8788`. **Non alla 8787**: quella rifiuta le richieste che arrivano da Cloudflare.
+3. Dal nodo Proxmox esegui il comando qui sotto. Chiede team, AUD, email e token, poi installa `cloudflared`.
+
+```bash
+pct exec 105 -- /usr/local/sbin/ezyopn --enable-cloudflare
+```
+
+4. Prova dal telefono con il Wi-Fi spento. Una finestra anonima deve fermarsi alla pagina di Cloudflare.
+
+Da fuori casa, le modifiche chiedono di nuovo la password se sono passati più di dieci minuti.
 
 La porta 8788 accetta solo richieste con una firma valida di Access e una delle tue email; dopo serve comunque la password di EzyOpn. Non pubblicare mai la pagina di OPNsense.
 
@@ -117,7 +161,7 @@ curl -k -H "Authorization: Bearer $EZYOPN_APP_TOKEN" https://127.0.0.1:8787/api/
 
 ## Limiti
 
-- Niente traffico per dispositivo, blocchi DNS, regole, Ettore e server MCP: non compaiono ancora nell'app.
+- Niente traffico per dispositivo, blocchi DNS e server MCP, per ora.
 - I blocchi per ora e per dispositivo si contano da quando il servizio è attivo e si conservano 7 giorni.
 - I dispositivi solo IPv6 non compaiono.
 - I telefoni con MAC casuale possono apparire come nuovi; il campo `random_mac` li segnala.

@@ -39,3 +39,13 @@ port = 8788                    # il tunnel deve puntare qui, mai alla 8787
 team = ""                      # nome.cloudflareaccess.com
 aud = ""                       # "Application Audience (AUD) Tag" dell'applicazione in Access
 emails = []                    # chi puo' entrare, per esempio ["tu@esempio.it"]
+
+[control]                      # pausa, blocco e regole: attiva con "ezyopn --enable-control"
+enabled = false
+wan = "wan"                    # identificativo dell'interfaccia Internet in OPNsense
+timezone = "Europe/Rome"       # per gli orari delle regole
+
+[ai]                           # Ettore: attiva con "ezyopn --enable-ai"
+enabled = false
+url = "http://192.168.1.50:11434"  # il tuo Ollama, oppure https://ollama.com
+model = ""

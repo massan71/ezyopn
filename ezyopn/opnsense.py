@@ -1,12 +1,17 @@
-"""Client OPNsense in sola lettura: conosce solo GET e solo questi percorsi."""
-import base64, hashlib, http.client, json, ssl
+"""Client OPNsense: conosce solo questi percorsi. Le scritture servono solo se [control] e' attivo."""
+import base64, hashlib, http.client, json, re, ssl
 from urllib.parse import urlsplit
 
 ARP = "/api/diagnostics/interface/get_arp?resolve=yes"
 LEASES = {"kea": "/api/kea/leases4/search", "dnsmasq": "/api/dnsmasq/leases/search"}
 TIME = "/api/diagnostics/system/system_time"
 RES = "/api/diagnostics/system/system_resources"
-ALLOWED = {ARP, TIME, RES, *LEASES.values()}
+NETS = "/api/firewall/filter/get_interface_list"
+RULES = "/api/firewall/filter/search_rule?rowCount=-1&searchPhrase=EzyOpn"
+ALLOWED = {ARP, TIME, RES, NETS, RULES, *LEASES.values()}
+_ID = "[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+WRITES = re.compile(f"/api/(firewall/(alias/(set_item|del_item)/{_ID}|alias/reconfigure|filter/(set_rule|del_rule)/{_ID}"
+                    f"|filter/toggle_rule/{_ID}/[01]|filter/apply)|diagnostics/firewall/kill_states)")
 MAX_BODY = 20_000_000
 
 
@@ -34,6 +39,30 @@ class Opnsense:
     def get(self, path):
         if path not in ALLOWED:
             raise OpnError(f"percorso non consentito: {path}")
+        return self._send("GET", path)
+
+    def save(self, path, body, ok=("saved",)):
+        """Scrive e pretende una risposta positiva. ok=None: basta che la chiamata riesca."""
+        if not WRITES.fullmatch(path):
+            raise OpnError(f"modifica non consentita: {path}")
+        r = self._send("POST", path, body or {"ezyopn": "1"})
+        got = (r.get("result") or r.get("status")) if isinstance(r, dict) else None
+        if ok is None and got not in ("failed", "error"): return r
+        if not ok or got not in ok:
+            why = r.get("validations") if isinstance(r, dict) else None
+            raise OpnError("; ".join(f"{k}: {v}" for k, v in why.items()) if isinstance(why, dict) and why else f"modifica rifiutata ({got})")
+        return r
+
+    def networks(self):
+        r = self.get(NETS)
+        try: return {i["value"]: i["label"] for i in r["interfaces"]["items"]}
+        except (KeyError, TypeError): raise OpnError("elenco delle reti non leggibile") from None
+
+    def our_rules(self):
+        r = self.get(RULES)
+        return {x.get("uuid") for x in r.get("rows", [])} if isinstance(r, dict) else set()
+
+    def _send(self, method, path, body=None):
         c = http.client.HTTPSConnection(self.host, self.port, timeout=self.timeout, context=self.ctx)
         try:
             c.connect()
@@ -41,13 +70,16 @@ class Opnsense:
                 got = hashlib.sha256(c.sock.getpeercert(binary_form=True)).hexdigest()
                 if got != self.fp:
                     raise OpnError(f"certificato diverso da quello atteso (impronta {got})")
-            c.request("GET", path, headers={"Authorization": self.auth, "Accept": "application/json"})
+            head = {"Authorization": self.auth, "Accept": "application/json", **({"Content-Type": "application/json"} if body else {})}
+            c.request(method, path, json.dumps(body) if body else None, head)
             r = c.getresponse()
-            body = r.read(MAX_BODY)
+            data = r.read(MAX_BODY)
             if r.status != 200:
                 hint = {401: "chiave API non valida", 403: "permesso mancante per l'utente"}.get(r.status, "")
-                raise OpnError(f"HTTP {r.status} su {path} {hint}".strip())
-            return json.loads(body)
+                try: hint = hint or json.loads(data).get("errorMessage", "")
+                except (ValueError, AttributeError): pass
+                raise OpnError(f"HTTP {r.status} su {path.split('?')[0]} {hint}".strip())
+            return json.loads(data)
         except (OSError, http.client.HTTPException, ValueError) as e:
             raise OpnError(f"{path}: {e}") from e
         finally:

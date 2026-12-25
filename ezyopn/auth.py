@@ -33,7 +33,7 @@ class Login:
 
     def ready(self): return bool(self._read())
 
-    def attempt(self, pw):
+    def attempt(self, pw, renew=None):
         """Token di sessione, None se la password e' errata, oppure i secondi di attesa."""
         with self.lock:  # un tentativo alla volta: limita anche la memoria usata da scrypt
             if (left := self.until - time.monotonic()) > 0:
@@ -47,6 +47,9 @@ class Login:
                     self.until = time.monotonic() + min(30 * 2 ** (self.fails - 5), 900)
                 return None
             self.fails = 0
+        if renew:
+            self.store.renew_session(self._sid(renew, line))
+            return renew
         tok = secrets.token_urlsafe(32)
         self.store.add_session(self._sid(tok, line), time.time() + SESSION)
         return tok
@@ -58,6 +61,11 @@ class Login:
     def valid(self, tok):
         line = self._read()
         return bool(tok and line and self.store.has_session(self._sid(tok, line)))
+
+    def fresh(self, tok, age=600):
+        """La password e' stata digitata da poco?"""
+        line = self._read()
+        return bool(tok and line and self.store.fresh_session(self._sid(tok, line), age))
 
     def logout(self, tok):
         self.store.del_session(self._sid(tok, self._read()))

@@ -1,7 +1,8 @@
 import base64, hashlib, http.client, json, os, socket, sqlite3, ssl, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from ezyopn import auth, setup, events, filterlog, inventory
+from datetime import datetime
+from ezyopn import auth, control, ettore, rules, setup, events, filterlog, inventory
 from ezyopn.__main__ import Service
 from ezyopn.store import Store
 from ezyopn.opnsense import Opnsense, OpnError
@@ -67,13 +68,32 @@ class EndToEnd(unittest.TestCase):
         self.fp = hashlib.sha256(ssl.PEM_cert_to_DER_cert(open(self.cert).read())).hexdigest()
         self.tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); self.tls.load_cert_chain(self.cert, self.pk)
         self.arp, self.seen, me = list(ARP), [], self
+        self.posts, self.aliases, self.rules, self.refuse, self.deny = [], {}, {}, False, False
 
         class H(BaseHTTPRequestHandler):
             def do_GET(s):
                 me.seen.append((s.command, s.headers.get("Authorization")))
-                data = {"rows": LEASES} if "leases" in s.path else me.arp if "get_arp" in s.path else {"uptime": "1 giorno", "memory": {"total": "100", "used": 40}}
+                data = {"interfaces": {"items": [{"value": "wan", "label": "WAN"}, {"value": "lan", "label": "LAN"}, {"value": "opt1", "label": "IoT"}]}} if "interface_list" in s.path else \
+                    {"rows": [{"uuid": k} for k in me.rules]} if "search_rule" in s.path else {"rows": LEASES} if "leases" in s.path else me.arp if "get_arp" in s.path else {"uptime": "1 giorno", "memory": {"total": "100", "used": 40}}
                 b = json.dumps(data).encode()
                 s.send_response(200); s.send_header("Content-Length", str(len(b))); s.end_headers(); s.wfile.write(b)
+            def do_POST(s):
+                b = json.loads(s.rfile.read(int(s.headers["Content-Length"]))); p = s.path.split("/"); me.posts.append((s.path, b)); out = {"status": "OK"}
+                if me.deny: s.send_response(403); s.send_header("Content-Length", "2"); s.end_headers(); s.wfile.write(b"{}"); return
+                if "set_item" in p: me.aliases[p[-1]] = b["alias"]; out = {"result": "saved"}
+                elif "set_rule" in p:
+                    names = {a["name"] for a in me.aliases.values()} | {"any", "lan", "opt1"}
+                    bad = [b["rule"][k] for k in ("source_net", "destination_net") if b["rule"][k] not in names]
+                    if bad or me.refuse: out = {"result": "failed", "validations": {"rule.source_net": f"sconosciuto {bad}"}}
+                    else: me.rules[p[-1]] = b["rule"]; out = {"result": "saved"}
+                elif "toggle_rule" in p:
+                    if p[-2] in me.rules: me.rules[p[-2]]["enabled"] = p[-1]; out = {"result": "Enabled" if p[-1] == "1" else "Disabled"}
+                    else: out = {"result": "failed"}
+                elif "del_rule" in p: out = {"result": "deleted" if me.rules.pop(p[-1], None) else "not found"}
+                elif "del_item" in p: out = {"result": "deleted" if me.aliases.pop(p[-1], None) else "not found"}
+                elif p[-1] == "reconfigure": out = {"status": "ok"}
+                elif p[-1] == "kill_states": out = {"result": "ok", "dropped_states": 2}
+                raw = json.dumps(out).encode(); s.send_response(200); s.send_header("Content-Length", str(len(raw))); s.end_headers(); s.wfile.write(raw)
             def log_message(s, *a): pass
         self.pf = HTTPServer(("127.0.0.1", 0), H); self.pf.socket = self.tls.wrap_socket(self.pf.socket, server_side=True)
         threading.Thread(target=self.pf.serve_forever, daemon=True).start()
@@ -289,6 +309,148 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual((s.store.queued(), s.status()["siem"]), (0, {"enabled": False}))
         finally:
             s.stop.set(); th.join(20)
+
+    CAM, TV = "aa:00:00:00:00:51", "00:00:00:00:00:42"
+
+    def controlled(self, **extra):
+        self.arp.append(arp("192.168.1.42", self.TV, "TV", "IoT"))
+        s, th = self.service(control={"enabled": True}, siem={"enabled": False}, **extra)
+        self.assertTrue(wait(lambda: s.last_sync and s.control.ready, 20))
+        return s, th
+
+    def by_name(self, part): return next((a for a in self.aliases.values() if a["name"].endswith(part)), None)
+
+    def test_hold_and_rules(self):
+        s, th = self.controlled()
+        c = s.control
+        try:
+            self.assertEqual([(r["action"], r["sequence"], r["interface"], r["interfacenot"]) for r in self.rules.values()], [("block", "1", "wan", "1"), ("block", "2", "wan", "1")])
+            c.hold(self.TV, "pause", 30)
+            self.assertEqual(self.by_name("_pause")["content"], self.TV)
+            self.assertIn(("/api/diagnostics/firewall/kill_states", {"filter": "192.168.1.42"}), self.posts)
+            c.hold(self.TV, "block")
+            self.assertEqual((self.by_name("_pause")["content"], self.by_name("_block")["content"]), (control.NOBODY, self.TV))
+            self.deny = True  # OPNsense rifiuta: lo stato resta quello di prima
+            with self.assertRaises(OpnError): c.hold(self.TV, None)
+            self.deny = False
+            self.assertEqual(s.device({"mac": self.TV})["hold"], "block")
+            c.hold(self.TV, None); c.hold(self.TV, "pause", 1)
+            s.store.write("UPDATE holds SET until=1"); c.tick()
+            self.assertEqual((s.store.rows("SELECT * FROM holds"), self.by_name("_pause")["content"]), ([], control.NOBODY))
+            # regola: creata in prova, si spegne senza conferma
+            spec = {"action": "block", "who": {"type": "devices", "macs": [self.TV]}, "what": {"type": "address", "list": ["203.0.113.0/24"]}, "ports": "web", "when": None}
+            n = c.add(spec)["id"]
+            rid = c._id(f"rule:r{n}")
+            self.assertEqual((self.rules[rid]["enabled"], self.rules[rid]["protocol"], self.by_name("_port")["content"], self.by_name("_dst")["type"]), ("1", "TCP/UDP", "80\n443", "network"))
+            with self.assertRaises(rules.RuleError): c.add(spec)
+            s.store.write("UPDATE rules SET trial_until=1"); c.tick()
+            self.assertEqual((self.rules[rid]["enabled"], c.list()[0]["active"]), ("0", False))
+            with self.assertRaises(rules.RuleError): c.confirm(n)
+            c.toggle(n, True); c.confirm(n); s.store.write("UPDATE rules SET created=1"); c.tick()
+            self.assertEqual((self.rules[rid]["enabled"], c.list()[0]["trial_left"]), ("1", None))
+            # orari
+            m = c.add({**spec, "what": {"type": "internet"}, "ports": "all", "when": {"days": [0, 1, 2, 3, 4, 5, 6], "from": "00:00", "to": "23:59"}})["id"]
+            c.confirm(m)
+            self.assertEqual(self.rules[c._id(f"rule:r{m}")]["destination_not"], "1")
+            s.store.write("UPDATE rules SET spec=replace(spec,'\"to\": \"23:59\"','\"to\": \"00:01\"') WHERE id=?", (m,))
+            if datetime.now(c.tz).strftime("%H:%M") >= "00:01":
+                c.tick(); self.assertEqual(self.rules[c._id(f"rule:r{m}")]["enabled"], "0")
+            # rifiuto a meta': nessun residuo
+            before = (len(self.rules), len(self.aliases)); self.refuse = True
+            with self.assertRaises(OpnError): c.add({**spec, "ports": "22"})
+            self.refuse = False
+            self.assertEqual(((len(self.rules), len(self.aliases)), len(c.list())), (before, 2))
+            del self.rules[rid]; self.assertTrue(next(r for r in c.list() if r["id"] == n)["missing"])
+            c.delete(n); self.assertEqual(len(c.list()), 1)
+            self.assertTrue(s.rules_page(None)["history"])
+            c.remove_all(); self.assertEqual((self.rules, self.aliases), ({}, {}))
+        finally:
+            s.stop.set(); th.join(20)
+
+    def world(self):
+        d = lambda mac, ip, net: dict(mac=mac, ip=ip, interface=net, name=ip, vendor="")
+        return rules.World([d(self.CAM, "192.168.1.51", "LAN"), d(self.TV, "192.168.1.42", "IoT"), d("00:00:00:00:00:10", "192.168.1.10", "LAN"), d("00:00:00:00:00:01", "192.168.1.1", "LAN")],
+                           {"lan": "LAN", "opt1": "IoT"}, "192.168.1.1", "00:00:00:00:00:10", "LAN", lambda h: {"nas.casa.it": {"192.168.1.1"}, "esempio.it": {"203.0.113.5"}}[h])
+
+    def test_rule_checks(self):
+        w = self.world()
+        dev, net = lambda *m: {"type": "devices", "macs": list(m)}, lambda n: {"type": "network", "net": n}
+        inet, addr = {"type": "internet"}, lambda *a: {"type": "address", "list": list(a)}
+        ok = lambda who, what, act="block", **k: rules.check({"action": act, "who": who, "what": what, **k}, w)
+        self.assertEqual(rules.sentence(ok(dev(self.TV), inet, when={"days": [0, 1, 2, 3, 4], "from": "22:00", "to": "07:00"}), w), "Blocca Internet per 192.168.1.42, lun-ven 22:00–07:00")
+        self.assertEqual(ok(net("opt1"), addr("esempio.it", "203.0.113.9"))["what"]["list"], ["203.0.113.9", "esempio.it"])
+        ok(dev(self.CAM), net("opt1"), "pass"); ok(net("lan"), net("opt1")); ok(net("opt1"), addr("192.168.1.1"), "pass")
+        bad = [(dev(), inet), (dev("ff"), inet), (dev("00:00:00:00:00:10"), inet), (dev("00:00:00:00:00:01"), inet), (net("wan"), inet), (net("lan"), net("lan")), (dev(self.CAM), net("lan")),
+               (net("opt1"), addr("192.168.1.0/24")), (net("opt1"), addr("192.168.1.1")), (net("opt1"), addr("nas.casa.it")), (net("opt1"), addr("0.0.0.0/0")), (net("opt1"), addr("x; rm")), (net("opt1"), addr()), ({}, inet)]
+        for a, b in bad:
+            with self.assertRaises(rules.RuleError, msg=(a, b)): ok(a, b)
+        for k in ({"ports": "0"}, {"ports": "70000"}, {"ports": "9-2"}, {"ports": "a"}, {"when": {"days": [], "from": "01:00", "to": "02:00"}}, {"when": {"days": [1], "from": "25:00", "to": "02:00"}}):
+            with self.assertRaises(rules.RuleError, msg=k): ok(dev(self.TV), inet, **k)
+        night = {"days": [4], "from": "22:00", "to": "07:00"}  # venerdi' sera
+        self.assertEqual([rules.in_window(night, datetime(2026, 12, d, h)) for d, h in ((25, 21), (25, 23), (26, 6), (26, 8), (26, 23), (25, 3))], [False, True, True, False, False, False])
+
+    def test_ettore(self):
+        w, ids = self.world(), {1: self.CAM, 2: self.TV}
+        rule = lambda **k: json.dumps({"reply": "ok", "proposal": "rule", "rule": {"action": "block", "devices": [2], "network": "", "to": "internet", "to_network": "", "addresses": [], "ports": "all", "days": [], "from": "22:00", "until": "07:00", **k}})
+        a = ettore.Ettore.read("<think>{boh}</think>```json\n" + rule() + "\n```", ids, w)
+        self.assertEqual(a["rule"]["sentence"], "Blocca Internet per 192.168.1.42, ogni giorno 22:00–07:00")
+        for t in (rule(devices=[9]), rule(devices=[], network="wan"), rule(to="address", addresses=["192.168.1.1"]), '{"reply":"x","proposal":"rule"}', '{"reply":"x","proposal":"pause","pause":{"device":"a"}}'):
+            a = ettore.Ettore.read(t, ids, w); self.assertNotIn("rule", a); self.assertNotIn("pause", a); self.assertIn("note", a)
+        self.assertEqual(ettore.Ettore.read("solo testo", ids, w), {"reply": "solo testo"})
+        self.assertEqual(ettore.Ettore.read('{"reply":"r","proposal":"pause","pause":{"device":2,"minutes":60}}', ids, w)["pause"]["mac"], self.TV)
+        with self.assertRaises(ValueError): ettore.Ettore({"url": "http://192.168.1.5:11434"}, "chiave")
+        # dal servizio, con un Ollama simulato
+        asked, me = [], self
+        class O(BaseHTTPRequestHandler):
+            def do_POST(s):
+                b = json.loads(s.rfile.read(int(s.headers["Content-Length"]))); asked.append(b)
+                raw = json.dumps({"message": {"content": '{"reply":"Metto in pausa?","proposal":"pause","pause":{"device":1,"minutes":60}}'}}).encode()
+                s.send_response(200); s.send_header("Content-Length", str(len(raw))); s.end_headers(); s.wfile.write(raw)
+            def log_message(s, *a): pass
+        o = HTTPServer(("127.0.0.1", 0), O); threading.Thread(target=o.serve_forever, daemon=True).start()
+        s, th = self.controlled(ai={"enabled": True, "url": f"http://127.0.0.1:{o.server_port}", "model": "prova"})
+        try:
+            n = len(self.posts)
+            a = s.ask({"turns": [{"role": "user", "content": "pausa"}]})
+            self.assertIn(a["pause"]["mac"], (self.TV, self.CAM)); self.assertEqual(len(self.posts), n)  # propone soltanto
+            sent = json.dumps(asked[0]); self.assertIn("format", asked[0])
+            for secret in (self.TV, self.CAM, KEY, TOKEN): self.assertNotIn(secret, sent)
+        finally:
+            s.stop.set(); th.join(20); o.shutdown(); o.server_close()
+
+    def test_remote_changes_ask_password(self):
+        auth.write_password(self.d + "/pw", "password-di-prova")
+        s, th = self.controlled(access={"enabled": True, "port": 0, "team": "t.cloudflareaccess.com", "aud": "aud1", "emails": ["max@esempio.it"]})
+        try:
+            local, tun = (w.server_port for w in s.web)
+            next(c.cell_contents for c in s.web[1].RequestHandlerClass.gate.__closure__ if isinstance(c.cell_contents, auth.Access)).fetch = self.certs
+            j = {"Cf_Access_Jwt_Assertion": self.jwt()}
+            ck = {**j, "Cookie": self.call(tun, "POST", "/api/login", {"password": "password-di-prova"}, **j)[2]["Set-Cookie"].split(";")[0]}
+            body = {"mac": self.TV, "mode": "pause", "minutes": 5}
+            self.assertEqual(self.call(tun, "POST", "/api/hold", body, **ck)[0], 200)
+            s.store.write("UPDATE sessions SET fresh=1")
+            st, a, _ = self.call(tun, "POST", "/api/hold", body, **ck); self.assertEqual((st, a["reauth"]), (403, True))
+            self.assertEqual(self.call(local, "POST", "/api/hold", body, **ck)[0], 200)
+            self.assertEqual(self.call(tun, "POST", "/api/reauth", {"password": "no"}, **ck)[0], 403)
+            self.assertEqual(self.call(tun, "POST", "/api/reauth", {"password": "password-di-prova"}, **ck)[0], 200)
+            self.assertEqual(self.call(tun, "POST", "/api/hold", body, **ck)[0], 200)
+            self.assertEqual(self.call(local, "POST", "/api/hold", {**body, "mac": "x"}, **ck)[0], 422)
+            self.assertEqual(self.call(local, "POST", "/api/hold", body, Authorization="Bearer " + TOKEN)[0], 401)  # il token degli script legge soltanto
+        finally:
+            s.stop.set(); th.join(20)
+
+    def test_enable_on_old_config(self):
+        from unittest import mock
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(root + "/deploy/ezyopn.toml.example") as f: text = f.read().split("[control]")[0]
+        p = self.d + "/ezyopn.toml"
+        with open(p, "w") as f: f.write(text.replace("https://192.168.1.1", f"https://127.0.0.1:{self.pf.server_port}").replace('fingerprint = ""', f'fingerprint = "{self.fp}"'))
+        typed = iter(["s", "wan"])
+        with mock.patch("builtins.input", lambda q: next(typed)), mock.patch("builtins.print"), mock.patch("subprocess.run"), mock.patch.object(setup, "_caps", lambda c: None), \
+                mock.patch.dict(os.environ, {"EZYOPN_API_KEY": KEY, "EZYOPN_API_SECRET": SECRET}):
+            setup.enable_control(p)
+        import tomllib
+        with open(p, "rb") as f: self.assertEqual(tomllib.load(f)["control"], {"enabled": True, "wan": "wan", "timezone": "Europe/Rome"})
 
     def test_upgrade_and_cap(self):
         p = self.d + "/old.db"; db = sqlite3.connect(p)

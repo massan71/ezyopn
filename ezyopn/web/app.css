@@ -27,3 +27,16 @@ form{display:flex;flex-direction:column;gap:10px}label{font-size:14px;font-weigh
 nav{position:fixed;inset:auto 0 0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));background:#fff;padding:8px 8px calc(12px + env(safe-area-inset-bottom));font-size:13px;font-weight:600}
 nav a{min-height:48px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;color:var(--mute)}nav [aria-current]{color:var(--blue)}
 nav svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+button.stop{background:#A33A0B;color:#fff}button.dark{background:var(--deep);color:#fff}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.state{border-radius:20px;padding:16px;display:flex;flex-direction:column;gap:12px;background:var(--warm);color:#5E2005}.state b{font-size:19px}
+.opts{display:flex;flex-wrap:wrap;gap:8px}.opts button{min-height:44px}.opts [aria-pressed=true]{background:var(--deep);color:#fff}
+.pick{display:flex;align-items:center;gap:12px;min-height:52px;border-top:1px solid var(--line);font-weight:400;font-size:16px;cursor:pointer}.pick:first-child{border-top:0}
+.pick input{width:22px;height:22px;min-height:0;flex:none;accent-color:var(--blue)}.pick small{display:block;font-size:13px;color:var(--mute)}
+.pale{background:var(--pale);color:var(--deep)}.pale ul{margin:0;padding-left:20px;font-size:14px}
+.steps{display:flex;gap:6px;padding:0 4px}.steps i{flex:1;height:5px;border-radius:3px;background:#C6D1D9}.steps i.on{background:var(--blue)}
+.says{white-space:pre-wrap;overflow-wrap:anywhere}.mine{align-self:flex-end;max-width:88%;background:var(--deep);color:#fff;border-radius:18px;padding:11px 15px;white-space:pre-wrap;overflow-wrap:anywhere}
+textarea{font:inherit;width:100%;min-height:76px;border:1.5px solid #7B8C98;border-radius:12px;padding:10px 12px;background:#fff;color:var(--ink);resize:vertical}
+dialog{border:0;border-radius:20px;padding:20px;width:min(92vw,380px);color:var(--ink)}dialog::backdrop{background:rgba(15,31,43,.55)}
+code{background:var(--bg);border-radius:6px;padding:2px 6px;font-size:14px;overflow-wrap:anywhere}
+nav{grid-template-columns:repeat(5,minmax(0,1fr))}nav a{font-size:12px}

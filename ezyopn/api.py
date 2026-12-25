@@ -4,6 +4,10 @@ from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
+from .ettore import AiError
+from .opnsense import OpnError
+from .rules import RuleError
+
 log = logging.getLogger("web")
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 FILES = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "text/javascript; charset=utf-8"),
@@ -15,7 +19,7 @@ HEAD = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Refer
 COOKIE = "ezyopn"
 
 
-def make(bind, port, token, login, reads, writes, access=None, tls=None):
+def make(bind, port, token, login, reads, writes, access=None, tls=None, guarded=()):
     class H(BaseHTTPRequestHandler):
         server_version, sys_version, timeout = "EzyOpn", "", 15
 
@@ -55,7 +59,7 @@ def make(bind, port, token, login, reads, writes, access=None, tls=None):
                 return self.out(403, {"error": "richiesta non ammessa"})
             try:
                 n = int(self.headers.get("Content-Length", ""))
-                if not 0 < n <= 4096: raise ValueError
+                if not 0 < n <= 32768: raise ValueError
                 body = json.loads(self.rfile.read(n))
                 if not isinstance(body, dict): raise ValueError
             except ValueError: return self.out(400, {"error": "richiesta non valida"})
@@ -68,6 +72,13 @@ def make(bind, port, token, login, reads, writes, access=None, tls=None):
             if self.path == "/api/logout":
                 login.logout(self.session())
                 return self.out(200, {"ok": True}, cookie=self.cookie("", 0))
+            if self.path == "/api/reauth":
+                r = login.attempt(str(body.get("password", "")), renew=self.session())
+                if r is None: return self.out(403, {"error": "Password errata", "reauth": True})
+                if isinstance(r, int): return self.out(429, {"error": f"Troppi tentativi. Riprova tra {r} secondi"})
+                return self.out(200, {"ok": True})
+            if access and self.path in guarded and not login.fresh(self.session()):  # da fuori casa, le modifiche chiedono di nuovo la password
+                return self.out(403, {"error": "Conferma con la password", "reauth": True})
             if v := writes.get(self.path): return self.reply(v, body)
             self.out(404, {"error": "non trovato"})
 
@@ -76,6 +87,8 @@ def make(bind, port, token, login, reads, writes, access=None, tls=None):
 
         def reply(self, fn, arg):
             try: r = fn(arg)
+            except (RuleError, AiError) as e: return self.out(422, {"error": str(e)})
+            except OpnError as e: return self.out(502, {"error": f"OPNsense: {e}"})
             except (KeyError, ValueError, TypeError): return self.out(400, {"error": "richiesta non valida"})
             except Exception:
                 log.exception("errore su %s", urlsplit(self.path).path)

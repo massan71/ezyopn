@@ -9,6 +9,9 @@ CREATE TABLE IF NOT EXISTS queue(id INTEGER PRIMARY KEY AUTOINCREMENT, event TEX
 CREATE TABLE IF NOT EXISTS sessions(sid TEXT PRIMARY KEY, expires REAL);
 CREATE TABLE IF NOT EXISTS blocks(hour INTEGER, mac TEXT, dst TEXT, port INTEGER, n INTEGER,
   PRIMARY KEY(hour, mac, dst, port)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS holds(mac TEXT PRIMARY KEY, mode TEXT, until REAL);
+CREATE TABLE IF NOT EXISTS rules(id INTEGER PRIMARY KEY AUTOINCREMENT, spec TEXT, active INTEGER, applied INTEGER, trial_until REAL, created REAL);
+CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, ts REAL, who TEXT, message TEXT);
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
 """
 
@@ -19,7 +22,7 @@ class Store:
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(SCHEMA)
-        for table, col, kind in (("alarms", "handled", "INTEGER DEFAULT 0"), ("devices", "custom_name", "TEXT DEFAULT ''")):
+        for table, col, kind in (("alarms", "handled", "INTEGER DEFAULT 0"), ("devices", "custom_name", "TEXT DEFAULT ''"), ("sessions", "fresh", "REAL DEFAULT 0")):
             if col not in {r[1] for r in self.db.execute(f"PRAGMA table_info({table})")}:  # aggiorna i dati della 0.1
                 self.db.execute(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
         self.db.commit()
@@ -65,12 +68,22 @@ class Store:
         with self.lock, self.db:
             return self.db.execute(sql, args).rowcount
 
+    def insert(self, sql, args=()):
+        with self.lock, self.db:
+            return self.db.execute(sql, args).lastrowid
+
     def add_session(self, sid, expires):
         self.write("DELETE FROM sessions WHERE expires<?", (time.time(),))
-        self.write("INSERT INTO sessions VALUES(?,?)", (sid, expires))
+        self.write("INSERT INTO sessions(sid,expires,fresh) VALUES(?,?,?)", (sid, expires, time.time()))
 
     def has_session(self, sid):
         return self.one("SELECT 1 FROM sessions WHERE sid=? AND expires>?", (sid, time.time())) is not None
+
+    def fresh_session(self, sid, age):
+        return self.one("SELECT 1 FROM sessions WHERE sid=? AND fresh>?", (sid, time.time() - age)) is not None
+
+    def renew_session(self, sid):
+        self.write("UPDATE sessions SET fresh=? WHERE sid=?", (time.time(), sid))
 
     def del_session(self, sid):
         self.write("DELETE FROM sessions WHERE sid=?", (sid,))

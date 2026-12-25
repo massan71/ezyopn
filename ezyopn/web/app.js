@@ -28,10 +28,36 @@ async function api(path, body) {
   } catch { throw new Error("EzyOpn non risponde. Controlla la connessione."); }
   if (r.type === "opaqueredirect") { location.reload(); return new Promise(() => {}); } // sessione di Access scaduta
   const j = await r.json().catch(() => ({}));
+  if (r.status === 403 && j.reauth && path !== "/api/reauth") { await reauth(); return api(path, body); } // modifica da fuori casa
   if (r.status === 401 && path !== "/api/login") throw new NeedLogin(j.password_set !== false);
   if (!r.ok) throw new Error(j.error || "Errore " + r.status);
   return j;
 }
+
+// Chiede di nuovo la password prima di una modifica fatta da fuori casa.
+function reauth() {
+  return new Promise((ok, no) => {
+    const pw = el("input", { type: "password", id: "again", autocomplete: "current-password", required: true }), say = el("div", { class: "mute", role: "alert" });
+    const d = el("dialog", { "aria-labelledby": "again-l" }, el("form", { onsubmit: async e => {
+      e.preventDefault();
+      try { await api("/api/reauth", { password: pw.value }); d.returnValue = "ok"; d.close("ok"); } catch (x) { say.textContent = x.message; pw.select(); }
+    } }, el("label", { for: "again", id: "again-l" }, "Sei fuori casa: conferma con la password"), pw, say,
+      el("div", { class: "two" }, el("button", { type: "button", onclick: () => d.close("") }, "Annulla"), el("button", { class: "main" }, "Conferma"))));
+    d.addEventListener("close", () => { d.remove(); d.returnValue === "ok" ? ok() : no(new Error("Modifica annullata.")); });
+    document.body.append(d); d.showModal();
+  });
+}
+let caps = null;
+const getCaps = async () => caps = await api("/api/caps");
+// Pulsante che esegue un'azione, mostra l'attesa e poi ridisegna.
+function act(label, cls, fn, where) {
+  return el("button", { type: "button", class: cls, onclick: async e => {
+    const b = e.currentTarget, t = b.textContent; b.disabled = true; b.textContent = "Attendi…";
+    try { await fn(); } catch (x) { b.disabled = false; b.textContent = t; fail(x, where); }
+  } }, label);
+}
+const hold = (mac, mode, minutes) => api("/api/hold", { mac, mode, minutes });
+const off = cmd => el("div", { class: "card" }, el("div", {}, "Non è ancora attivo. Nella shell di Proxmox, con l'ID del container al posto di ID:"), el("code", {}, `pct exec ID -- /usr/local/sbin/ezyopn ${cmd}`));
 
 function chart(hours) {
   const NS = "http://www.w3.org/2000/svg", s = document.createElementNS(NS, "svg"), max = Math.max(1, ...hours.map(h => h.n));
@@ -74,15 +100,16 @@ const pages = {
       el("div", { class: "chips" }, ...groups.map(g => el("button", { "aria-pressed": String(g === filter), onclick: () => { filter = g; show(); } }, g))),
       list.length ? el("div", { class: "card list" }, ...list.map(d => el("a", { class: "row", href: "#device/" + encodeURIComponent(d.mac) },
         el("div", {}, el("b", {}, name(d)), el("small", {}, [d.interface, d.ip].filter(Boolean).join(", "))),
-        el("div", { class: "num" }, d.online ? "Collegato" : "Assente", el("small", {}, d.blocked ? num(d.blocked) + " bloccati" : "")))))
+        el("div", { class: "num" }, d.hold === "pause" ? "In pausa" : d.hold ? "Bloccato" : d.online ? "Collegato" : "Assente", el("small", {}, d.blocked ? num(d.blocked) + " bloccati" : "")))))
         : el("div", { class: "card" }, "Nessun dispositivo qui.")];
   },
   async device(mac) {
-    const d = await api("/api/device?mac=" + encodeURIComponent(mac));
+    const [d] = await Promise.all([api("/api/device?mac=" + encodeURIComponent(mac)), getCaps()]);
     const input = el("input", { id: "nm", maxlength: 40, value: d.custom_name || "", placeholder: d.name || "Per esempio: TV soggiorno", autocomplete: "off" });
     const say = el("div", { class: "mute", role: "status" });
     return [el("a", { class: "back", href: "#devices" }, "Tutti i dispositivi"),
       el("div", { class: "head" }, el("div", {}, el("h1", {}, name(d)), el("div", { class: "mute" }, d.online ? "Collegato" : "Assente, visto " + when(d.last_seen)))),
+      ...holdCard(d),
       el("form", { class: "card", onsubmit: async e => {
         e.preventDefault();
         try { await api("/api/device", { mac: d.mac, name: input.value }); input.blur(); show(); } catch (x) { fail(x, say); }
@@ -93,15 +120,147 @@ const pages = {
         : el("div", { class: "card" }, "Nessun collegamento bloccato.")];
   },
   async alarms() {
-    const a = await api("/api/alarms"), open = a.filter(x => !x.handled).length;
+    const [a] = await Promise.all([api("/api/alarms"), getCaps()]), open = a.filter(x => !x.handled).length;
     return [el("div", { class: "head" }, el("div", {}, el("h1", {}, "Allarmi"), el("div", { class: "mute" }, open ? open + " da vedere" : "Tutto visto"))),
       ...(a.length ? a.map(x => el("div", { class: "card" + (x.handled ? " done" : "") },
         el("div", {}, el("div", { class: "mute" }, when(x.ts)), el("a", { class: "name", href: "#device/" + encodeURIComponent(x.mac) }, name(x)),
           el("div", { class: "mute" }, "Nuovo dispositivo in rete" + (x.ip ? ", " + x.ip : "") + (x.random_mac ? ", MAC casuale" : ""))),
-        x.handled ? null : el("button", { onclick: async e => { e.target.disabled = true; try { await api("/api/alarm", { id: x.id }); show(); } catch (y) { fail(y); } } }, "Segna come visto")))
+        x.handled ? null : el("div", { class: caps.control && !x.hold ? "two" : "" },
+          caps.control && !x.hold ? act("Blocca", "stop", async () => { await hold(x.mac, "block"); await api("/api/alarm", { id: x.id }); show(); }) : null,
+          act(caps.control && !x.hold ? "È normale" : "Segna come visto", "", async () => { await api("/api/alarm", { id: x.id }); show(); })),
+        caps.ai && !x.handled ? el("button", { onclick: () => askEttore(`Spiegami questo allarme e cosa conviene fare: nuovo dispositivo ${name(x)}, IP ${x.ip || "sconosciuto"}.`) }, "Chiedi a Ettore") : null))
         : [el("div", { class: "card" }, "Nessun allarme. Ti avviso qui quando compare un dispositivo mai visto.")])];
+  },
+  async rules() {
+    await getCaps();
+    if (!caps.control) return [el("h1", {}, "Regole"), off("--enable-control")];
+    const { rules, history } = await api("/api/rules");
+    return [el("div", { class: "head" }, el("h1", {}, "Regole"), el("button", { class: "main", onclick: () => { draft = blank(); location.hash = "rule"; } }, "Nuova")),
+      caps.control_error && el("div", { class: "warn", role: "status" }, "Modifiche non disponibili: " + caps.control_error),
+      ...(rules.length ? rules.map(r => el("div", { class: "card" + (r.active ? "" : " done") },
+        el("div", {}, el("b", {}, r.sentence), el("div", { class: "mute" }, r.missing ? "Eliminata da OPNsense: toglila anche qui" : r.trial_left != null ? "In prova" : !r.active ? "Spenta" : r.scheduled && !r.running ? "Accesa, fuori orario" : "Attiva")),
+        r.trial_left != null ? trial(r) : el("div", { class: "two" },
+          r.missing ? null : act(r.active ? "Spegni" : "Accendi", "", async () => { await api("/api/rule/toggle", { id: r.id, on: !r.active }); show(); }),
+          act("Elimina", "", async () => { if (!confirm("Eliminare questa regola?\n\n" + r.sentence)) return show(); await api("/api/rule/delete", { id: r.id }); show(); }))))
+        : [el("div", { class: "card" }, "Nessuna regola. Con «Nuova» ne crei una in pochi passi.")]),
+      history.length ? el("h2", {}, "Ultime modifiche") : null,
+      history.length ? el("div", { class: "card list" }, ...history.map(h => el("div", { class: "row" }, el("div", {}, el("small", {}, when(h.ts) + (h.who === "app" ? "" : ", " + h.who)), h.message)))) : null];
+  },
+  async rule() { await getCaps(); if (!caps.control) return pages.rules(); draft ||= blank(); return wizard(); },
+  async ettore() {
+    await getCaps();
+    if (!caps.ai) return [el("h1", {}, "Ettore"), off("--enable-ai")];
+    return chat();
   }
 };
+
+// --- pausa e blocco
+function holdCard(d) {
+  if (!caps.control) return [];
+  const say = el("div", { class: "mute", role: "alert" }), go = (m, t) => async () => { const r = await hold(d.mac, m, t); await show(); if (r.closed === false) fail(new Error("Fatto, ma i collegamenti già aperti possono durare ancora qualche minuto.")); };
+  if (d.hold) return [el("div", { class: "state" }, el("div", {}, el("b", {}, d.hold === "pause" ? "Internet in pausa" : "Bloccato"),
+    el("div", {}, d.hold_until ? "Fino a " + when(d.hold_until) : "Finché non lo riattivi tu")), act("Riattiva", "dark", go(null), say), say)];
+  return [el("div", { class: "card" }, el("b", {}, "Metti Internet in pausa"),
+    el("div", { class: "opts" }, act("30 minuti", "", go("pause", 30), say), act("1 ora", "", go("pause", 60), say), act("3 ore", "", go("pause", 180), say), act("Senza scadenza", "", go("pause"), say)),
+    act("Blocca del tutto", "stop", async () => { if (!confirm(`Bloccare ${name(d)}?\n\nNon potrà usare Internet né raggiungere le altre reti.`)) return show(); await go("block")(); }, say), say)];
+}
+function trial(r) {
+  const t = el("div", { class: "mute" }), end = Date.now() + r.trial_left * 1000;
+  const tick = () => { const s = Math.max(0, Math.round((end - Date.now()) / 1000)); t.textContent = `Funziona tutto? Senza conferma si spegne tra ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; if (t.isConnected && s) setTimeout(tick, 1000); };
+  setTimeout(tick); tick();
+  return el("div", { class: "card pale" }, t, el("div", { class: "two" }, act("Conferma", "main", async () => { await api("/api/rule/confirm", { id: r.id }); show(); }),
+    act("Annulla regola", "", async () => { await api("/api/rule/delete", { id: r.id }); show(); })));
+}
+
+// --- procedura guidata
+let draft = null;
+const blank = () => ({ step: 0, action: "block", who: "devices", macs: [], net: "", to: "internet", toNet: "", list: "", ports: "all", port: "", timed: false, days: [0, 1, 2, 3, 4, 5, 6], from: "22:00", until: "07:00" });
+const toSpec = d => ({ action: d.action, who: d.who === "devices" ? { type: "devices", macs: d.macs } : { type: "network", net: d.net },
+  what: d.to === "internet" ? { type: "internet" } : d.to === "network" ? { type: "network", net: d.toNet } : { type: "address", list: d.list.split(/[\s,]+/).filter(Boolean) },
+  ports: d.ports === "custom" ? d.port.trim() : d.ports, when: d.timed ? { days: d.days, from: d.from, to: d.until } : null });
+function fromSpec(s) {
+  const known = ["all", "web", "dns"].includes(s.ports), w = s.when;
+  return { ...blank(), step: 4, action: s.action, who: s.who.type, macs: s.who.macs || [], net: s.who.net || "", to: s.what.type, toNet: s.what.net || "", list: (s.what.list || []).join("\n"),
+    ports: known ? s.ports : "custom", port: known ? "" : s.ports, timed: !!w, ...(w && { days: w.days, from: w.from, until: w.to }) };
+}
+function opts(items, cur, set) { return el("div", { class: "opts" }, ...items.map(([v, t]) => el("button", { type: "button", "aria-pressed": String(Array.isArray(cur) ? cur.includes(v) : v === cur), onclick: () => { set(v); show(); } }, t))); }
+async function wizard() {
+  const d = draft, nets = Object.entries(caps.nets), last = d.step === 4, say = el("div", { class: "mute", role: "alert" });
+  const titles = ["Cosa vuoi fare?", "Per chi?", "Verso dove?", "Quando?", "Controlla e applica"], body = [];
+  let ready = true;
+  if (d.step === 0) body.push(el("div", { class: "card" }, opts([["block", "Blocca"], ["pass", "Consenti"]], d.action, v => d.action = v),
+    el("div", { class: "mute" }, d.action === "block" ? "Impedisce i collegamenti che scegli." : "Crea un'eccezione: passa anche se un'altra regola lo bloccherebbe. Non vale per i dispositivi in pausa o bloccati.")));
+  if (d.step === 1) {
+    body.push(el("div", { class: "card" }, opts([["devices", "Dispositivi"], ["network", "Un'intera rete"]], d.who, v => d.who = v)));
+    if (d.who === "network") { body.push(el("div", { class: "card" }, opts(nets, d.net, v => d.net = v))); ready = !!d.net; }
+    else {
+      const all = await api("/api/devices");
+      body.push(el("div", { class: "card list" }, ...all.map(x => el("label", { class: "pick" }, el("input", { type: "checkbox", checked: d.macs.includes(x.mac), onchange: e => {
+        d.macs = e.target.checked ? [...d.macs, x.mac] : d.macs.filter(m => m !== x.mac); next.disabled = !d.macs.length;
+      } }), el("span", {}, name(x), el("small", {}, [x.interface, x.ip].filter(Boolean).join(", ")))))));
+      ready = d.macs.length > 0;
+    }
+  }
+  if (d.step === 2) {
+    const kind = [["internet", "Internet"], ["network", "Un'altra rete"], ["address", "Siti o indirizzi"]];
+    body.push(el("div", { class: "card" }, opts(kind, d.to, v => d.to = v),
+      d.to === "network" ? opts(nets.filter(([k]) => d.who !== "network" || k !== d.net), d.toNet, v => d.toNet = v) : null,
+      d.to === "address" ? el("label", { for: "ad" }, "Uno per riga: IP, rete o nome del sito") : null,
+      d.to === "address" ? el("textarea", { id: "ad", autocapitalize: "none", spellcheck: "false", oninput: e => { d.list = e.target.value; next.disabled = !d.list.trim(); } }, d.list) : null));
+    body.push(el("div", { class: "card" }, el("b", {}, "Porte"), opts([["all", "Tutte"], ["web", "Web"], ["dns", "DNS"], ["custom", "Altra"]], d.ports, v => d.ports = v),
+      d.ports === "custom" ? el("label", { for: "po" }, "Numero o intervallo, per esempio 5000-5010") : null,
+      d.ports === "custom" ? el("input", { id: "po", inputmode: "numeric", value: d.port, oninput: e => { d.port = e.target.value; } }) : null));
+    ready = d.to === "internet" || (d.to === "network" ? !!d.toNet : !!d.list.trim());
+  }
+  if (d.step === 3) body.push(el("div", { class: "card" }, opts([[false, "Sempre"], [true, "A orari"]], d.timed, v => d.timed = v), ...(d.timed ? [
+    opts(["Lun", "Mar", "Mer", "Gio", "Ven", "Sab", "Dom"].map((t, i) => [i, t]), d.days, v => { d.days = d.days.includes(v) ? d.days.filter(x => x !== v) : [...d.days, v]; }),
+    el("div", { class: "two" }, el("div", {}, el("label", { for: "t1" }, "Dalle"), el("input", { id: "t1", type: "time", value: d.from, onchange: e => d.from = e.target.value })),
+      el("div", {}, el("label", { for: "t2" }, "Alle"), el("input", { id: "t2", type: "time", value: d.until, onchange: e => d.until = e.target.value }))),
+    el("div", { class: "mute" }, "Se finisce dopo mezzanotte, conta il giorno in cui comincia.")] : [])));
+  if (d.step === 3 && d.timed) ready = d.days.length > 0;
+  if (last) {
+    try {
+      const p = await api("/api/rule/preview", { spec: toSpec(d) });
+      body.push(el("div", { class: "card" }, el("b", {}, p.sentence)), el("div", { class: "card pale" }, el("b", {}, "Cosa cambia in OPNsense"), el("ul", {}, ...p.effects.map(t => el("li", {}, t)))),
+        el("div", { class: "mute" }, "La regola parte in prova: se non la confermi entro 2 minuti si spegne da sola."));
+    } catch (x) { if (x instanceof NeedLogin) throw x; ready = false; body.push(el("div", { class: "warn", role: "alert" }, x.message)); }
+  }
+  const next = last ? act("Applica in prova", "main", async () => { await api("/api/rule/add", { spec: toSpec(d) }); draft = null; location.hash = "rules"; }, say)
+    : el("button", { type: "button", class: "main", onclick: () => { d.step++; show(true); } }, "Avanti");
+  next.disabled = !ready;
+  return [el("a", { class: "back", href: "#rules", onclick: () => { draft = null; } }, "Annulla"), el("div", { class: "steps", "aria-hidden": "true" }, ...titles.map((_, i) => el("i", { class: i <= d.step ? "on" : "" }))),
+    el("div", {}, el("div", { class: "mute" }, `Passo ${d.step + 1} di 5`), el("h1", {}, titles[d.step])), ...body, say,
+    el("div", { class: "two" }, el("button", { type: "button", disabled: d.step === 0, onclick: () => { d.step--; show(true); } }, "Indietro"), next)];
+}
+
+// --- Ettore
+let turns = [], waiting = false;
+function askEttore(text) { if (waiting) return; turns.push({ role: "user", content: text }); if (location.hash !== "#ettore") location.hash = "ettore"; send(); }
+async function send() {
+  waiting = true; show();
+  const list = turns.filter(t => !t.error).slice(-9).map(t => ({ role: t.role, content: t.content }));
+  while (list.length && list[0].role !== "user") list.shift();
+  try { const r = await api("/api/ask", { turns: list }); turns.push({ role: "assistant", content: r.reply, ...r }); }
+  catch (x) { if (x instanceof NeedLogin) { waiting = false; return fail(x); } turns.push({ role: "assistant", content: x.message, error: true }); }
+  waiting = false;
+  if (location.hash === "#ettore") { await show(); scrollTo(0, document.body.scrollHeight); }
+}
+function chat() {
+  const box = el("textarea", { id: "q", placeholder: "Per esempio: blocca Internet alla TV dalle 22 alle 7", maxlength: 2000, onkeydown: e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); go(); } } });
+  const go = () => { const t = box.value.trim(); if (t && !waiting) askEttore(t); };
+  const ideas = ["Cosa è successo oggi nella rete?", "Quale dispositivo si comporta in modo strano?", "Metti in pausa un dispositivo per un'ora", "Crea una regola per la notte"];
+  return [el("div", { class: "head" }, el("div", {}, el("h1", {}, "Ettore"), el("div", { class: "mute" }, caps.ai + (caps.ai_cloud ? ", servizio online" : ", sulla tua rete"))),
+      turns.length ? el("button", { disabled: waiting, onclick: () => { turns = []; show(); } }, "Ricomincia") : null),
+    !turns.length ? el("div", { class: "card" }, el("div", {}, "Chiedimi della rete o dimmi che regola ti serve. Propongo io, decidi tu."), el("div", { class: "opts" }, ...ideas.map(t => el("button", { onclick: () => askEttore(t) }, t)))) : null,
+    ...turns.map(t => t.role === "user" ? el("div", { class: "mine" }, t.content) : el("div", { class: "card" }, el("div", { class: "says" }, t.content), t.note ? el("div", { class: "warn" }, t.note) : null,
+      t.rule ? el("div", { class: "card pale" }, el("b", {}, t.rule.sentence), el("ul", {}, ...t.rule.effects.map(x => el("li", {}, x))),
+        el("button", { class: "main", onclick: () => { draft = fromSpec(t.rule.spec); location.hash = "rule"; } }, "Controlla e applica")) : null,
+      t.pause ? el("div", { class: "card pale" }, el("b", {}, `Internet in pausa per ${t.pause.name}` + (t.pause.minutes ? `, ${t.pause.minutes} minuti` : ", senza scadenza")),
+        t.done ? "Fatto." : act("Metti in pausa", "main", async () => { await hold(t.pause.mac, "pause", t.pause.minutes); t.done = true; show(); })) : null)),
+    waiting ? el("div", { class: "card mute", role: "status" }, "Ettore sta pensando…") : null,
+    el("form", { class: "card", onsubmit: e => { e.preventDefault(); go(); } }, el("label", { for: "q" }, "Scrivi a Ettore"), box, el("button", { class: "main", disabled: waiting }, "Invia"),
+      el("div", { class: "mute" }, "Può sbagliare: controlla prima di applicare."))];
+}
 function info(a, b, c) { return el("div", { class: "row" }, el("div", {}, el("b", {}, a), b ? el("small", {}, b) : null), el("div", { class: "num" }, c)); }
 
 function login(set) {
@@ -129,13 +288,13 @@ async function show(jump) {
     if (mine !== run) return;
     view.replaceChildren(...kids.filter(Boolean));
     nav.hidden = false;
-    const here = "#" + (page === "device" ? "devices" : pages[page] ? page : "home");
+    const here = "#" + (page === "device" ? "devices" : page === "rule" ? "rules" : pages[page] ? page : "home");
     for (const a of nav.children) a.hash === here ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
     if (jump) scrollTo(0, 0);
   } catch (x) { if (mine === run) fail(x); }
 }
 addEventListener("hashchange", () => show(true));
-const refresh = () => { if (!document.hidden && !nav.hidden && document.activeElement?.tagName !== "INPUT") show(); };
+const refresh = () => { if (!document.hidden && !nav.hidden && !/^#(rule|ettore)$/.test(location.hash) && !document.querySelector("dialog, button:disabled") && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName)) show(); };
 setInterval(refresh, 30000);
 document.addEventListener("visibilitychange", refresh);
 show();

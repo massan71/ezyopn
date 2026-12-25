@@ -1,5 +1,5 @@
 """Configurazione guidata: fa le domande, prova OPNsense e scrive i file."""
-import getpass, hashlib, json, os, re, shutil, socket, ssl, subprocess, tomllib
+import getpass, hashlib, json, os, re, shutil, socket, ssl, subprocess, time, tomllib, urllib.request
 from urllib.parse import urlsplit
 from . import auth
 from .opnsense import Opnsense, OpnError
@@ -112,3 +112,156 @@ def run(config):
     print(f"\nEzyOpn è attivo.\n\n  App:  https://{me}:{c['api']['port']}   (il browser avvisa: il certificato è autofirmato)\n"
           f"\n  Ultimo passo in OPNsense, System > Settings > Logging > Remote:\n"
           f"  trasporto UDP(4), applicazione filterlog, indirizzo {me}, porta {c['syslog']['port']}\n")
+
+
+# --- attivazione delle funzioni facoltative
+
+EXTRA = {"control": '\n[control]\nenabled = false\nwan = "wan"\ntimezone = "Europe/Rome"\n',
+         "ai": '\n[ai]\nenabled = false\nurl = ""\nmodel = ""\n',
+         "access": '\n[access]\nenabled = false\nport = 8788\nteam = ""\naud = ""\nemails = []\n'}
+
+
+def _load(config):
+    with open(config) as f: text = f.read()
+    c = tomllib.loads(text)
+    if not c["opnsense"].get("fingerprint") and not os.environ.get("EZYOPN_API_KEY"): raise SystemExit("Completa prima la configurazione: ezyopn --setup")
+    return text, c
+
+
+def _store(config, text, section, values, secrets=None):
+    """Aggiunge la sezione se manca (configurazioni di versioni precedenti) e riavvia."""
+    if section not in tomllib.loads(text): text = text.rstrip("\n") + "\n" + EXTRA[section]
+    text = set_values(text, {section: values})
+    if secrets is not None:
+        env = os.path.join(os.path.dirname(os.path.abspath(config)), "secrets.env")
+        with open(env) as f: old = f.read()
+        write(env, set_secrets(old, secrets), 0o600)
+    write(config, text, 0o640)
+    subprocess.run(["systemctl", "restart", "ezyopn"], check=True)
+
+
+def _caps(c, tries=25):
+    """Chiede al servizio appena riavviato come sta."""
+    a, ctx = c["api"], ssl.create_default_context()
+    ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE  # solo verso questo stesso container
+    last = "il servizio non risponde: guarda journalctl -u ezyopn"
+    for _ in range(tries):
+        time.sleep(2)
+        try:
+            q = urllib.request.Request(f"http{'s' if a.get('cert_file') else ''}://127.0.0.1:{a['port']}/api/caps",
+                                       headers={"Authorization": "Bearer " + os.environ["EZYOPN_APP_TOKEN"]})
+            with urllib.request.urlopen(q, timeout=10, context=ctx) as r: x = json.load(r)
+            if x["control"] and x["nets"]: return None
+            last = x["control_error"] or "OPNsense sta ancora applicando le modifiche"
+        except OSError as e: last = str(e)
+    return last
+
+
+def enable_control(config):
+    text, c = _load(config)
+    p = c["opnsense"]
+    print("""
+Con questa funzione l'app può mettere in pausa, bloccare e creare regole in OPNsense.
+
+In OPNsense, System > Access > Users, modifica l'utente «ezyopn»:
+  togli      System: Deny config write
+  aggiungi   Firewall: Rules
+             Firewall: Alias: Edit
+             Diagnostics: Show States
+
+EzyOpn tocca solo ciò che crea, ma la sua chiave potrà modificare tutte le regole: proteggi questo container.
+""")
+    if not yes("Hai cambiato i permessi?"): return print("Nessuna modifica.")
+    fw = Opnsense(p["url"], os.environ["EZYOPN_API_KEY"], os.environ["EZYOPN_API_SECRET"], ca_file=p.get("ca_file", ""), fingerprint=p.get("fingerprint", ""))
+    try: nets = fw.networks()
+    except OpnError as e: raise SystemExit(f"Non riesco a leggere le reti: {e}")
+    print("\nReti di OPNsense: " + ", ".join(f"{k} ({v})" for k, v in nets.items()))
+    wan = choose("Qual è quella verso Internet?", sorted(nets, key=lambda k: k != "wan"))
+    _store(config, text, "control", {"enabled": True, "wan": wan})
+    print("Preparo OPNsense, può volerci un minuto...")
+    if e := _caps(c): raise SystemExit(f"Attivato, ma qualcosa non va: {e}")
+    print("Fatto. Nell'app ora trovi Regole, e la pausa nella scheda di ogni dispositivo.")
+
+
+def disable_control(config):
+    from .control import Control
+    from .store import Store
+    text, c = _load(config)
+    if not c.get("control", {}).get("enabled"): return print("Le modifiche non sono attive.")
+    print("Elimino da OPNsense le regole e gli elenchi creati da EzyOpn. Pause e blocchi finiscono subito.")
+    if not yes("Procedo?"): return print("Nessuna modifica.")
+    subprocess.run(["systemctl", "stop", "ezyopn"], check=True)
+    p = c["opnsense"]
+    try:
+        fw = Opnsense(p["url"], os.environ["EZYOPN_API_KEY"], os.environ["EZYOPN_API_SECRET"], ca_file=p.get("ca_file", ""), fingerprint=p.get("fingerprint", ""))
+        Control(c["control"], fw, Store(c["database"]), None, None).remove_all()
+    except OpnError as e:
+        subprocess.run(["systemctl", "start", "ezyopn"], check=True)
+        raise SystemExit(f"Non riuscito: {e}")
+    _store(config, text, "control", {"enabled": False})
+    print("Fatto. In OPNsense puoi rimettere «System: Deny config write» all'utente ezyopn.")
+
+
+def enable_ai(config):
+    from .ettore import AiError, Ettore
+    text, c = _load(config)
+    print("""
+Ettore usa l'API di Ollama: quella sul tuo computer o server, oppure il servizio online.
+Riceve nomi, IP e produttori dei dispositivi, blocchi, allarmi e regole. Con il servizio online
+questi dati escono di casa. Non può modificare nulla: propone, e applichi tu.
+""")
+    while True:
+        url = ask("Indirizzo di Ollama, per esempio http://10.0.1.50:11434 oppure https://ollama.com").rstrip("/")
+        key = getpass.getpass("Chiave API (Invio se non serve): ").strip()
+        try:
+            if key: set_secrets("", {"K": key})
+            names = Ettore({"url": url}, key).models()
+            if names: break
+            print("Ollama risponde, ma non ha modelli. Scaricane uno e riprova.")
+        except (AiError, ValueError, KeyError) as e: print(f"Non funziona: {e}\nOllama deve accettare collegamenti dalla rete: sul suo computer imposta OLLAMA_HOST=0.0.0.0.")
+    print("\nModelli:\n" + "\n".join(f"  {i}. {n}" for i, n in enumerate(names, 1)))
+    while not (n := ask("Quale uso? Numero", "1")).isdigit() or not 1 <= int(n) <= len(names): print("Numero non valido.")
+    model = names[int(n) - 1]
+    print("Provo il modello, la prima volta può essere lento...")
+    try: Ettore({"url": url, "model": model}, key).call("POST", "/api/chat", {"model": model, "stream": False, "messages": [{"role": "user", "content": "Rispondi solo: ok"}]})
+    except AiError as e: raise SystemExit(f"Il modello non risponde: {e}")
+    _store(config, text, "ai", {"enabled": True, "url": url, "model": model}, {"EZYOPN_AI_KEY": key} if key else None)
+    print("Fatto. Nell'app trovi Ettore in basso.")
+
+
+def enable_cloudflare(config):
+    text, c = _load(config)
+    print("""
+Accesso da fuori casa con Cloudflare. Prima, nel sito di Cloudflare:
+
+1. Zero Trust > Access controls > Applications > Create new application > Self-hosted and private.
+   Aggiungi un nome pubblico, per esempio ezyopn.tuodominio.it.
+   Una sola regola: consenti la tua email. Attiva la verifica a più fattori.
+2. Zero Trust, Networks: crea un tunnel (cloudflared) e copia il token.
+   Collega il nome pubblico a  http://127.0.0.1:8788
+""")
+    team = ask("Nome del team, quello in NOME.cloudflareaccess.com").removeprefix("https://").strip("/").lower()
+    if not team.endswith(".cloudflareaccess.com"): team += ".cloudflareaccess.com"
+    try:
+        if not auth.Access(team, "x", ["x"])._fetch()["keys"]: raise ValueError("nessuna chiave")
+    except (OSError, ValueError, KeyError) as e: raise SystemExit(f"Non trovo il team {team}: {e}")
+    while not re.fullmatch(r"[0-9a-f]{64}", aud := ask("Application Audience (AUD) Tag dell'applicazione").lower()): print("Sono 64 cifre e lettere da a a f.")
+    while True:
+        mails = ask("Email che possono entrare, separate da virgola").replace(" ", "").split(",")
+        if all(re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", e) for e in mails): break
+        print("Email non valida.")
+    while not re.fullmatch(r"[\w+/=\-]{50,2000}", token := getpass.getpass("Token del tunnel (non si vede): ").strip().split(" ")[-1]): print("Token non valido.")
+    if not shutil.which("cloudflared"):
+        print("Installo cloudflared dal repository di Cloudflare...")
+        with urllib.request.urlopen("https://pkg.cloudflare.com/cloudflare-main.gpg", timeout=30) as r: key = r.read(100_000)
+        os.makedirs("/usr/share/keyrings", exist_ok=True)
+        with open("/usr/share/keyrings/cloudflare-main.gpg", "wb") as f: f.write(key)
+        with open("/etc/apt/sources.list.d/cloudflared.list", "w") as f:
+            f.write("deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main\n")
+        subprocess.run(["apt-get", "update", "-qq"], check=True)
+        subprocess.run(["apt-get", "install", "-y", "-qq", "cloudflared"], check=True)
+    _store(config, text, "access", {"enabled": True, "team": team, "aud": aud, "emails": mails})
+    write(os.path.join(os.path.dirname(os.path.abspath(config)), "tunnel.env"), f"TUNNEL_TOKEN={token}\n", 0o600)
+    subprocess.run(["systemctl", "enable", "ezyopn-tunnel"], check=True, capture_output=True)
+    subprocess.run(["systemctl", "restart", "ezyopn-tunnel"], check=True)
+    print("Fatto. Prova dal telefono con il Wi-Fi spento, poi in una finestra anonima: deve fermarsi alla pagina di Cloudflare.")
