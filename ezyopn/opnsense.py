@@ -13,9 +13,10 @@ SYSTEM = "/api/diagnostics/system/system_information"
 STATS = "/api/firewall/filter_util/rule_stats"
 TEMPLATE = "/api/firewall/filter/get_rule"
 FORWARDS = "/api/firewall/d_nat/search_rule?rowCount=-1"
+FILTERS = "/api/unbound/settings/search_dnsbl"
 INCOMING = "/api/firewall/filter/search_rule?rowCount=-1&interface="
 STATES = "/api/diagnostics/firewall/query_states"
-ALLOWED = {ARP, TIME, RES, NETS, RULES, NDP, SYSTEM, STATS, TEMPLATE, FORWARDS, *LEASES.values()}
+ALLOWED = {ARP, TIME, RES, NETS, RULES, NDP, SYSTEM, STATS, TEMPLATE, FORWARDS, FILTERS, *LEASES.values()}
 _ID = "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
 WRITES = re.compile(f"/api/(firewall/(alias/(set_item|del_item)/{_ID}|alias/reconfigure|filter/(set_rule|del_rule)/{_ID}"
                     f"|filter/toggle_rule/{_ID}/[01]|filter/apply)|diagnostics/firewall/kill_states"

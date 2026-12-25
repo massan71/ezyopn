@@ -404,6 +404,7 @@ def main():
     ap = argparse.ArgumentParser(prog="ezyopn")
     ap.add_argument("--config", default="/etc/ezyopn/ezyopn.toml")
     ap.add_argument("--check", action="store_true", help="prova la lettura da OPNsense e termina")
+    ap.add_argument("--test", action="store_true", help="prova in sola lettura tutte le funzioni con OPNsense e termina")
     ap.add_argument("--set-password", action="store_true", help="imposta la password dell'app e termina")
     ap.add_argument("--setup", action="store_true", help="configurazione guidata")
     extra = {"enable_control": "attiva pausa, blocco e regole", "disable_control": "toglie da OPNsense cio' che EzyOpn ha creato e disattiva le modifiche",
@@ -429,6 +430,13 @@ def main():
         auth.write_password(cfg.get("password_file", PASSWORD), pw)
         return print("Password impostata. Chi era collegato deve rientrare.")
     key, key_secret = secret("EZYOPN_API_KEY"), secret("EZYOPN_API_SECRET")
+    if a.test:
+        from . import doctor
+        p = cfg["opnsense"]
+        print("\nProva di OPNsense, in sola lettura:\n")
+        n = doctor.run(client(p, key, key_secret), cfg.get("control", {}).get("wan", "wan"), p.get("skip_interfaces", ["WAN"]))
+        print("\n" + (f"{n} problem{'a' if n == 1 else 'i'}." if n else "Tutto a posto."))
+        sys.exit(bool(n))
     if a.check:
         p = cfg["opnsense"]
         fw = client(p, key, key_secret)

@@ -2,7 +2,7 @@ import base64, hashlib, http.client, json, os, re, socket, sqlite3, ssl, subproc
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from datetime import datetime
-from ezyopn import auth, control, dns, ettore, household, line, mcp, notify, rules, setup, events, filterlog, inventory, traffic, watch
+from ezyopn import auth, control, dns, doctor, ettore, household, line, mcp, notify, rules, setup, events, filterlog, inventory, traffic, watch
 from ezyopn.__main__ import Service
 from ezyopn.store import Store
 from ezyopn.opnsense import Opnsense, OpnError
@@ -81,7 +81,7 @@ class EndToEnd(unittest.TestCase):
                 data = [{"mac": "aa:00:00:00:00:51", "ip": "2a00:1:2:3::51", "intf": "igb1", "intf_description": "LAN"}] if "get_ndp" in s.path else \
                     {"name": "fw", "versions": ["OPNsense 26.7.1-amd64"], "updates": me.pending} if "system_information" in s.path else {"status": "ok", "stats": me.stats} if "rule_stats" in s.path else \
                     {"rule": {"gateway": {"": {"value": "none", "selected": 1}, "WAN_GW": {"value": "WAN_GW - 198.51.100.1", "selected": 0}, "VPN_GW": {"value": "VPN_GW - 10.9.0.1", "selected": 0}}}} if s.path.endswith("filter/get_rule") else \
-                    {"rows": me.forwards} if "d_nat" in s.path else {"rows": me.incoming} if "interface=wan" in s.path else {"interfaces": {"items": [{"value": "wan", "label": "WAN"}, {"value": "lan", "label": "LAN"}, {"value": "opt1", "label": "IoT"}]}} if "interface_list" in s.path else \
+                    {"rows": []} if "search_dnsbl" in s.path else {"rows": me.forwards} if "d_nat" in s.path else {"rows": me.incoming} if "interface=wan" in s.path else {"interfaces": {"items": [{"value": "wan", "label": "WAN"}, {"value": "lan", "label": "LAN"}, {"value": "opt1", "label": "IoT"}]}} if "interface_list" in s.path else \
                     {"rows": [{"uuid": k} for k in me.rules]} if "search_rule" in s.path else {"rows": LEASES} if "leases" in s.path else me.arp if "get_arp" in s.path else {"uptime": "1 giorno", "memory": {"total": "100", "used": 40}}
                 b = json.dumps(data).encode()
                 s.send_response(200); s.send_header("Content-Length", str(len(b))); s.end_headers(); s.wfile.write(b)
@@ -685,6 +685,14 @@ class EndToEnd(unittest.TestCase):
             s.control.hold(self.TV, "block"); self.assertEqual(web("POST", f"/api/ha?item=device:{self.TV}", H, {"on": False})[0], 422)
         finally:
             s.stop.set(); th.join(20)
+
+    def test_doctor(self):
+        fw, out = Opnsense(f"https://127.0.0.1:{self.pf.server_port}", KEY, SECRET, fingerprint=self.fp), []
+        self.states = [self.state("a", "192.168.1.51", "151.101.1.1", 1, 2)]
+        self.assertEqual(doctor.run(fw, say=out.append), 0, out); self.assertNotIn("192.168", "".join(out))
+        self.assertEqual({p for p, _ in self.posts}, {"/api/diagnostics/firewall/query_states"})  # nessuna modifica
+        self.forbid = ("unbound", "d_nat"); out.clear(); self.assertEqual(doctor.run(fw, say=out.append), 0); self.assertEqual(sum("manca" in x for x in out), 2)
+        self.states = [{"id": "x"}]; self.assertEqual(doctor.run(fw, "igb9", say=out.append), 2)
 
     def test_enable_commands(self):
         """notifiche, Home Assistant e Claude su una configurazione vecchia, poi l'uscita completa."""

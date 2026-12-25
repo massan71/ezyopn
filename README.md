@@ -178,7 +178,8 @@ Dentro il container:
 | Comando | Cosa fa |
 | --- | --- |
 | `ezyopn --setup` | Ripete la configurazione guidata |
-| `ezyopn --check` | Prova la lettura da OPNsense |
+| `ezyopn --check` | Elenca i dispositivi letti da OPNsense |
+| `ezyopn --test` | Prova in sola lettura tutte le funzioni, senza mostrare nomi o indirizzi |
 | `ezyopn --set-password` | Cambia la password dell'app |
 | `ezyopn --enable-control` | Attiva pausa, blocco e regole |
 | `ezyopn --disable-control` | Toglie da OPNsense ciò che EzyOpn ha creato |
