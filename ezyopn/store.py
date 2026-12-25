@@ -12,6 +12,14 @@ CREATE TABLE IF NOT EXISTS blocks(hour INTEGER, mac TEXT, dst TEXT, port INTEGER
 CREATE TABLE IF NOT EXISTS holds(mac TEXT PRIMARY KEY, mode TEXT, until REAL);
 CREATE TABLE IF NOT EXISTS rules(id INTEGER PRIMARY KEY AUTOINCREMENT, spec TEXT, active INTEGER, applied INTEGER, trial_until REAL, created REAL);
 CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, ts REAL, who TEXT, message TEXT);
+CREATE TABLE IF NOT EXISTS usage(hour INTEGER, mac TEXT, dst TEXT, down INTEGER, up INTEGER, PRIMARY KEY(hour, mac, dst)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS active(day TEXT, who TEXT, secs INTEGER, PRIMARY KEY(day, who)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS groups(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, daily INTEGER, sched TEXT, pause_until REAL, extra_until REAL);
+CREATE TABLE IF NOT EXISTS members(gid INTEGER, mac TEXT, PRIMARY KEY(gid, mac)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS line(slot INTEGER PRIMARY KEY, tries INTEGER, lost INTEGER, ms REAL, worst REAL);
+CREATE TABLE IF NOT EXISTS outages(id INTEGER PRIMARY KEY, start REAL, stop REAL);
+CREATE TABLE IF NOT EXISTS briefs(day TEXT PRIMARY KEY, ts REAL, text TEXT, facts TEXT);
+CREATE TABLE IF NOT EXISTS proposals(id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, kind TEXT, body TEXT, sentence TEXT, reason TEXT, state TEXT);
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
 """
 
@@ -22,7 +30,8 @@ class Store:
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(SCHEMA)
-        for table, col, kind in (("alarms", "handled", "INTEGER DEFAULT 0"), ("devices", "custom_name", "TEXT DEFAULT ''"), ("sessions", "fresh", "REAL DEFAULT 0")):
+        for table, col, kind in (("alarms", "handled", "INTEGER DEFAULT 0"), ("devices", "custom_name", "TEXT DEFAULT ''"), ("sessions", "fresh", "REAL DEFAULT 0"),
+                                 ("devices", "quarantine", "INTEGER DEFAULT 0"), ("rules", "last_hit", "REAL")):
             if col not in {r[1] for r in self.db.execute(f"PRAGMA table_info({table})")}:  # aggiorna i dati della 0.1
                 self.db.execute(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
         self.db.commit()
@@ -35,7 +44,14 @@ class Store:
         with self.lock:
             return [dict(r) for r in self.db.execute(sql, args)]
 
-    def sync(self, found):
+    def meta(self, k, default=None):
+        r = self.one("SELECT v FROM meta WHERE k=?", (k,))
+        return json.loads(r["v"]) if r else default
+
+    def set_meta(self, k, v):
+        self.write("INSERT INTO meta VALUES(?,?) ON CONFLICT DO UPDATE SET v=excluded.v", (k, json.dumps(v)))
+
+    def sync(self, found, quarantine=False):
         """Aggiorna i dispositivi. Restituisce quelli mai visti (nessuno al primo avvio)."""
         now, new = time.time(), []
         with self.lock, self.db:
@@ -54,8 +70,7 @@ class Store:
                                      d["random_mac"], now, now))
                     if not baseline:
                         new.append(d)
-                        self.db.execute("INSERT INTO alarms(ts,kind,mac,message) VALUES(?,?,?,?)",
-                                        (now, "new_device", d["mac"], f"Nuovo dispositivo: {d['name'] or d['ip']}"))
+                        if quarantine: self.db.execute("UPDATE devices SET quarantine=1 WHERE mac=?", (d["mac"],))
             if baseline and found:
                 self.db.execute("INSERT INTO meta VALUES('baseline',?)", (str(now),))
         return new

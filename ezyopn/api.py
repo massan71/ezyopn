@@ -11,6 +11,7 @@ from .rules import RuleError
 log = logging.getLogger("web")
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 FILES = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+         "/more.js": ("more.js", "text/javascript; charset=utf-8"),
          "/app.css": ("app.css", "text/css; charset=utf-8"), "/font.woff2": ("font.woff2", "font/woff2"),
          "/manifest.json": ("manifest.json", "application/manifest+json"),
          "/icon-180.png": ("icon-180.png", "image/png"), "/icon-512.png": ("icon-512.png", "image/png")}
@@ -19,7 +20,7 @@ HEAD = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Refer
 COOKIE = "ezyopn"
 
 
-def make(bind, port, token, login, reads, writes, access=None, tls=None, guarded=()):
+def make(bind, port, token, login, reads, writes, access=None, tls=None, guarded=(), ha=None, mcp=None):
     class H(BaseHTTPRequestHandler):
         server_version, sys_version, timeout = "EzyOpn", "", 15
 
@@ -39,16 +40,21 @@ def make(bind, port, token, login, reads, writes, access=None, tls=None, guarded
             except CookieError: return ""
             return c.value if c else ""
 
+        def bearer(self, want):
+            return bool(want) and hmac.compare_digest(self.headers.get("Authorization", "").encode(), f"Bearer {want}".encode())
+
         def do_GET(self):
             if not self.gate(): return
             u = urlsplit(self.path)
             if u.path in FILES:
                 name, kind = FILES[u.path]
                 with open(os.path.join(WEB, name), "rb") as f: return self.out(200, f.read(), kind)
-            bearer = hmac.compare_digest(self.headers.get("Authorization", "").encode(), f"Bearer {token}".encode())
-            if not bearer and not login.valid(self.session()):
+            query = {k: x[0] for k, x in parse_qs(u.query).items()}
+            if u.path == "/api/ha" and ha: return self.reply(ha[1], query) if self.bearer(ha[0]) else self.out(401, {"error": "token non valido"})
+            if u.path == "/mcp": return self.out(405, {"error": "solo POST"})
+            if not self.bearer(token) and not login.valid(self.session()):
                 return self.out(401, {"error": "accesso richiesto", "password_set": login.ready()})
-            if v := reads.get(u.path): return self.reply(v, {k: x[0] for k, x in parse_qs(u.query).items()})
+            if v := reads.get(u.path): return self.reply(v, query)
             self.out(404, {"error": "non trovato"})
 
         def do_POST(self):
@@ -63,6 +69,12 @@ def make(bind, port, token, login, reads, writes, access=None, tls=None, guarded
                 body = json.loads(self.rfile.read(n))
                 if not isinstance(body, dict): raise ValueError
             except ValueError: return self.out(400, {"error": "richiesta non valida"})
+            if self.path == "/mcp" and mcp:
+                if not self.bearer(mcp[0]): return self.out(401, {"error": "token non valido"})
+                code, r = mcp[1](body, self.headers)
+                return self.out(code, r) if r is not None else self.out(code, b"")
+            u = urlsplit(self.path)
+            if u.path == "/api/ha" and ha: return self.reply(lambda b: ha[2]({k: x[0] for k, x in parse_qs(u.query).items()}, b), body) if self.bearer(ha[0]) else self.out(401, {"error": "token non valido"})
             if self.path == "/api/login":
                 r = login.attempt(str(body.get("password", "")))
                 if r is None: return self.out(401, {"error": "Password errata"})

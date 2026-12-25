@@ -14,6 +14,8 @@ function el(tag, props = {}, ...kids) {
 }
 const num = n => Number(n || 0).toLocaleString("it-IT", { useGrouping: "always" });
 const name = d => d.custom_name || d.name || d.vendor || d.ip || d.mac || "Dispositivo rimosso";
+const dec = n => Number(n).toLocaleString("it-IT", { maximumFractionDigits: 1 });
+const size = n => n >= 1e12 ? dec(n / 1e12) + " TB" : n >= 1e9 ? dec(n / 1e9) + " GB" : n >= 1e6 ? dec(n / 1e6) + " MB" : dec(Math.round(n / 1e3)) + " kB";
 const hour = t => new Date(t * 1000).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" });
 function when(t) {
   const d = new Date(t * 1000);
@@ -59,11 +61,11 @@ function act(label, cls, fn, where) {
 const hold = (mac, mode, minutes) => api("/api/hold", { mac, mode, minutes });
 const off = cmd => el("div", { class: "card" }, el("div", {}, "Non è ancora attivo. Nella shell di Proxmox, con l'ID del container al posto di ID:"), el("code", {}, `pct exec ID -- /usr/local/sbin/ezyopn ${cmd}`));
 
-function chart(hours) {
+function chart(hours, what = "Blocchi", show = num) {
   const NS = "http://www.w3.org/2000/svg", s = document.createElementNS(NS, "svg"), max = Math.max(1, ...hours.map(h => h.n));
   const top = hours.reduce((a, b) => b.n > a.n ? b : a);
   s.setAttribute("viewBox", "0 0 240 76"); s.setAttribute("preserveAspectRatio", "none"); s.setAttribute("class", "chart"); s.setAttribute("role", "img");
-  s.setAttribute("aria-label", top.n ? `Blocchi per ora, massimo ${num(top.n)} alle ${hour(top.t)}` : "Nessun blocco");
+  s.setAttribute("aria-label", top.n ? `${what} per ora, massimo ${show(top.n)} alle ${hour(top.t)}` : "Nessun dato");
   hours.forEach((h, i) => {
     const r = document.createElementNS(NS, "rect"), H = h.n ? Math.max(3, 76 * h.n / max) : 2;
     for (const [k, v] of Object.entries({ x: i * 10 + 1, y: 76 - H, width: 8, height: H, rx: 1.5, fill: h.n && h === top ? "#FF9A5C" : "#6FA8FF" })) r.setAttribute(k, v);
@@ -74,19 +76,31 @@ function chart(hours) {
 
 const pages = {
   async home() {
-    const h = await api("/api/home"), f = h.status.firewall, s = h.status.siem, tot = h.hours.reduce((a, x) => a + x.n, 0);
-    const siem = !s.enabled ? "Non configurato" : s.error ? "Non raggiungibile" : s.last_ok ? "Collegato" : "In attesa del primo evento";
+    const [h] = await Promise.all([api("/api/home"), getCaps()]), f = h.status.firewall, s = h.status.siem, t = h.traffic, tot = h.hours.reduce((a, x) => a + x.n, 0);
+    const siem = !s.enabled ? "Non configurato" : s.error ? "Non raggiungibile" : s.last_ok ? "Collegato" : "In attesa del primo evento", l = h.line;
+    const hours = t ? t.hours.map(x => ({ t: x.t, n: x.down + x.up })) : h.hours;
+    const go = (a, b, page, c) => el("a", { class: "row", href: "#" + page }, el("div", {}, el("b", {}, a), el("small", {}, b)), el("div", { class: "num" }, c || "›"));
     return [
       el("div", { class: "head" }, el("div", {}, el("div", { class: "brand" }, "EzyOpn"), el("h1", {}, f.name),
         el("div", { class: "mute" }, f.connected ? "OPNsense, collegato" : "OPNsense, non collegato")),
         el("button", { onclick: logout }, "Esci")),
       !f.connected && el("div", { class: "warn", role: "status" }, f.last_sync ? `OPNsense non risponde. Dati fermi a ${when(f.last_sync)}.` : "OPNsense non ha ancora risposto. Controlla indirizzo, impronta e chiave."),
-      el("div", { class: "card dark" }, el("div", {}, el("div", { class: "mute" }, "Collegamenti bloccati, 24 ore"), el("div", { class: "big" }, num(tot))),
-        chart(h.hours), el("div", { class: "axis" }, ...[0, 6, 12, 18].map(i => el("span", {}, hour(h.hours[i].t))), el("span", {}, "ora"))),
+      l?.down ? el("a", { class: "warn", href: "#line" }, "Internet non funziona. Vedi da quando") : null,
+      caps.proposals ? el("a", { class: "card pale row1", href: "#proposals" }, el("b", {}, caps.proposals === 1 ? "Una proposta di Claude da approvare" : `${caps.proposals} proposte di Claude da approvare`), "›") : null,
+      h.brief ? el("details", { class: "card" }, el("summary", {}, el("b", {}, "Riepilogo di oggi"), h.brief.text ? el("div", { class: "says" }, h.brief.text) : null), el("ul", {}, ...JSON.parse(h.brief.facts).map(x => el("li", {}, x)))) : null,
+      el("div", { class: "card dark" }, el("div", { class: "two" },
+        el("div", {}, el("div", { class: "mute" }, t ? "Scaricati, 24 ore" : "Collegamenti bloccati, 24 ore"), el("div", { class: "big" }, t ? size(t.down) : num(tot))),
+        t ? el("div", {}, el("div", { class: "mute" }, "Inviati"), el("div", { class: "big" }, size(t.up))) : null),
+        chart(hours, t ? "Traffico" : "Blocchi", t ? size : num), el("div", { class: "axis" }, ...[0, 6, 12, 18].map(i => el("span", {}, hour(hours[i].t))), el("span", {}, "ora")),
+        t?.error ? el("div", { class: "mute" }, "Misura ferma: " + t.error) : null),
       el("div", { class: "tiles" },
         el("a", { class: "tile", href: "#devices" }, el("strong", {}, num(h.devices.online)), "collegati"),
-        el("a", { class: "tile", href: "#devices" }, el("strong", {}, num(h.devices.total)), "conosciuti"),
+        el("a", { class: "tile", href: "#devices" }, el("strong", {}, num(tot)), "blocchi"),
         el("a", { class: "tile" + (h.alarms ? " warm" : ""), href: "#alarms" }, el("strong", {}, num(h.alarms)), "da vedere")),
+      el("div", { class: "card list" },
+        go("Persone e gruppi", "Pausa, orari e tempo al giorno", "people"), go("Modalità", "Notte, Ospiti, Vacanza", "modes"), go("Filtri", "Pubblicità, social, giochi, adulti", "filters"),
+        go("Traffico", "Chi usa Internet, e quanto", "traffic"), l ? go("Linea Internet", l.loss ? `Perdite ${dec(l.loss)}%` : "Ritardo e interruzioni", "line", l.down ? "Giù" : l.ms == null ? "›" : dec(l.ms) + " ms") : null,
+        go("Sicurezza", "Porte aperte, aggiornamenti, dispositivi esposti", "security"), go("VPN", "Quali dispositivi escono dalla VPN", "vpn"), go("Impostazioni", "Quarantena, riepilogo, notifiche", "settings")),
       el("div", { class: "card list" },
         info("SIEM", !s.enabled ? "Facoltativo" : s.queued || s.dropped ? `${num(s.queued)} in coda, ${num(s.dropped)} persi` : `${num(s.sent)} eventi inviati dall'avvio`, siem),
         info("Memoria del firewall", f.loadavg ? "Carico " + f.loadavg : "", f.mem_usage == null ? "n.d." : num(f.mem_usage) + "%"),
@@ -100,21 +114,25 @@ const pages = {
       el("div", { class: "chips" }, ...groups.map(g => el("button", { "aria-pressed": String(g === filter), onclick: () => { filter = g; show(); } }, g))),
       list.length ? el("div", { class: "card list" }, ...list.map(d => el("a", { class: "row", href: "#device/" + encodeURIComponent(d.mac) },
         el("div", {}, el("b", {}, name(d)), el("small", {}, [d.interface, d.ip].filter(Boolean).join(", "))),
-        el("div", { class: "num" }, d.hold === "pause" ? "In pausa" : d.hold ? "Bloccato" : d.online ? "Collegato" : "Assente", el("small", {}, d.blocked ? num(d.blocked) + " bloccati" : "")))))
+        el("div", { class: "num" }, d.quarantine ? "Quarantena" : d.hold === "pause" ? "In pausa" : d.hold ? "Bloccato" : d.online ? "Collegato" : "Assente", el("small", {}, d.blocked ? num(d.blocked) + " bloccati" : "")))))
         : el("div", { class: "card" }, "Nessun dispositivo qui.")];
   },
   async device(mac) {
-    const [d] = await Promise.all([api("/api/device?mac=" + encodeURIComponent(mac)), getCaps()]);
+    const [d, , t, ppl] = await Promise.all([api("/api/device?mac=" + encodeURIComponent(mac)), getCaps(), api("/api/traffic?mac=" + encodeURIComponent(mac)).catch(() => null), api("/api/people")]);
+    const mine = ppl.groups.filter(g => g.macs.includes(mac));
     const input = el("input", { id: "nm", maxlength: 40, value: d.custom_name || "", placeholder: d.name || "Per esempio: TV soggiorno", autocomplete: "off" });
     const say = el("div", { class: "mute", role: "status" });
     return [el("a", { class: "back", href: "#devices" }, "Tutti i dispositivi"),
       el("div", { class: "head" }, el("div", {}, el("h1", {}, name(d)), el("div", { class: "mute" }, d.online ? "Collegato" : "Assente, visto " + when(d.last_seen)))),
       ...holdCard(d),
+      ...mine.map(g => el("a", { class: "card row1", href: "#group/" + g.id }, el("div", {}, el("b", {}, g.name), el("div", { class: "mute" }, groupState(g))), "›")),
       el("form", { class: "card", onsubmit: async e => {
         e.preventDefault();
         try { await api("/api/device", { mac: d.mac, name: input.value }); input.blur(); show(); } catch (x) { fail(x, say); }
       } }, el("label", { for: "nm" }, "Nome"), input, el("button", { class: "main" }, "Salva nome"), say),
       el("div", { class: "card list" }, info("Indirizzo", d.mac, d.ip || "n.d."), info("Rete", "", d.interface || "n.d."), info("Produttore", "", d.random_mac ? "MAC casuale" : d.vendor || "Sconosciuto"), info("Prima volta", "", when(d.first_seen))),
+      t ? el("h2", {}, `Traffico, 24 ore: ${size(t.down)} scaricati, ${size(t.up)} inviati`) : null,
+      t?.top.length ? el("div", { class: "card list" }, ...t.top.map(x => info(site(x), x.name && x.dst, size(x.down + x.up)))) : null,
       el("h2", {}, "Bloccati nelle ultime 24 ore"),
       d.destinations.length ? el("div", { class: "card list" }, ...d.destinations.map(x => info(x.dst || "Altre destinazioni", x.port ? "Porta " + x.port : "", num(x.n))))
         : el("div", { class: "card" }, "Nessun collegamento bloccato.")];
@@ -123,22 +141,25 @@ const pages = {
     const [a] = await Promise.all([api("/api/alarms"), getCaps()]), open = a.filter(x => !x.handled).length;
     return [el("div", { class: "head" }, el("div", {}, el("h1", {}, "Allarmi"), el("div", { class: "mute" }, open ? open + " da vedere" : "Tutto visto"))),
       ...(a.length ? a.map(x => el("div", { class: "card" + (x.handled ? " done" : "") },
-        el("div", {}, el("div", { class: "mute" }, when(x.ts)), el("a", { class: "name", href: "#device/" + encodeURIComponent(x.mac) }, name(x)),
-          el("div", { class: "mute" }, "Nuovo dispositivo in rete" + (x.ip ? ", " + x.ip : "") + (x.random_mac ? ", MAC casuale" : ""))),
-        x.handled ? null : el("div", { class: caps.control && !x.hold ? "two" : "" },
+        el("div", {}, el("div", { class: "mute" }, when(x.ts)), x.mac ? el("a", { class: "name", href: "#device/" + encodeURIComponent(x.mac) }, name(x)) : null,
+          el("div", { class: x.mac ? "mute" : "name" }, x.kind === "new_device" ? (x.quarantine ? "Nuovo dispositivo, in quarantena" : "Nuovo dispositivo in rete") + (x.ip ? ", " + x.ip : "") + (x.random_mac ? ", MAC casuale" : "") : x.message)),
+        x.handled ? null : x.quarantine ? el("div", { class: "two" }, act("Accetta", "main", async () => { await api("/api/accept", { mac: x.mac }); show(); }), act("Lascia isolato", "", async () => { await api("/api/alarm", { id: x.id }); show(); }))
+          : !x.mac ? act("Segna come visto", "", async () => { await api("/api/alarm", { id: x.id }); show(); }) : el("div", { class: caps.control && !x.hold ? "two" : "" },
           caps.control && !x.hold ? act("Blocca", "stop", async () => { await hold(x.mac, "block"); await api("/api/alarm", { id: x.id }); show(); }) : null,
           act(caps.control && !x.hold ? "È normale" : "Segna come visto", "", async () => { await api("/api/alarm", { id: x.id }); show(); })),
-        caps.ai && !x.handled ? el("button", { onclick: () => askEttore(`Spiegami questo allarme e cosa conviene fare: nuovo dispositivo ${name(x)}, IP ${x.ip || "sconosciuto"}.`) }, "Chiedi a Ettore") : null))
-        : [el("div", { class: "card" }, "Nessun allarme. Ti avviso qui quando compare un dispositivo mai visto.")])];
+        caps.ai && !x.handled ? el("button", { onclick: () => askEttore(`Spiegami questo allarme e cosa conviene fare: ${x.mac ? name(x) + ", IP " + (x.ip || "sconosciuto") + ". " : ""}${x.message}.`) }, "Chiedi a Ettore") : null))
+        : [el("div", { class: "card" }, "Nessun allarme. Ti avviso qui di dispositivi nuovi, comportamenti insoliti e interruzioni.")])];
   },
   async rules() {
     await getCaps();
     if (!caps.control) return [el("h1", {}, "Regole"), off("--enable-control")];
-    const { rules, history } = await api("/api/rules");
+    const { rules, history, cleanup } = await api("/api/rules");
     return [el("div", { class: "head" }, el("h1", {}, "Regole"), el("button", { class: "main", onclick: () => { draft = blank(); location.hash = "rule"; } }, "Nuova")),
       caps.control_error && el("div", { class: "warn", role: "status" }, "Modifiche non disponibili: " + caps.control_error),
+      cleanup.length ? el("details", { class: "card pale" }, el("summary", {}, el("b", {}, cleanup.length === 1 ? "Una regola da rivedere" : cleanup.length + " regole da rivedere")),
+        ...cleanup.map(c => el("div", {}, el("b", {}, c.sentence), el("div", { class: "mute" }, c.why), act("Elimina", "", async () => { if (!confirm("Eliminare questa regola?\n\n" + c.sentence)) return show(); await api("/api/rule/delete", { id: c.id }); show(); })))) : null,
       ...(rules.length ? rules.map(r => el("div", { class: "card" + (r.active ? "" : " done") },
-        el("div", {}, el("b", {}, r.sentence), el("div", { class: "mute" }, r.missing ? "Eliminata da OPNsense: toglila anche qui" : r.trial_left != null ? "In prova" : !r.active ? "Spenta" : r.scheduled && !r.running ? "Accesa, fuori orario" : "Attiva")),
+        el("div", {}, el("b", {}, r.sentence), el("div", { class: "mute" }, r.missing ? "Eliminata da OPNsense: toglila anche qui" : r.trial_left != null ? "In prova" : r.by_mode ? "Accesa dalla modalità" : !r.active ? "Spenta" : r.scheduled && !r.running ? "Accesa, fuori orario" : "Attiva")),
         r.trial_left != null ? trial(r) : el("div", { class: "two" },
           r.missing ? null : act(r.active ? "Spegni" : "Accendi", "", async () => { await api("/api/rule/toggle", { id: r.id, on: !r.active }); show(); }),
           act("Elimina", "", async () => { if (!confirm("Eliminare questa regola?\n\n" + r.sentence)) return show(); await api("/api/rule/delete", { id: r.id }); show(); }))))
@@ -157,6 +178,8 @@ const pages = {
 // --- pausa e blocco
 function holdCard(d) {
   if (!caps.control) return [];
+  if (d.quarantine) return [el("div", { class: "state" }, el("div", {}, el("b", {}, "In quarantena"), el("div", {}, "È nuovo: non usa Internet e non raggiunge le altre reti.")),
+    act("Accetta", "dark", async () => { await api("/api/accept", { mac: d.mac }); show(); }))];
   const say = el("div", { class: "mute", role: "alert" }), go = (m, t) => async () => { const r = await hold(d.mac, m, t); await show(); if (r.closed === false) fail(new Error("Fatto, ma i collegamenti già aperti possono durare ancora qualche minuto.")); };
   if (d.hold) return [el("div", { class: "state" }, el("div", {}, el("b", {}, d.hold === "pause" ? "Internet in pausa" : "Bloccato"),
     el("div", {}, d.hold_until ? "Fino a " + when(d.hold_until) : "Finché non lo riattivi tu")), act("Riattiva", "dark", go(null), say), say)];
@@ -195,6 +218,8 @@ async function wizard() {
     if (d.who === "network") { body.push(el("div", { class: "card" }, opts(nets, d.net, v => d.net = v))); ready = !!d.net; }
     else {
       const all = await api("/api/devices");
+      const { groups } = await api("/api/people");
+      if (groups.length) body.push(el("div", { class: "card" }, el("b", {}, "Scegli un gruppo"), el("div", { class: "opts" }, ...groups.map(g => el("button", { type: "button", onclick: () => { d.macs = [...new Set([...d.macs, ...g.macs])]; show(); } }, g.name)))));
       body.push(el("div", { class: "card list" }, ...all.map(x => el("label", { class: "pick" }, el("input", { type: "checkbox", checked: d.macs.includes(x.mac), onchange: e => {
         d.macs = e.target.checked ? [...d.macs, x.mac] : d.macs.filter(m => m !== x.mac); next.disabled = !d.macs.length;
       } }), el("span", {}, name(x), el("small", {}, [x.interface, x.ip].filter(Boolean).join(", ")))))));
@@ -288,13 +313,12 @@ async function show(jump) {
     if (mine !== run) return;
     view.replaceChildren(...kids.filter(Boolean));
     nav.hidden = false;
-    const here = "#" + (page === "device" ? "devices" : page === "rule" ? "rules" : pages[page] ? page : "home");
+    const here = "#" + (page === "device" ? "devices" : page === "rule" ? "rules" : ["devices", "rules", "alarms", "ettore"].includes(page) ? page : "home");
     for (const a of nav.children) a.hash === here ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
     if (jump) scrollTo(0, 0);
   } catch (x) { if (mine === run) fail(x); }
 }
 addEventListener("hashchange", () => show(true));
-const refresh = () => { if (!document.hidden && !nav.hidden && !/^#(rule|ettore)$/.test(location.hash) && !document.querySelector("dialog, button:disabled") && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName)) show(); };
+const refresh = () => { if (!document.hidden && !nav.hidden && !/^#(rule$|ettore|group|mode\/|vpn)/.test(location.hash) && !document.querySelector("dialog, button:disabled, details[open]") && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName)) show(); };
 setInterval(refresh, 30000);
 document.addEventListener("visibilitychange", refresh);
-show();

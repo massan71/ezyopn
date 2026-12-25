@@ -2,7 +2,8 @@
 import json
 from datetime import datetime, timezone
 
-SEV = {"new_device": 5, "firewall": 3}
+VERSION = "0.5"
+SEV = {"new_device": 5, "blocks": 5, "upload": 7, "line": 4, "firewall_down": 6}
 
 
 def now():
@@ -45,6 +46,13 @@ def new_device(d, host):
             "source": _side(d["ip"], None, d), "labels": {"random_mac": str(bool(d["random_mac"])).lower()}}
 
 
+def alarm(kind, text, dev, host):
+    e = {"@timestamp": now(), "ecs": {"version": "8.11.0"}, "message": text,
+         "event": {"kind": "alert", "module": "ezyopn", "dataset": "ezyopn.alarm", "category": ["network"], "type": ["info"], "action": kind},
+         "observer": {"vendor": "Deciso", "product": "OPNsense", "type": "firewall", "name": host}}
+    return {**e, "source": _side(dev["ip"], None, dev)} if dev else e
+
+
 def audit(text, who, host):
     return {"@timestamp": now(), "ecs": {"version": "8.11.0"}, "message": text,
             "event": {"kind": "event", "module": "ezyopn", "dataset": "ezyopn.audit", "category": ["configuration"], "type": ["change"], "action": "change"},
@@ -73,6 +81,6 @@ def render(e, fmt):
                "smac": s.get("mac", "").replace("-", ":"), "dst": d.get("ip"), "dpt": d.get("port"),
                "dhost": d.get("domain"), "proto": e.get("network", {}).get("transport"), "act": act, "msg": e["message"]}
         body = " ".join(f"{k}={_x(v)}" for k, v in ext.items() if v not in (None, ""))
-        sev = SEV["new_device" if act == "new_device" else "firewall"]
-        return _hdr(e) + f"CEF:0|EzyOpn|EzyOpn|0.4|{_h(act)}|{_h(e['event']['dataset'])}|{sev}|{body}"
+        sev = SEV.get(act, 3)
+        return _hdr(e) + f"CEF:0|EzyOpn|EzyOpn|{VERSION}|{_h(act)}|{_h(e['event']['dataset'])}|{sev}|{body}"
     raise ValueError(f"formato sconosciuto: {fmt}")

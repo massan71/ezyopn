@@ -4,7 +4,7 @@ Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsen
 
 <table>
 <tr>
-<td align="center" valign="top"><img src="docs/home.png" width="220" alt="Home con i collegamenti bloccati ora per ora"><br><b>Home</b></td>
+<td align="center" valign="top"><img src="docs/home.png" width="220" alt="Home con traffico, riepilogo e avvisi"><br><b>Home</b></td>
 <td align="center" valign="top"><img src="docs/dispositivi.png" width="220" alt="Elenco dei dispositivi con rete, indirizzo e stato"><br><b>Dispositivi</b></td>
 <td align="center" valign="top"><img src="docs/pausa.png" width="220" alt="Scheda di un dispositivo con Internet in pausa"><br><b>Pausa Internet</b></td>
 </tr>
@@ -13,21 +13,40 @@ Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsen
 <td align="center" valign="top"><img src="docs/regola-nuova.png" width="220" alt="Riepilogo di una regola prima di applicarla"><br><b>Procedura guidata</b></td>
 <td align="center" valign="top"><img src="docs/regole.png" width="220" alt="Una regola in prova che attende la conferma"><br><b>Regola in prova</b></td>
 </tr>
+<tr>
+<td align="center" valign="top"><img src="docs/persone.png" width="220" alt="Gruppi con pausa a un tocco e tempo usato oggi"><br><b>Persone e gruppi</b></td>
+<td align="center" valign="top"><img src="docs/traffico.png" width="220" alt="Traffico delle ultime 24 ore per dispositivo"><br><b>Traffico</b></td>
+<td align="center" valign="top"><img src="docs/filtri.png" width="220" alt="Interruttori dei filtri per categoria"><br><b>Filtri</b></td>
+</tr>
 </table>
 
 <sub>Schermate con dati inventati.</sub>
 
-- **Home:** collegamenti bloccati ora per ora, stato del firewall e del SIEM.
-- **Dispositivi:** chi è in rete, con nomi scelti da te e ciò che gli è stato bloccato.
+**Vedere**
+
+- **Dispositivi e traffico:** chi è in rete, quanti dati scambia ogni ora e verso dove.
+- **Allarmi:** dispositivi nuovi, una telecamera che invia molto più del solito, blocchi insoliti, interruzioni ([schermata](docs/allarmi.png)).
+- **Linea Internet:** ritardo, perdite e storico delle interruzioni ([schermata](docs/linea.png)).
+- **Sicurezza:** porte aperte da Internet, dispositivi esposti, aggiornamenti di OPNsense ([schermata](docs/sicurezza.png)).
+
+**Governare**
+
 - **Pausa e blocco:** togli Internet a un dispositivo per un'ora, o bloccalo del tutto.
-- **Regole:** una procedura guidata in cinque passi. Ogni regola parte in prova e si spegne da sola se non la confermi.
-- **Ettore:** il copilota, con l'API di Ollama. Risponde sulla rete e prepara le regole; le applichi tu.
-- **Allarmi:** avviso quando compare un dispositivo mai visto ([schermata](docs/allarmi.png)).
-- **SIEM (facoltativo):** inoltra blocchi e allarmi in ECS, CEF o syslog, con una coda su disco se il SIEM è spento.
+- **Persone e gruppi:** pausa con un tocco, orari e tempo massimo al giorno.
+- **Modalità:** Notte, Ospiti e Vacanza, a mano o a orari.
+- **Quarantena:** chi arriva resta isolato finché non lo accetti.
+- **Filtri:** pubblicità, siti pericolosi, social, giochi, video, adulti, scommesse. Per tutta la casa o per gruppo.
+- **Regole:** una procedura guidata in cinque passi. Ogni regola parte in prova e si spegne da sola se non la confermi. EzyOpn segnala quelle inutili o in conflitto.
+- **VPN per dispositivo:** scegli chi esce dalla VPN già configurata in OPNsense.
 
-Appena installato legge soltanto. Pausa, regole ed Ettore si attivano a parte. Usa l'API ufficiale e la libreria standard di Python, senza altre dipendenze.
+**Collegare**
 
-> Versione iniziale. Installazione, app e modifiche a OPNsense sono in uso su un sistema vero; Ettore e tunnel Cloudflare sono stati provati con sistemi simulati. Le segnalazioni sono benvenute.
+- **Ettore:** il copilota, con l'API di Ollama. Risponde sulla rete, prepara le regole e scrive il riepilogo del mattino.
+- **Notifiche** sul telefono con ntfy, **Home Assistant e Alexa**, **Claude** tramite MCP, **SIEM** in ECS, CEF o syslog.
+
+Appena installato legge soltanto. Tutto ciò che modifica la rete si attiva a parte. Usa l'API ufficiale e la libreria standard di Python, senza altre dipendenze.
+
+> Versione iniziale. Installazione, app, pausa e regole sono in uso su un sistema vero. Ettore, il tunnel Cloudflare e le novità della 0.5 (gruppi, modalità, quarantena, filtri, VPN, traffico, linea, sicurezza, notifiche, Home Assistant, MCP) sono stati provati con sistemi simulati, scritti seguendo il codice di OPNsense 26.7. Le segnalazioni sono benvenute.
 
 EzyOpn è un progetto indipendente, non affiliato a OPNsense o Deciso.
 
@@ -102,6 +121,50 @@ Funziona con Ollama sulla tua rete (sul suo computer imposta `OLLAMA_HOST=0.0.0.
 
 Ettore può solo proporre. Ogni proposta passa dagli stessi controlli della procedura guidata e la applichi tu. Può comunque sbagliare, soprattutto con modelli piccoli: leggi sempre il riepilogo.
 
+## 7. Le altre funzioni
+
+Usano i permessi già dati per le regole, più questi, facoltativi:
+
+| Permesso per l'utente `ezyopn` | A cosa serve |
+| --- | --- |
+| `Services: Unbound` | Filtri |
+| `Firewall: NAT: Destination NAT` | Vedere le porte inoltrate, in Sicurezza |
+| `Diagnostics: NDP Table` | Contare anche il traffico IPv6 |
+
+OPNsense non ha permessi di sola lettura per queste pagine: ognuno dà anche la possibilità di modificarle. Se ne manca uno, l'app lo dice e il resto funziona.
+
+**Persone, modalità, quarantena.** Orari, limiti e modalità li applica EzyOpn. Il tempo al giorno è una stima: conta i mezzi minuti in cui un dispositivo scambia almeno 150 kB, anche in sottofondo. Con la quarantena un dispositivo nuovo può usare la rete per qualche decina di secondi prima di essere isolato, e verso la propria rete locale non è mai isolato.
+
+**Filtri.** Usano gli elenchi di Unbound e valgono solo per chi usa il DNS di OPNsense. Giochi e video sono elenchi brevi di EzyOpn. I filtri di un gruppo seguono gli indirizzi IPv4 dei suoi dispositivi: chi chiede il DNS in IPv6 riceve solo quelli di tutta la casa.
+
+**VPN.** Prima crea in OPNsense la VPN, il suo gateway e la regola NAT in uscita. Se il gateway cade, OPNsense usa la linea normale; per evitarlo attiva «Skip rules when gateway is down» in Firewall, Settings, Advanced. Una regola «Consenti» creata nell'app viene prima e fa uscire dalla linea normale.
+
+**Traffico e linea.** Il traffico si calcola ogni 30 secondi dai collegamenti di OPNsense: quelli brevissimi possono sfuggire. La linea si misura con un collegamento a `1.1.1.1` e `8.8.8.8`; si cambiano o si spengono in `[line]`.
+
+### Notifiche
+
+```bash
+pct exec 105 -- /usr/local/sbin/ezyopn --enable-notify
+```
+
+Usa [ntfy](https://ntfy.sh), anche su un server tuo. Il nome del canale vale come una password: su ntfy.sh chi lo conosce legge gli avvisi. Toccando un avviso si apre l'app sull'allarme, con Blocca o Accetta. Un webhook può ricevere gli stessi avvisi in JSON.
+
+### Home Assistant e Alexa
+
+```bash
+pct exec 105 -- /usr/local/sbin/ezyopn --enable-ha
+```
+
+Stampa gli interruttori da copiare nella configurazione, uno per gruppo e modalità. Il suo token può solo mettere in pausa e cambiare modalità. Alexa li vede tramite Home Assistant.
+
+### Claude
+
+```bash
+pct exec 105 -- /usr/local/sbin/ezyopn --enable-mcp
+```
+
+Stampa i comandi per Claude Code e per l'app Claude sul computer, che si collegano dalla rete di casa con [un piccolo ponte](tools/ezyopn-mcp.py). Claude legge lo stato della rete e prepara proposte: le approvi o rifiuti nell'app, e scadono dopo 24 ore. Non riceve MAC, chiavi o password.
+
 ## Comandi
 
 Aggiornare, dal nodo Proxmox (105 è l'ID del container). Configurazione e dati restano:
@@ -121,6 +184,9 @@ Dentro il container:
 | `ezyopn --disable-control` | Toglie da OPNsense ciò che EzyOpn ha creato |
 | `ezyopn --enable-ai` | Collega Ettore a Ollama |
 | `ezyopn --enable-cloudflare` | Accesso da fuori casa |
+| `ezyopn --enable-notify` | Notifiche sul telefono |
+| `ezyopn --enable-ha` | Interruttori per Home Assistant |
+| `ezyopn --enable-mcp` | Collegamento con Claude |
 | `journalctl -u ezyopn -f` | Mostra i log |
 
 La configurazione è in `/etc/ezyopn/ezyopn.toml`, le chiavi in `/etc/ezyopn/secrets.env`.
@@ -174,8 +240,8 @@ curl -k -H "Authorization: Bearer $EZYOPN_APP_TOKEN" https://127.0.0.1:8787/api/
 
 ## Limiti
 
-- Niente traffico per dispositivo, blocchi DNS e server MCP, per ora.
-- I blocchi per ora e per dispositivo si contano da quando il servizio è attivo e si conservano 7 giorni.
+- Blocchi e traffico si contano da quando il servizio è attivo e si conservano circa una settimana.
+- Gli allarmi sui comportamenti insoliti iniziano dopo tre giorni di dati.
 - I dispositivi solo IPv6 non compaiono.
 - I telefoni con MAC casuale possono apparire come nuovi; il campo `random_mac` li segnala.
 

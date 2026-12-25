@@ -1,0 +1,97 @@
+"""Traffico per dispositivo: ogni mezzo minuto legge i collegamenti di OPNsense e somma le differenze."""
+import concurrent.futures, ipaddress, logging, socket, threading, time
+
+log = logging.getLogger("traffic")
+EVERY, BUSY = 30, 150_000  # un dispositivo "usa Internet" se in mezzo minuto scambia almeno 150 kB
+SHARED = ipaddress.ip_network("100.64.0.0/10")
+
+
+def outside(ip):
+    """Vero per gli indirizzi di Internet."""
+    try: a = ipaddress.ip_address(ip)
+    except ValueError: return False
+    return not (a.is_private or a.is_loopback or a.is_link_local or a.is_multicast or a.is_unspecified or a.is_reserved or (a.version == 4 and a in SHARED))
+
+
+class Traffic(threading.Thread):
+    def __init__(self, svc):
+        super().__init__(daemon=True, name="traffic")
+        self.svc, self.store, self.error, self.last = svc, svc.store, None, None
+        self.names, self.pool, self.seen, self.hour = {}, concurrent.futures.ThreadPoolExecutor(4, "rdns"), {}, 0
+
+    def measure(self, rows):
+        """{(mac, destinazione): [scaricati, inviati]} dall'ultima lettura."""
+        skip, by_ip, now, out = {s.lower() for s in self.svc.skip}, self.svc.by_ip, {}, {}
+        for r in rows:
+            b = r.get("bytes")
+            if not isinstance(b, list) or len(b) != 2 or not r.get("id") or str(r.get("interface", "")).lower() in skip: continue
+            here, there = ("src_addr", "dst_addr") if r.get("direction") == "in" else ("dst_addr", "src_addr")
+            there, dev = str(r.get(there, "")), by_ip.get(str(r.get(here, "")).split("%")[0])
+            if not dev or not outside(there): continue
+            # il primo valore e' il verso di chi ha aperto il collegamento
+            up, down = (int(b[0]), int(b[1])) if r.get("direction") == "in" else (int(b[1]), int(b[0]))
+            key = (r["id"], r.get("iface"))
+            now[key] = (up, down)
+            was = self.last.get(key, (0, 0)) if self.last is not None else (up, down)
+            if up < was[0] or down < was[1]: was = (0, 0)  # identificativo riusato
+            d = out.setdefault((dev["mac"], there), [0, 0])
+            d[0] += down - was[1]
+            d[1] += up - was[0]
+        self.last = now
+        return {k: v for k, v in out.items() if v[0] or v[1]}
+
+    def save(self, sums):
+        hour = int(time.time() // 3600)
+        with self.store.lock, self.store.db:
+            if hour != self.hour:
+                self.hour, self.seen = hour, {}
+                self.store.db.execute("DELETE FROM usage WHERE hour<?", (hour - 24 * 8,))
+            for (mac, dst), (down, up) in sums.items():  # al massimo 200 destinazioni l'ora per dispositivo
+                s = self.seen.setdefault(mac, set())
+                if dst not in s and len(s) >= 200: dst = ""
+                s.add(dst)
+                self.store.db.execute("INSERT INTO usage VALUES(?,?,?,?,?) ON CONFLICT DO UPDATE SET down=down+excluded.down, up=up+excluded.up", (hour, mac, dst, down, up))
+
+    def poll(self, secs=EVERY):
+        sums, total = self.measure(self.svc.fw.states()), {}
+        self.save(sums)
+        for (mac, _), v in sums.items(): total[mac] = total.get(mac, 0) + sum(v)
+        self.svc.house.count({m for m, n in total.items() if n >= BUSY * secs / EVERY}, int(secs))
+
+    def run(self):
+        last = time.monotonic()
+        while not self.svc.stop.wait(EVERY):
+            if not self.svc.by_ip: continue
+            try:
+                now = time.monotonic()
+                self.poll(min(now - last, 2 * EVERY))
+                last, self.error = now, None
+            except Exception as e:
+                if str(e) != self.error: log.warning("traffico: %s", e)
+                self.error = str(e)
+        self.pool.shutdown(wait=False, cancel_futures=True)
+
+    # --- lettura
+    def resolve(self, ips):
+        """Nomi delle destinazioni, senza far aspettare: al massimo due secondi."""
+        def ask(ip):
+            try: return socket.gethostbyaddr(ip)[0][:120]
+            except OSError: return ""
+        todo = {self.pool.submit(ask, ip): ip for ip in ips if ip and ip not in self.names}
+        done, _ = concurrent.futures.wait(todo, timeout=2)
+        if len(self.names) > 5000: self.names.clear()
+        for f in done: self.names[todo[f]] = f.result()
+        return {ip: self.names.get(ip, "") for ip in ips}
+
+    def day(self, mac=None):
+        now, w, a = int(time.time() // 3600), " AND mac=?" if mac else "", (mac,) if mac else ()
+        by = {r["hour"]: r for r in self.store.rows(f"SELECT hour, SUM(down) down, SUM(up) up FROM usage WHERE hour>?{w} GROUP BY hour", (now - 24, *a))}
+        hours = [{"t": h * 3600, "down": by.get(h, {}).get("down", 0), "up": by.get(h, {}).get("up", 0)} for h in range(now - 23, now + 1)]
+        out = {"hours": hours, "down": sum(h["down"] for h in hours), "up": sum(h["up"] for h in hours), "error": self.error}
+        if mac:
+            top = self.store.rows("SELECT dst, SUM(down) down, SUM(up) up FROM usage WHERE hour>? AND mac=? GROUP BY dst ORDER BY SUM(down)+SUM(up) DESC LIMIT 8", (now - 24, mac))
+            names = self.resolve([t["dst"] for t in top])
+            out["top"] = [{**t, "name": names.get(t["dst"], "")} for t in top]
+        else: out["top"] = self.store.rows("SELECT u.mac, d.name, d.custom_name, d.vendor, d.ip, SUM(u.down) down, SUM(u.up) up FROM usage u LEFT JOIN devices d USING(mac) WHERE hour>?"
+                                           " GROUP BY u.mac ORDER BY SUM(u.down)+SUM(u.up) DESC LIMIT 20", (now - 24,))
+        return out

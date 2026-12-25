@@ -8,10 +8,18 @@ TIME = "/api/diagnostics/system/system_time"
 RES = "/api/diagnostics/system/system_resources"
 NETS = "/api/firewall/filter/get_interface_list"
 RULES = "/api/firewall/filter/search_rule?rowCount=-1&searchPhrase=EzyOpn"
-ALLOWED = {ARP, TIME, RES, NETS, RULES, *LEASES.values()}
+NDP = "/api/diagnostics/interface/get_ndp"
+SYSTEM = "/api/diagnostics/system/system_information"
+STATS = "/api/firewall/filter_util/rule_stats"
+TEMPLATE = "/api/firewall/filter/get_rule"
+FORWARDS = "/api/firewall/d_nat/search_rule?rowCount=-1"
+INCOMING = "/api/firewall/filter/search_rule?rowCount=-1&interface="
+STATES = "/api/diagnostics/firewall/query_states"
+ALLOWED = {ARP, TIME, RES, NETS, RULES, NDP, SYSTEM, STATS, TEMPLATE, FORWARDS, *LEASES.values()}
 _ID = "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
 WRITES = re.compile(f"/api/(firewall/(alias/(set_item|del_item)/{_ID}|alias/reconfigure|filter/(set_rule|del_rule)/{_ID}"
-                    f"|filter/toggle_rule/{_ID}/[01]|filter/apply)|diagnostics/firewall/kill_states)")
+                    f"|filter/toggle_rule/{_ID}/[01]|filter/apply)|diagnostics/firewall/kill_states"
+                    f"|unbound/(settings/(set_dnsbl|del_dnsbl)/{_ID}|service/dnsbl))")
 MAX_BODY = 20_000_000
 
 
@@ -37,15 +45,15 @@ class Opnsense:
             self.ctx.verify_mode = ssl.CERT_NONE
 
     def get(self, path):
-        if path not in ALLOWED:
+        if path not in ALLOWED and not re.fullmatch(re.escape(INCOMING) + r"\w{1,32}", path):
             raise OpnError(f"percorso non consentito: {path}")
         return self._send("GET", path)
 
-    def save(self, path, body, ok=("saved",)):
+    def save(self, path, body, ok=("saved",), timeout=None):
         """Scrive e pretende una risposta positiva. ok=None: basta che la chiamata riesca."""
         if not WRITES.fullmatch(path):
             raise OpnError(f"modifica non consentita: {path}")
-        r = self._send("POST", path, body or {"ezyopn": "1"})
+        r = self._send("POST", path, body or {"ezyopn": "1"}, timeout)
         got = (r.get("result") or r.get("status")) if isinstance(r, dict) else None
         if ok is None and got not in ("failed", "error"): return r
         if not ok or got not in ok:
@@ -63,8 +71,34 @@ class Opnsense:
         r = self.get(RULES)
         return {x.get("uuid") for x in r.get("rows", [])} if isinstance(r, dict) else set()
 
-    def _send(self, method, path, body=None):
-        c = http.client.HTTPSConnection(self.host, self.port, timeout=self.timeout, context=self.ctx)
+    def states(self):
+        """I collegamenti in corso, con i byte di andata e ritorno. E' una lettura, anche se OPNsense la vuole in POST."""
+        r = self._send("POST", STATES, {"current": 1, "rowCount": 50000})
+        if not isinstance(r, dict) or not isinstance(r.get("rows"), list): raise OpnError("collegamenti non leggibili")
+        return r["rows"]
+
+    def neighbours(self):
+        """Indirizzi IPv6 dei dispositivi: (mac, ip, rete)."""
+        r = self.get(NDP)
+        return [(str(x.get("mac", "")).lower(), str(x.get("ip", "")).split("%")[0], x.get("intf_description") or x.get("intf") or "") for x in r] if isinstance(r, list) else []
+
+    def gateways(self):
+        try: g = self.get(TEMPLATE)["rule"]["gateway"]
+        except (KeyError, TypeError): raise OpnError("elenco dei gateway non leggibile") from None
+        return {k: str(v.get("value", k)) for k, v in g.items() if k} if isinstance(g, dict) else {}
+
+    def rule_stats(self):
+        r = self.get(STATS)
+        x = r.get("stats") if isinstance(r, dict) else None
+        return x if isinstance(x, dict) else {}
+
+    def table(self, path):
+        r = self.get(path)
+        if not isinstance(r, dict) or not isinstance(r.get("rows"), list): raise OpnError("elenco non leggibile")
+        return r["rows"]
+
+    def _send(self, method, path, body=None, timeout=None):
+        c = http.client.HTTPSConnection(self.host, self.port, timeout=timeout or self.timeout, context=self.ctx)
         try:
             c.connect()
             if self.fp:

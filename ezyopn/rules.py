@@ -20,8 +20,9 @@ class RuleError(Exception):
 
 class World:
     """Cio' che serve per giudicare una regola: dispositivi, reti e indirizzi da proteggere."""
-    def __init__(self, devices, nets, firewall_ip, my_mac="", my_net="", resolve=None):
+    def __init__(self, devices, nets, firewall_ip, my_mac="", my_net="", resolve=None, v6=None):
         self.devices = {d["mac"]: d for d in devices}
+        self.v6 = v6 or {}
         self.nets, self.firewall_ip, self.my_mac, self.my_net = nets, firewall_ip, my_mac, my_net
         self.resolve = resolve or (lambda h: {a[4][0] for a in socket.getaddrinfo(h, None)})
 

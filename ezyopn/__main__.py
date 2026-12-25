@@ -1,7 +1,7 @@
-import argparse, getpass, logging, os, queue, signal, socket, sys, threading, time, tomllib
+import argparse, getpass, json, logging, os, queue, signal, socket, sys, threading, time, tomllib
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from . import api, auth, control, ettore, events, filterlog, inventory, rules
+from . import api, auth, control, dns, ettore, events, filterlog, household, inventory, line, mcp, notify, rules, traffic, watch
 from .opnsense import Opnsense, OpnError
 from .siem import Sender
 from .store import Store
@@ -34,21 +34,37 @@ class Service:
         self.siem_on = cfg["siem"].get("enabled", True)
         self.sender = Sender(cfg["siem"], self.store, self.stop) if self.siem_on else None
         self.login = auth.Login(cfg.get("password_file", PASSWORD), self.store)
+        self.tz = ZoneInfo(cfg.get("control", {}).get("timezone", "Europe/Rome"))
+        self.house, self.v6, self.fw_fails = household.Household(self.store, self.tz), {}, 0
+        self.notify = notify.Notifier(cfg.get("notify", {}) if cfg.get("notify", {}).get("enabled") else {}, os.environ.get("EZYOPN_NTFY_TOKEN", ""), self.stop, lambda: self.house.settings()["notify"])
+        x = cfg.get("line", {})
+        self.line = line.Line(x, self.store, self.stop, self.line_changed) if x.get("enabled", True) else None
+        self.traffic = traffic.Traffic(self) if cfg.get("traffic", {}).get("enabled", True) else None
+        self.watch = watch.Watch(self)
         reads = {"/api/status": lambda q: self.status(), "/api/home": self.home, "/api/devices": self.devices,
                  "/api/device": self.device, "/api/alarms": self.alarms}
         writes = {"/api/alarm": self.handle_alarm, "/api/device": self.rename, "/api/rule/preview": self.preview, "/api/ask": self.ask}
-        reads |= {"/api/caps": self.caps, "/api/rules": self.rules_page}
+        reads |= {"/api/caps": self.caps, "/api/rules": self.rules_page, "/api/people": self.people, "/api/settings": self.settings, "/api/filters": lambda q: self.filters.view() if self.filters else self.need(),
+                  "/api/traffic": lambda q: self.traffic.day(q.get("mac")) if self.traffic else None, "/api/line": lambda q: self.line.view() if self.line else {"off": True},
+                  "/api/security": lambda q: self.watch.security(), "/api/vpn": self.vpn, "/api/proposals": self.proposals}
         guard = {"/api/hold": lambda b: self.need().hold(str(b["mac"]), b["mode"], int(b["minutes"]) if b.get("minutes") else None),
                  "/api/rule/add": lambda b: self.need().add(b["spec"]), "/api/rule/confirm": lambda b: self.need().confirm(b["id"]),
                  "/api/rule/toggle": lambda b: self.need().toggle(b["id"], b["on"] is True), "/api/rule/delete": lambda b: self.need().delete(b["id"])}
-        writes |= guard
+        guard |= {"/api/group/save": self.group_save, "/api/group/delete": self.group_delete, "/api/group/pause": self.group_pause, "/api/group/extra": self.group_extra,
+                  "/api/mode": self.mode_set, "/api/mode/save": self.mode_save, "/api/settings": self.settings_save, "/api/filters": lambda b: self.need() and self.filters.save(b),
+                  "/api/vpn": self.vpn_save, "/api/accept": self.accept, "/api/proposal": self.decide}
+        writes |= guard | {"/api/notify/test": self.notify_test}
         c = cfg.get("control", {})
-        self.control = control.Control(c, self.fw, self.store, self.world, self.audit) if c.get("enabled") else None
+        self.control = control.Control(c, self.fw, self.store, self.world, self.audit, self.house) if c.get("enabled") else None
+        self.filters = dns.Filters(self.fw, self.store, self.house, self.control, self.audit, self.stop) if self.control else None
         self.fw_ip = socket.gethostbyname(self.fw.host)
         x = cfg.get("ai", {})
         self.ettore = ettore.Ettore(x, os.environ.get("EZYOPN_AI_KEY", "")) if x.get("enabled") else None
         a, x = cfg.get("api", {}), cfg.get("access", {})
-        self.web = [api.make(a.get("bind", "127.0.0.1"), a.get("port", 8787), token, self.login, reads, writes, guarded=guard,
+        self.exposed = a.get("bind", "127.0.0.1") != "127.0.0.1"
+        ha = (secret("EZYOPN_HA_TOKEN"), self.ha_read, self.ha_write) if cfg.get("ha", {}).get("enabled") else None
+        tools = (secret("EZYOPN_MCP_TOKEN"), mcp.Server(self).handle) if cfg.get("mcp", {}).get("enabled") else None
+        self.web = [api.make(a.get("bind", "127.0.0.1"), a.get("port", 8787), token, self.login, reads, writes, guarded=guard, ha=ha, mcp=tools,
                              tls=(a["cert_file"], a["key_file"]) if a.get("cert_file") else None)]
         if x.get("enabled"):  # senza configurazione completa il servizio non parte: mai un tunnel senza controllo
             check = auth.Access(x.get("team", ""), x.get("aud", ""), x.get("emails", []))
@@ -73,15 +89,34 @@ class Service:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.connect((self.fw_ip, 9))
             me = self.by_ip.get(s.getsockname()[0], {})
-        return rules.World(self.store.rows("SELECT * FROM devices"), self.control.nets() if self.control and self.control.ready else {}, self.fw_ip, me.get("mac", ""), me.get("interface", ""))
+        return rules.World(self.store.rows("SELECT * FROM devices"), self.control.nets() if self.control and self.control.ready else {}, self.fw_ip, me.get("mac", ""), me.get("interface", ""), v6=self.v6)
+
+    def alarm(self, kind, mac, text, page=None):
+        """Allarme nell'app, evento al SIEM e avviso sul telefono."""
+        self.store.insert("INSERT INTO alarms(ts,kind,mac,message) VALUES(?,?,?,?)", (time.time(), kind, mac or "", text))
+        d = self.store.one("SELECT * FROM devices WHERE mac=?", (mac,)) if mac else None
+        who = d and (d["custom_name"] or d["name"] or d["vendor"] or d["ip"])
+        if self.siem_on and kind != "new_device": self.store.push([events.alarm(kind, f"{who}: {text}" if who else text, d and {**d, "name": who}, self.name)])
+        if kind != "line": self.notify.push(kind, {"new_device": "Nuovo dispositivo", "blocks": "Attività insolita", "upload": "Attività insolita", "firewall": "Firewall"}.get(kind, "EzyOpn"),
+                                            text if kind == "new_device" or not who else f"{who}. {text}", page or "alarms")
+
+    def line_changed(self, down, start, stop):
+        t = lambda x: datetime.fromtimestamp(x, self.tz).strftime("%H:%M")
+        if down: return self.notify.push("line", "Internet non funziona", f"Dalle {t(start)}", "line", only="webhook")  # al telefono arriverebbe solo a guasto finito
+        text = f"Internet è mancato dalle {t(start)} alle {t(stop)}, {max(1, round((stop - start) / 60))} min"
+        self.alarm("line", None, text)
+        self.notify.push("line", "Internet è tornato", text, "line")
 
     def caps(self, q):
         c = self.control
         return {"control": bool(c), "control_error": c.error if c and not c.ready else None, "ai": self.ettore.model if self.ettore else None,
-                "ai_cloud": bool(self.ettore and self.ettore.cloud), "nets": c.nets() if c and c.ready else {}}
+                "ai_cloud": bool(self.ettore and self.ettore.cloud), "nets": c.nets() if c and c.ready else {},
+                "proposals": self.store.one("SELECT COUNT(*) n FROM proposals WHERE state='in attesa' AND ts>?", (time.time() - 86400,))["n"], "traffic": bool(self.traffic), "line": bool(self.line),
+                "notify": bool(self.notify.sinks), "ha": bool(self.cfg.get("ha", {}).get("enabled")), "mcp": bool(self.cfg.get("mcp", {}).get("enabled"))}
 
     def rules_page(self, q):
-        return {"rules": self.need().list(), "history": self.store.rows("SELECT * FROM audit ORDER BY id DESC LIMIT 15")}
+        rs = self.need().list()
+        return {"rules": rs, "cleanup": watch.cleanup(self.store, self.world(), {r["id"] for r in rs if not r["missing"]}), "history": self.store.rows("SELECT * FROM audit ORDER BY id DESC LIMIT 15")}
 
     def preview(self, b):
         self.need()
@@ -92,9 +127,137 @@ class Service:
     def ask(self, b):
         if not self.ettore: raise ettore.AiError("Ettore non è attivo. Nel container esegui: ezyopn --enable-ai")
         w = self.world()
-        a = self.ettore.ask(b["turns"], ettore.snapshot(self, w, datetime.now(ZoneInfo(self.cfg.get("control", {}).get("timezone", "Europe/Rome")))), w)
+        a = self.ettore.ask(b["turns"], ettore.snapshot(self, w, datetime.now(self.tz)), w)
         if not self.control and (a.pop("rule", None) or a.pop("pause", None)): a["note"] = "Per applicare le proposte attiva prima le modifiche: ezyopn --enable-control"
         return a
+
+    # --- persone, modalita', quarantena, VPN
+    def people(self, q):
+        s = self.house.settings()
+        (k, until), w = self.house.mode(s=s), self.world()
+        return {"groups": self.house.groups(), "modes": s["modes"], "mode": k, "mode_until": until, "names": {m: w.name(m) for m in w.devices}}
+
+    def _applied(self, change, text=None):
+        """Cambia persone o modalita' e porta subito OPNsense allo stato voluto."""
+        c = self.need()
+        with c.lock:
+            old = {"meta": self.store.meta("settings", {}), **{t: self.store.rows(f"SELECT * FROM {t}") for t in ("groups", "members")}}
+            def undo():
+                with self.store.lock, self.store.db:
+                    self.store.set_meta("settings", old["meta"])
+                    for t in ("groups", "members"):
+                        self.store.db.execute(f"DELETE FROM {t}")
+                        for r in old[t]: self.store.db.execute(f"INSERT INTO {t}({','.join(r)}) VALUES({','.join('?' * len(r))})", tuple(r.values()))
+            r, closed = c.attempt(change, undo)
+        self.audit(text or r, "app")
+        return {"ok": True, "message": text or r, "closed": closed}
+
+    def group_save(self, b):
+        out = {}
+        def go(): out["id"] = self.house.save_group(b, [r["mac"] for r in self.store.rows("SELECT mac FROM devices")])
+        r = self._applied(go, f"Gruppo salvato: {inventory.clean(b.get('name'), 40)}")
+        if self.filters: self.filters.wake.set()
+        return {**r, **out}
+
+    def group_delete(self, b):
+        g = self.house.group(int(b["id"]))
+        r = self._applied(lambda: self.house.delete_group(g["id"]), f"Gruppo eliminato: {g['name']}")
+        self.filters.wake.set()
+        return r
+
+    def group_pause(self, b): return self._applied(lambda: self.house.pause(int(b["id"]), None if b.get("minutes") is None else int(b["minutes"])))
+    def group_extra(self, b): return self._applied(lambda: self.house.extra(int(b["id"]), int(b["minutes"])))
+    def mode_set(self, b): return self._applied(lambda: self.house.set_mode(b["key"], b["on"] is True, int(b["minutes"]) if b.get("minutes") else None))
+    def mode_save(self, b): return self._applied(lambda: self.house.save_mode(b["key"], b), "Modalità cambiata: " + household.MODES.get(str(b["key"]), {"name": "?"})["name"])
+
+    def accept(self, b):
+        mac = str(b["mac"])
+        r = self.need().hold(mac, None)
+        self.store.write("UPDATE alarms SET handled=1 WHERE mac=? AND kind='new_device'", (mac,))
+        return r
+
+    def settings(self, q):
+        s = self.house.settings()
+        return {k: s[k] for k in ("quarantine", "brief", "notify")} | {"kinds": household.KINDS, "sinks": self.notify.view()}
+
+    def settings_save(self, b):
+        if b.get("quarantine"): self.need()
+        self.house.save_settings(b)
+        self.audit("Impostazioni cambiate", "app")
+        return self.settings(None)
+
+    def notify_test(self, b):
+        if not self.notify.sinks: raise rules.RuleError("Le notifiche non sono attive. Nel container esegui: ezyopn --enable-notify")
+        self.notify.push("test", "Prova di EzyOpn", "Se la leggi, le notifiche funzionano.", "settings", force=True)
+        return {"ok": True}
+
+    def vpn(self, q):
+        c = self.need()
+        v = self.house.settings()["vpn"]
+        return {**v, "gateways": self.fw.gateways(), "error": c.vpn_error}
+
+    def vpn_save(self, b):
+        c, g = self.need(), str(b.get("gateway") or "")
+        known = {r["mac"] for r in self.store.rows("SELECT mac FROM devices")}
+        macs = sorted({str(m).lower() for m in b.get("macs", [])})
+        if g and g not in self.fw.gateways(): raise rules.RuleError("Gateway non trovato.")
+        if not set(macs) <= known: raise rules.RuleError("Uno dei dispositivi non è conosciuto.")
+        if macs and not g: raise rules.RuleError("Scegli il gateway della VPN.")
+        with c.lock:
+            c._need()
+            old = self.house.settings()["vpn"]
+            self.house.change(vpn={"gateway": g, "macs": macs})
+            try: c._vpn(self.world())
+            except OpnError:
+                self.house.change(vpn=old)
+                c.vpn_applied = None
+                raise
+        self.audit(f"VPN: {len(macs)} dispositivi tramite {g}" if macs else "VPN: nessun dispositivo", "app")
+        return self.vpn(None)
+
+    # --- proposte arrivate da Claude
+    def proposals(self, q):
+        self.store.write("UPDATE proposals SET state='scaduta' WHERE state='in attesa' AND ts<?", (time.time() - 86400,))
+        self.store.write("DELETE FROM proposals WHERE ts<?", (time.time() - 30 * 86400,))
+        return self.store.rows("SELECT id, ts, kind, sentence, reason, state FROM proposals ORDER BY state='in attesa' DESC, id DESC LIMIT 50")
+
+    def decide(self, b):
+        self.need()
+        self.proposals(None)
+        with self.control.lock:
+            p = self.store.one("SELECT * FROM proposals WHERE id=? AND state='in attesa'", (int(b["id"]),))
+            if not p: raise rules.RuleError("Questa proposta non è più in attesa.")
+            r, x = {"ok": True}, json.loads(p["body"])
+            if b["ok"] is True:
+                r = self.control.hold(x["mac"], x["mode"], x["minutes"], "Claude, approvato") if p["kind"] == "hold" else self.control.add(x, "Claude, approvato") if p["kind"] == "rule" else self.control.delete(x["id"])
+            self.store.write("UPDATE proposals SET state=? WHERE id=?", ("approvata" if b["ok"] is True else "rifiutata", p["id"]))
+        return {**r, "kind": p["kind"]}
+
+    # --- Home Assistant: solo pausa di gruppi e dispositivi, e modalita'
+    def ha_read(self, q):
+        s, k = self.house.settings(), self.house.mode()[0]
+        if not q.get("item"):
+            return {"items": [{"item": f"group:{g['id']}", "name": f"Pausa {g['name']}"} for g in self.house.groups()] + [{"item": f"mode:{m}", "name": f"Modalità {v['name']}"} for m, v in s["modes"].items()],
+                    "allarmi": self.store.one("SELECT COUNT(*) n FROM alarms WHERE handled=0")["n"], "internet": not self.line.view()["down"] if self.line else None}
+        kind, _, i = q["item"].partition(":")
+        if kind == "group": return {"on": bool(self.house.group(int(i))["paused"])}
+        if kind == "mode" and i in s["modes"]: return {"on": k == i}
+        if kind == "device" and (d := self.store.one("SELECT h.mode FROM devices d LEFT JOIN holds h USING(mac) WHERE d.mac=?", (i,))): return {"on": bool(d["mode"])}
+        return None
+
+    def ha_write(self, q, b):
+        kind, _, i = q["item"].partition(":")
+        on = b["on"] is True
+        if self.ha_read(q) is None: return None
+        if self.ha_read(q)["on"] != on:
+            if kind == "group":
+                if not on and self.house.group(int(i))["paused"] != "a mano": raise rules.RuleError("La pausa viene da un orario o da un limite: concedi altro tempo dall'app.")
+                self.group_pause({"id": i, "minutes": 0 if on else None})
+            elif kind == "mode": self.mode_set({"key": i, "on": on})
+            else:
+                if not on and self.store.one("SELECT 1 FROM holds WHERE mac=? AND mode='block'", (i,)): raise rules.RuleError("È bloccato: si sblocca solo dall'app.")
+                self.need().hold(i, "pause" if on else None, who="Home Assistant")
+        return self.ha_read(q)
 
     def status(self):
         return {"firewall": {"name": self.name, "connected": self.fw_error is None and self.last_sync is not None,
@@ -110,7 +273,8 @@ class Service:
         now = int(time.time() // 3600)
         by = {r["hour"]: r["n"] for r in self.store.rows("SELECT hour, SUM(n) n FROM blocks WHERE hour>? GROUP BY hour", (now - 24,))}
         n = self.store.one("SELECT COUNT(*) total, COALESCE(SUM(online),0) online FROM devices")
-        return {"status": self.status(), "devices": n,
+        return {"status": self.status(), "devices": n, "brief": self.store.one("SELECT * FROM briefs WHERE ts>? ORDER BY day DESC LIMIT 1", (time.time() - 86400,)),
+                "traffic": self.traffic.day() if self.traffic else None, "line": self.line.view() if self.line else None,
                 "alarms": self.store.one("SELECT COUNT(*) n FROM alarms WHERE handled=0")["n"],
                 "hours": [{"t": h * 3600, "n": by.get(h, 0)} for h in range(now - 23, now + 1)]}
 
@@ -127,7 +291,7 @@ class Service:
             "SELECT dst, port, SUM(n) n FROM blocks WHERE mac=? AND hour>? GROUP BY dst, port ORDER BY n DESC LIMIT 12", (mac, h))}
 
     def alarms(self, q):
-        return self.store.rows("SELECT a.*, d.ip, d.name, d.custom_name, d.vendor, d.random_mac, h.mode hold FROM alarms a"
+        return self.store.rows("SELECT a.*, d.ip, d.name, d.custom_name, d.vendor, d.random_mac, d.quarantine, h.mode hold FROM alarms a"
                                " LEFT JOIN devices d USING(mac) LEFT JOIN holds h USING(mac) ORDER BY a.handled, a.id DESC LIMIT 100")
 
     def handle_alarm(self, b):
@@ -142,12 +306,27 @@ class Service:
 
     def sync(self):
         found, by_ip = inventory.merge(self.fw.leases(), self.fw.arp(), self.skip)
-        new = self.store.sync(found)
+        new = self.store.sync(found, bool(self.control) and self.house.quarantine())
         custom = {r["mac"]: r["custom_name"] for r in self.store.rows("SELECT mac, custom_name FROM devices WHERE custom_name<>''")}
         for d in found: d["name"] = custom.get(d["mac"], d["name"])
+        try:
+            v6 = {}
+            for mac, ip, _ in self.fw.neighbours():
+                if any(d["mac"] == mac for d in found):
+                    v6.setdefault(mac, []).append(ip)
+                    if not ip.startswith("fe80"): by_ip[ip] = next(d for d in found if d["mac"] == mac)
+            self.v6 = v6
+        except OpnError as e: log.debug("vicini IPv6: %s", e)  # permesso facoltativo
         self.by_ip = by_ip
         if new and self.siem_on:
             self.store.push([events.new_device(d, self.name) for d in new])
+        allow = self.house.mode()[0] and self.house.settings()["modes"][self.house.mode()[0]]["newcomers"] == "allow"
+        for d in new:
+            q = self.store.one("SELECT quarantine q FROM devices WHERE mac=?", (d["mac"],))["q"]
+            self.alarm("new_device", d["mac"], f"Nuovo dispositivo: {d['name'] or d['vendor'] or d['ip']}" + (", in quarantena" if q else ""))
+            if allow: self.store.write("UPDATE alarms SET handled=1 WHERE mac=? AND kind='new_device'", (d["mac"],))  # ospiti attesi
+        if new and self.control and self.control.ready:
+            with self.control.lock: self.control.push()
         self.last_sync = time.time()
         try: self.system = self.fw.status()
         except OpnError as e: log.debug("stato: %s", e)
@@ -155,15 +334,22 @@ class Service:
 
     def poll(self):
         every = max(15, int(self.cfg["opnsense"].get("interval", 60)))
+        down = False
         while not self.stop.is_set():
             try:
                 found, new = self.sync()
+                if down: self.alarm("firewall", None, "OPNsense risponde di nuovo")
+                down, self.fw_fails = False, 0
                 if self.fw_error or new: log.info("%d dispositivi, %d nuovi", len(found), len(new))
                 self.fw_error = None
             except Exception as e:
                 if str(e) != self.fw_error: log.warning("OPNsense: %s", e)
                 self.fw_error = str(e)
-            self.stop.wait(every)
+                self.fw_fails += 1
+                if self.fw_fails == 5 and self.last_sync:
+                    down = True
+                    self.alarm("firewall", None, "OPNsense non risponde da alcuni minuti")
+            self.stop.wait(min(every, 20) if self.control and self.house.quarantine() else every)  # con la quarantena serve accorgersene presto
 
     def receive(self):
         while not self.stop.is_set():
@@ -202,6 +388,8 @@ class Service:
         for t in work: t.start()
         if self.sender: self.sender.start()
         if self.control: threading.Thread(target=self.control.loop, args=(self.stop,), daemon=True).start()
+        for t in (self.traffic, self.line, self.watch, self.filters, self.notify):
+            if t: t.start()
         for w in self.web: threading.Thread(target=w.serve_forever, daemon=True).start()
         if not self.login.ready(): log.warning("password dell'app non impostata: usa --set-password")
         log.info("EzyOpn attivo, modifiche %s, Ettore %s", "attive" if self.control else "spente", "attivo" if self.ettore else "spento")
@@ -219,7 +407,8 @@ def main():
     ap.add_argument("--set-password", action="store_true", help="imposta la password dell'app e termina")
     ap.add_argument("--setup", action="store_true", help="configurazione guidata")
     extra = {"enable_control": "attiva pausa, blocco e regole", "disable_control": "toglie da OPNsense cio' che EzyOpn ha creato e disattiva le modifiche",
-             "enable_ai": "collega Ettore a Ollama", "enable_cloudflare": "accesso da fuori casa con Cloudflare"}
+             "enable_ai": "collega Ettore a Ollama", "enable_cloudflare": "accesso da fuori casa con Cloudflare",
+             "enable_notify": "notifiche sul telefono", "enable_ha": "interruttori per Home Assistant e Alexa", "enable_mcp": "gestione da Claude, con la tua approvazione"}
     for k, v in extra.items(): ap.add_argument("--" + k.replace("_", "-"), action="store_true", help=v)
     a = ap.parse_args()
     for k in extra:

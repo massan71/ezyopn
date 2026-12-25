@@ -2,7 +2,7 @@ import base64, hashlib, http.client, json, os, re, socket, sqlite3, ssl, subproc
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from datetime import datetime
-from ezyopn import auth, control, ettore, rules, setup, events, filterlog, inventory
+from ezyopn import auth, control, dns, ettore, household, line, mcp, notify, rules, setup, events, filterlog, inventory, traffic, watch
 from ezyopn.__main__ import Service
 from ezyopn.store import Store
 from ezyopn.opnsense import Opnsense, OpnError
@@ -14,6 +14,9 @@ KEY, SECRET, TOKEN = "k" * 32, "s" * 32, "t" * 32
 AUTH = "Basic " + base64.b64encode(f"{KEY}:{SECRET}".encode()).decode()
 LEASES = [{"address": "192.168.1.51", "hwaddr": "AA:00:00:00:00:51", "hostname": "Telecamera", "if_descr": "LAN", "state": 0, "mac_info": "Acme"},
           {"address": "192.168.1.99", "hwaddr": "00:00:00:00:00:99", "hostname": "vecchio", "if_descr": "LAN", "state": 2, "mac_info": ""}]
+
+
+UUID = re.compile("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 
 
 def arp(ip, mac, name="", intf="LAN", **k):
@@ -69,23 +72,28 @@ class EndToEnd(unittest.TestCase):
         self.tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); self.tls.load_cert_chain(self.cert, self.pk)
         self.arp, self.seen, me = list(ARP), [], self
         self.posts, self.aliases, self.rules, self.refuse, self.deny = [], {}, {}, False, False
+        self.dnsbl, self.states, self.stats, self.forbid, self.forwards, self.incoming, self.pending = {}, [], {}, (), [], [], "Click to check for updates."
 
         class H(BaseHTTPRequestHandler):
             def do_GET(s):
                 me.seen.append((s.command, s.headers.get("Authorization")))
-                data = {"interfaces": {"items": [{"value": "wan", "label": "WAN"}, {"value": "lan", "label": "LAN"}, {"value": "opt1", "label": "IoT"}]}} if "interface_list" in s.path else \
+                if any(x in s.path for x in me.forbid): s.send_response(403); s.send_header("Content-Length", "2"); s.end_headers(); s.wfile.write(b"{}"); return
+                data = [{"mac": "aa:00:00:00:00:51", "ip": "2a00:1:2:3::51", "intf": "igb1", "intf_description": "LAN"}] if "get_ndp" in s.path else \
+                    {"name": "fw", "versions": ["OPNsense 26.7.1-amd64"], "updates": me.pending} if "system_information" in s.path else {"status": "ok", "stats": me.stats} if "rule_stats" in s.path else \
+                    {"rule": {"gateway": {"": {"value": "none", "selected": 1}, "WAN_GW": {"value": "WAN_GW - 198.51.100.1", "selected": 0}, "VPN_GW": {"value": "VPN_GW - 10.9.0.1", "selected": 0}}}} if s.path.endswith("filter/get_rule") else \
+                    {"rows": me.forwards} if "d_nat" in s.path else {"rows": me.incoming} if "interface=wan" in s.path else {"interfaces": {"items": [{"value": "wan", "label": "WAN"}, {"value": "lan", "label": "LAN"}, {"value": "opt1", "label": "IoT"}]}} if "interface_list" in s.path else \
                     {"rows": [{"uuid": k} for k in me.rules]} if "search_rule" in s.path else {"rows": LEASES} if "leases" in s.path else me.arp if "get_arp" in s.path else {"uptime": "1 giorno", "memory": {"total": "100", "used": 40}}
                 b = json.dumps(data).encode()
                 s.send_response(200); s.send_header("Content-Length", str(len(b))); s.end_headers(); s.wfile.write(b)
             def do_POST(s):
                 b = json.loads(s.rfile.read(int(s.headers["Content-Length"]))); p = s.path.split("/"); me.posts.append((s.path, b)); out = {"status": "OK"}
-                if me.deny: s.send_response(403); s.send_header("Content-Length", "2"); s.end_headers(); s.wfile.write(b"{}"); return
+                if me.deny or any(x in s.path for x in me.forbid): s.send_response(403); s.send_header("Content-Length", "2"); s.end_headers(); s.wfile.write(b"{}"); return
                 if p[-2] in ("set_item", "set_rule") and not re.fullmatch("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", p[-1]): out = {"result": "failed"}  # come Type::isUUID
                 elif "set_item" in p: me.aliases[p[-1]] = b["alias"]; out = {"result": "saved"}
                 elif "set_rule" in p:
                     names = {a["name"] for a in me.aliases.values()} | {"any", "lan", "opt1"}
                     bad = [b["rule"][k] for k in ("source_net", "destination_net") if b["rule"][k] not in names]
-                    if bad or me.refuse: out = {"result": "failed", "validations": {"rule.source_net": f"sconosciuto {bad}"}}
+                    if bad or me.refuse or b["rule"].get("gateway", "VPN_GW") not in ("VPN_GW", "WAN_GW") or len(b["rule"]["description"].encode()) > 255 or not 1 <= int(b["rule"]["sequence"]) <= 999999: out = {"result": "failed", "validations": {"rule.source_net": f"sconosciuto {bad}"}}
                     else: me.rules[p[-1]] = b["rule"]; out = {"result": "saved"}
                 elif "toggle_rule" in p:
                     if p[-2] in me.rules: me.rules[p[-2]]["enabled"] = p[-1]; out = {"result": "Enabled" if p[-1] == "1" else "Disabled"}
@@ -93,6 +101,14 @@ class EndToEnd(unittest.TestCase):
                 elif "del_rule" in p: out = {"result": "deleted" if me.rules.pop(p[-1], None) else "not found"}
                 elif "del_item" in p: out = {"result": "deleted" if me.aliases.pop(p[-1], None) else "not found"}
                 elif p[-1] == "reconfigure": out = {"status": "ok"}
+                elif "set_dnsbl" in p:  # come Unbound.xml e Unbound.php
+                    x = b["blocklist"]; codes = {"ag", "oisd0", "oisd1", "oisd2", *(f"hgz{i:03}" for i in range(1, 23))}; nets = [n for n in x["source_nets"].split(",") if n]
+                    ok = all(c in codes for c in x["type"].split(",") if c) and all(re.fullmatch(r"([a-z0-9-]+\.)+[a-z0-9-]+", d) for d in x["wildcards"].split(",") if d) and len({n.partition("/")[2] for n in nets}) < 2 and x["description"]
+                    if ok and UUID.fullmatch(p[-1]): me.dnsbl[p[-1]] = x; out = {"result": "saved"}
+                    else: out = {"result": "failed", "validations": {"blocklist": "non valida"}}
+                elif "del_dnsbl" in p: out = {"result": "deleted" if me.dnsbl.pop(p[-1], None) else "not found"}
+                elif p[-1] == "dnsbl": out = {"status": "OK"}
+                elif p[-1] == "query_states": out = {"rows": me.states, "total": len(me.states)}
                 elif p[-1] == "kill_states": out = {"result": "ok", "dropped_states": 2}
                 raw = json.dumps(out).encode(); s.send_response(200); s.send_header("Content-Length", str(len(raw))); s.end_headers(); s.wfile.write(raw)
             def log_message(s, *a): pass
@@ -131,7 +147,7 @@ class EndToEnd(unittest.TestCase):
                      "opnsense": {"url": f"https://127.0.0.1:{self.pf.server_port}", "fingerprint": self.fp, "name": "Casa", "dhcp": "kea"}, "password_file": self.d + "/pw",
                      "syslog": {"bind": "127.0.0.1", "port": 0, "allow_from": ["127.0.0.1"]},
                      "siem": {"host": "localhost", "port": self.port, "ca_file": self.cert},
-                     "api": {"port": 0}, **extra}, KEY, SECRET, TOKEN)
+                     "api": {"port": 0}, "line": {"enabled": False}, **extra}, KEY, SECRET, TOKEN)
         th = threading.Thread(target=s.run); th.start()
         return s, th
 
@@ -452,6 +468,244 @@ class EndToEnd(unittest.TestCase):
             setup.enable_control(p)
         import tomllib
         with open(p, "rb") as f: self.assertEqual(tomllib.load(f)["control"], {"enabled": True, "wan": "wan", "timezone": "Europe/Rome"})
+
+    def test_people_and_modes(self):
+        s, th = self.controlled()
+        c = s.control
+        try:
+            g = s.group_save({"name": "Bambini", "macs": [self.TV, self.CAM], "daily": 60, "when": None})["id"]
+            s.group_pause({"id": g, "minutes": 30})
+            self.assertEqual(set(self.by_name("_pause")["content"].split("\n")), {self.TV, self.CAM})
+            self.assertIn(("/api/diagnostics/firewall/kill_states", {"filter": "2a00:1:2:3::51"}), self.posts)  # anche IPv6
+            self.deny = True  # OPNsense rifiuta: niente cambia
+            with self.assertRaises(OpnError): s.group_pause({"id": g, "minutes": None})
+            self.deny = False
+            self.assertEqual(s.house.group(g)["paused"], "a mano")
+            s.group_pause({"id": g, "minutes": None}); self.assertEqual(self.by_name("_pause")["content"], control.NOBODY)
+            # tempo al giorno, poi tempo in piu'
+            for _ in range(120): s.house.count({self.TV}, 30)
+            self.assertEqual((s.house.group(g)["used"], s.house.group(g)["paused"]), (60, "tempo finito"))
+            c.tick(); self.assertIn(self.TV, self.by_name("_pause")["content"])
+            s.group_extra({"id": g, "minutes": 30}); self.assertEqual((s.house.group(g)["paused"], self.by_name("_pause")["content"]), (None, control.NOBODY))
+            s.store.write("UPDATE groups SET extra_until=1"); c.tick(); self.assertIn(self.CAM, self.by_name("_pause")["content"])
+            # orario che scavalca la mezzanotte
+            s.group_save({"id": g, "name": "Bambini", "macs": [self.TV], "daily": None, "when": {"days": list(range(7)), "from": "21:00", "to": "07:00"}})
+            at = lambda h: datetime(2026, 12, 25, h, tzinfo=s.tz).timestamp()
+            self.assertEqual([bool(s.house.groups(at(h))[0]["paused"]) for h in (6, 8, 20, 22)], [True, False, False, True])
+            s.group_save({"id": g, "name": "Bambini", "macs": [self.TV], "daily": None, "when": None})
+            # modalita': mette in pausa il gruppo e accende la regola spenta
+            n = c.add({"action": "block", "who": {"type": "devices", "macs": [self.CAM]}, "what": {"type": "internet"}, "ports": "all", "when": None})["id"]; c.confirm(n); c.toggle(n, False)
+            rid = c._id(f"rule:r{n}"); self.assertEqual(self.rules[rid]["enabled"], "0")
+            s.mode_save({"key": "night", "groups": [g, 99], "rules": [n], "newcomers": "usual", "when": None})
+            s.mode_set({"key": "night", "on": True, "minutes": 60}); c.tick()
+            self.assertEqual((self.by_name("_pause")["content"], self.rules[rid]["enabled"], c.list()[0]["by_mode"], s.house.settings()["modes"]["night"]["groups"]), (self.TV, "1", True, [g]))
+            s.mode_set({"key": "night", "on": False}); c.tick()
+            self.assertEqual((self.by_name("_pause")["content"], self.rules[rid]["enabled"]), (control.NOBODY, "0"))
+            when = {"days": list(range(7)), "from": "23:00", "to": "07:00"}
+            s.mode_save({"key": "night", "groups": [g], "rules": [], "newcomers": "usual", "when": when})
+            self.assertEqual([s.house.mode(at(h))[0] for h in (22, 23)], [None, "night"])
+            for bad in ({"name": ""}, {"name": "x", "macs": ["no"]}, {"name": "Bambini", "macs": []}, {"name": "y", "daily": 1}):
+                with self.assertRaises(rules.RuleError): s.group_save(bad)
+            s.group_delete({"id": g}); self.assertEqual((s.house.groups(), s.house.settings()["modes"]["night"]["groups"]), ([], []))
+        finally:
+            s.stop.set(); th.join(20)
+
+    def test_quarantine_filters_vpn(self):
+        s, th = self.controlled()
+        try:
+            new = "da:00:00:00:00:87"
+            s.settings_save({"quarantine": True, "brief": "08:00"})
+            self.arp.append(arp("192.168.1.87", new)); s.sync()
+            self.assertEqual((self.by_name("_block")["content"], s.device({"mac": new})["quarantine"]), (new, 1))
+            self.assertIn("in quarantena", s.alarms(None)[0]["message"])
+            s.accept({"mac": new}); self.assertEqual((self.by_name("_block")["content"], s.alarms(None)[0]["handled"]), (control.NOBODY, 1))
+            s.mode_set({"key": "guests", "on": True}); self.arp.append(arp("192.168.1.88", "da:00:00:00:00:88")); s.sync()
+            self.assertEqual((self.by_name("_block")["content"], s.alarms(None)[0]["handled"]), (control.NOBODY, 1))  # ospiti: entra subito
+            # filtri DNS: casa, gruppo con gli indirizzi, gruppo vuoto mai scritto (varrebbe per tutti)
+            g = s.group_save({"name": "Bambini", "macs": [self.TV]})["id"]; e = s.group_save({"name": "Vuoto", "macs": []})["id"]
+            for scope, on in (("all", ["ads", "threats"]), (str(g), ["games", "social"]), (str(e), ["adult"])): s.filters.save({"scope": scope, "on": on})
+            self.assertTrue(wait(lambda: len(self.dnsbl) == 2 and not s.filters.busy)); self.assertIsNone(s.filters.error)
+            got = {x["description"]: x for x in self.dnsbl.values()}
+            self.assertEqual((got["EzyOpn: tutta la casa"]["type"], got["EzyOpn: tutta la casa"]["source_nets"], got["EzyOpn: Bambini"]["source_nets"]), ("oisd0,hgz009,hgz013", "", "192.168.1.42"))
+            self.assertIn("roblox.com", got["EzyOpn: Bambini"]["wildcards"])
+            s.store.write("UPDATE devices SET ip='192.168.1.43' WHERE mac=?", (self.TV,)); s.filters.apply()
+            self.assertIn("192.168.1.43", {x["source_nets"] for x in self.dnsbl.values()})
+            self.forbid = ("unbound",); s.filters.save({"scope": "all", "on": []})
+            self.assertTrue(wait(lambda: s.filters.error)); self.assertIn("403", s.filters.view()["error"])
+            self.assertIsNone(s.control.error); self.forbid = (); s.filters.apply(); self.assertEqual(len(self.dnsbl), 1)
+            # VPN
+            self.assertIn("VPN_GW", s.vpn(None)["gateways"])
+            s.vpn_save({"gateway": "VPN_GW", "macs": [self.TV]})
+            v = {k: next(r for r in self.rules.values() if r["description"].endswith(d)) for k, d in (("go", "tramite VPN"), ("stop", "fuori dalla VPN"))}
+            self.assertEqual((v["go"]["gateway"], v["go"]["ipprotocol"], v["go"]["direction"], v["stop"]["action"], v["stop"]["ipprotocol"], self.by_name("_vpn")["content"]), ("VPN_GW", "inet", "in", "block", "inet46", self.TV))
+            self.assertLess(int(v["go"]["sequence"]), int(v["stop"]["sequence"]))
+            with self.assertRaises(rules.RuleError): s.vpn_save({"gateway": "ALTRO", "macs": [self.TV]})
+            s.vpn_save({"gateway": "", "macs": []}); self.assertEqual((len(self.rules), self.by_name("_vpn")), (2, None))
+            s.vpn_save({"gateway": "VPN_GW", "macs": [self.TV]})
+            s.filters.apply({}); s.control.remove_all(); self.assertEqual((self.rules, self.aliases, self.dnsbl), ({}, {}, {}))
+        finally:
+            s.stop.set(); th.join(20)
+
+    def state(self, i, src, dst, sent, back, d="in", intf="LAN"):
+        return {"id": i + "/1", "iface": "igb1", "interface": intf, "direction": d, "src_addr": src, "dst_addr": dst, "bytes": [sent, back]}
+
+    def test_traffic_and_watch(self):
+        s, th = self.controlled()
+        try:
+            tv, cam = "192.168.1.42", "192.168.1.51"
+            self.states = [self.state("a", tv, "151.101.1.1", 1000, 50_000)]; s.traffic.poll()
+            self.assertEqual(s.traffic.day()["down"], 0)  # quello di prima non si conta
+            self.states = [self.state("a", tv, "151.101.1.1", 2000, 900_000), self.state("b", "2a00:1:2:3::51", "2606:4700::1", 300, 700), self.state("c", tv, "192.168.1.51", 9, 9),
+                           self.state("d", "198.51.100.7", "151.101.1.1", 5, 5, "out", "WAN"), self.state("e", "8.8.4.4", cam, 40, 60, "out")]
+            s.traffic.poll()
+            d = {t["mac"]: (t["down"], t["up"]) for t in s.traffic.day()["top"]}
+            self.assertEqual(d, {self.TV: (850_000, 1000), self.CAM: (740, 360)})
+            self.assertEqual({r["who"] for r in s.store.rows("SELECT who FROM active")}, {self.TV})
+            self.assertEqual(len(s.traffic.day(self.CAM)["top"]), 2)
+            # telecamera che invia molto piu' del solito, una volta sola
+            h = int(time.time() // 3600); s.store.write("DELETE FROM usage")
+            for k in range(1, 100): s.store.write("INSERT INTO usage VALUES(?,?,?,0,?)", (h - k, self.CAM, "151.101.1.1", 10_000_000))
+            s.watch.unusual(); self.assertEqual(s.alarms(None), [])
+            s.store.write("INSERT INTO usage VALUES(?,?,?,0,?)", (h, self.CAM, "151.101.1.1", 900_000_000))
+            for _ in range(2): s.watch.unusual()
+            self.assertEqual([a["kind"] for a in s.alarms(None)], ["upload"]); self.assertIn("900,0 MB", s.alarms(None)[0]["message"])
+            # riepilogo
+            s.house.save_settings({"brief": "00:00"}); s.watch.morning(force=True)
+            b = s.home(None)["brief"]; self.assertIn("inviati", b["facts"]); self.assertIn("1 allarme da vedere", b["facts"])
+            # regole inutili
+            c, spec = s.control, {"action": "block", "who": {"type": "devices", "macs": [self.TV]}, "what": {"type": "internet"}, "ports": "all", "when": None}
+            ids = [c.add(x)["id"] for x in (spec, {**spec, "ports": "web"}, {**spec, "who": {"type": "devices", "macs": [self.CAM]}, "what": {"type": "address", "list": ["151.101.1.1"]}},
+                                            {**spec, "action": "pass", "who": {"type": "devices", "macs": [self.CAM]}})]
+            why = {x["id"]: x["why"] for x in s.rules_page(None)["cleanup"]}
+            self.assertEqual(set(why), {ids[1], ids[2]}); self.assertIn("già compresa", why[ids[1]]); self.assertIn("Non blocca nulla", why[ids[2]])
+            self.stats = {c._id(f"rule:r{ids[0]}"): {"packets": 4, "pf_rules": 1}}; s.watch.hits(); s.store.set_meta("hits_since", 1); s.store.write("UPDATE rules SET created=1")
+            self.assertEqual({x["id"] for x in s.rules_page(None)["cleanup"]}, set(ids[1:]))
+            # sicurezza
+            self.forwards = [{"uuid": "x", "disabled": "0", "destination.port": "554", "target": cam, "local-port": "554"}, {"is_automatic": True, "destination.port": "443"}, {"disabled": "1", "destination.port": "22"}]
+            self.incoming = [{"enabled": "1", "action": "pass", "interface": "wan", "direction": "in", "description": "vecchia", "destination_net": "lan"}, {"enabled": "1", "action": "pass", "interface": "wan", "is_automatic": True}]
+            self.pending = "Click to view pending updates."
+            warn = [x["title"] for x in s.watch.security() if x["level"] == "warn"]
+            self.assertEqual(warn, ["Porta 554 aperta da Internet", "Una regola lascia entrare da Internet", "OPNsense ha aggiornamenti"])
+            self.forbid = ("d_nat",); self.assertTrue(any("permesso" in x["detail"] and x["level"] == "info" for x in s.watch.security()))
+        finally:
+            s.stop.set(); th.join(20)
+
+    def test_line(self):
+        st, up, told = Store(self.d + "/l.db"), [True], []
+        l = line.Line({}, st, threading.Event(), lambda *a: told.append(a), lambda h: 12.0 if up[0] else None)
+        now = time.time() - 600
+        l.step(now); up[0] = False
+        for k in (30, 40): l.step(now + k)
+        self.assertEqual(told, [])
+        l.step(now + 50); l.step(now + 60); self.assertEqual(told, [(True, now + 30, None)])
+        l = line.Line({}, st, threading.Event(), lambda *a: told.append(a), lambda h: 20.0)  # riavvio durante il guasto
+        l.step(now + 90); self.assertEqual(told[1:], [(False, now + 30, now + 90)])
+        v = l.view(); self.assertEqual((v["down"], v["ms"], v["loss"], len(v["hours"])), (False, 16.0, 66.7, 24))
+
+    def test_notify(self):
+        got, fail = [], [True]
+        class N(BaseHTTPRequestHandler):
+            def do_POST(s):
+                b = json.loads(s.rfile.read(int(s.headers["Content-Length"]))); s.send_response(500 if fail[0] else 200); s.send_header("Content-Length", "0"); s.end_headers()
+                if not fail[0]: got.append((s.path, b))
+            def log_message(s, *a): pass
+        srv = HTTPServer(("127.0.0.1", 0), N); threading.Thread(target=srv.serve_forever, daemon=True).start(); u = f"http://127.0.0.1:{srv.server_port}"
+        s, th = self.controlled(notify={"enabled": True, "url": u, "topic": "ezyopn-prova-123", "webhook": u + "/hook", "app_url": "https://casa.esempio.it"})
+        try:
+            for k in s.notify.sinks.values(): k.stop = type("E", (), {"is_set": s.stop.is_set, "wait": staticmethod(lambda t: time.sleep(0.05))})
+            self.arp.append(arp("192.168.1.87", "da:00:00:00:00:87", "Tablet")); s.sync()
+            self.assertTrue(wait(lambda: s.notify.sinks["ntfy"].error)); fail[0] = False  # il primo invio fallisce, poi arriva
+            self.assertTrue(wait(lambda: len(got) == 2))
+            n = next(b for p, b in got if p == "/"); self.assertEqual((n["topic"], n["message"], n["click"], n["priority"]), ("ezyopn-prova-123", "Nuovo dispositivo: Tablet", "https://casa.esempio.it/#alarms", 4))
+            self.assertNotIn("da:00", json.dumps(got))
+            s.settings_save({"notify": ["line"]}); s.alarm("blocks", None, "x"); s.line_changed(True, time.time(), None); self.assertTrue(wait(lambda: len(got) == 3)); self.assertEqual(got[2][0], "/hook")
+            s.notify.c["private"] = True; s.notify.push("new_device", "t", "Tablet", force=True); self.assertTrue(wait(lambda: len(got) == 5))
+            self.assertNotIn("Tablet", json.dumps([b for p, b in got[3:] if p == "/"]))
+        finally:
+            s.stop.set(); th.join(20); srv.shutdown(); srv.server_close()
+        with self.assertRaises(ValueError): notify.post("http://x.it", {}, {"Authorization": "Bearer t"})
+
+    def test_mcp_and_ha(self):
+        auth.write_password(self.d + "/pw", "password-di-prova"); M, H = "m" * 32, "h" * 32
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"EZYOPN_MCP_TOKEN": M, "EZYOPN_HA_TOKEN": H}): s, th = self.controlled(mcp={"enabled": True}, ha={"enabled": True}, api={"port": 0, "cert_file": self.cert, "key_file": self.pk})
+        try:
+            port = s.web[0].server_port
+            def web(method, path, tok, body=None, **h):
+                c = http.client.HTTPSConnection("localhost", port, timeout=10, context=ssl.create_default_context(cafile=self.cert))
+                c.request(method, path, json.dumps(body) if body is not None else None, {"Content-Type": "application/json", "Authorization": "Bearer " + tok, **{k.replace("_", "-"): v for k, v in h.items()}})
+                r = c.getresponse(); d = r.read(); c.close(); return r.status, json.loads(d) if d else None
+            rpc = lambda m, i=1, **p: {"jsonrpc": "2.0", "id": i, "method": m, "params": p}
+            # ogni token apre solo la sua porta
+            for tok, path in ((TOKEN, "/mcp"), (H, "/mcp"), (M, "/api/ha?item=mode:night"), (TOKEN, "/api/ha?item=mode:night"), (M, "/api/hold"), (H, "/api/hold")):
+                self.assertEqual(web("POST", path, tok, rpc("tools/list"))[0], 401, path)
+            for tok in (M, H): self.assertEqual(web("GET", "/api/devices", tok)[0], 401)
+            self.assertEqual(web("POST", "/mcp", M, rpc("tools/list"), Origin="https://altro.it")[0], 403)
+            # client di prima
+            st, r = web("POST", "/mcp", M, rpc("initialize", protocolVersion="2025-06-18")); self.assertEqual(r["result"]["protocolVersion"], "2025-06-18")
+            self.assertEqual(web("POST", "/mcp", M, {"jsonrpc": "2.0", "method": "notifications/initialized"}), (202, None))
+            # client nuovo
+            meta = {"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28"}}; hd = lambda m, **k: {"MCP_Protocol_Version": "2026-07-28", "Mcp_Method": m, **k}
+            st, r = web("POST", "/mcp", M, rpc("server/discover", **meta), **hd("server/discover")); self.assertEqual((st, r["result"]["supportedVersions"], r["result"]["resultType"]), (200, ["2026-07-28"], "complete"))
+            self.assertEqual(web("POST", "/mcp", M, rpc("tools/list", **meta), **hd("altro"))[1]["error"]["code"], -32020)
+            old = {"_meta": {"io.modelcontextprotocol/protocolVersion": "2030-01-01"}}
+            st, r = web("POST", "/mcp", M, rpc("tools/list", **old), MCP_Protocol_Version="2030-01-01", Mcp_Method="tools/list"); self.assertEqual((st, r["error"]["code"], r["error"]["data"]["supported"]), (400, -32022, ["2026-07-28"]))
+            self.assertEqual(web("POST", "/mcp", M, rpc("boh", **meta), **hd("boh"))[0], 404)
+            # attraverso il ponte, come fa Claude
+            env = {**os.environ, "EZYOPN_URL": f"https://127.0.0.1:{port}", "EZYOPN_TOKEN": M, "EZYOPN_FINGERPRINT": self.fp}
+            root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            def bridge(*msgs, **e):
+                p = subprocess.run([sys.executable, root + "/tools/ezyopn-mcp.py"], input="\n".join(json.dumps(m) for m in msgs).encode(), capture_output=True, env={**env, **e}, timeout=30)
+                return [json.loads(x) for x in p.stdout.splitlines()]
+            call = lambda n, i=1, **a: rpc("tools/call", i, name=n, arguments=a)
+            a = bridge(rpc("initialize", protocolVersion="2025-11-25"), {"jsonrpc": "2.0", "method": "notifications/initialized"}, rpc("tools/list", 2), call("leggi_dispositivi", 3), rpc("tools/list", 4, **meta))
+            self.assertEqual([x["id"] for x in a], [1, 2, 3, 4]); devs = json.loads(a[2]["result"]["content"][0]["text"])
+            self.assertNotIn(self.TV, a[2]["result"]["content"][0]["text"]); tv = next(d["id"] for d in devs if d["nome"] == "TV")
+            self.assertIn("certificato", bridge(rpc("tools/list"), EZYOPN_FINGERPRINT="0" * 64)[0]["error"]["message"])
+            for t in ("leggi_stato", "leggi_allarmi", "leggi_regole", "leggi_sicurezza", "leggi_linea", "leggi_proposte"): self.assertFalse(web("POST", "/mcp", M, call(t))[1]["result"]["isError"], t)
+            self.assertFalse(web("POST", "/mcp", M, call("leggi_dispositivo", dispositivo=tv))[1]["result"]["isError"])
+            # le proposte non toccano OPNsense finche' la persona non approva
+            n = len(self.posts)
+            for x in (call("proponi_pausa", dispositivo=tv, azione="pausa", minuti=30, motivo="compiti"), call("proponi_regola", azione="blocca", dispositivi=[tv], verso="internet", dalle="22:00", alle="07:00", motivo="notte")):
+                self.assertFalse(web("POST", "/mcp", M, x)[1]["result"]["isError"])
+            for x in (call("proponi_regola", azione="blocca", rete="lan", verso="indirizzi", indirizzi=["127.0.0.1"], motivo="x"), call("proponi_pausa", dispositivo=999, azione="pausa", motivo="x"), call("proponi_pausa", dispositivo=tv, azione="pausa", minuti=30, motivo="bis"), call("proponi_pausa")):
+                self.assertTrue(web("POST", "/mcp", M, x)[1]["result"]["isError"])
+            self.assertEqual(web("POST", "/mcp", M, call("proponi_pausa", dispositivo=tv), )[0], 200)
+            self.assertFalse([p for p, _ in self.posts[n:] if "set_" in p or "kill" in p])
+            ps = {p["kind"]: p["id"] for p in s.proposals(None)}; self.assertEqual(set(ps), {"hold", "rule"})
+            s.decide({"id": ps["hold"], "ok": True}); self.assertEqual(self.by_name("_pause")["content"], self.TV)
+            s.decide({"id": ps["rule"], "ok": False}); self.assertEqual(s.control.list(), [])
+            with self.assertRaises(rules.RuleError): s.decide({"id": ps["hold"], "ok": True})
+            # Home Assistant
+            g = s.group_save({"name": "Bambini", "macs": [self.CAM]})["id"]; it = f"/api/ha?item=group:{g}"
+            self.assertEqual([i["item"] for i in web("GET", "/api/ha", H)[1]["items"]], [f"group:{g}", "mode:night", "mode:guests", "mode:away"])
+            self.assertEqual(web("GET", it, H), (200, {"on": False})); self.assertEqual(web("POST", it, H, {"on": True}), (200, {"on": True})); self.assertIn(self.CAM, self.by_name("_pause")["content"])
+            self.assertEqual(web("POST", it, H, {"on": False})[1], {"on": False}); self.assertEqual(web("POST", "/api/ha?item=mode:away", H, {"on": True})[1], {"on": True})
+            self.assertEqual((web("GET", "/api/ha?item=group:99", H)[0], web("GET", "/api/ha?item=x", H)[0]), (422, 404))
+            s.control.hold(self.TV, "block"); self.assertEqual(web("POST", f"/api/ha?item=device:{self.TV}", H, {"on": False})[0], 422)
+        finally:
+            s.stop.set(); th.join(20)
+
+    def test_enable_commands(self):
+        """notifiche, Home Assistant e Claude su una configurazione vecchia, poi l'uscita completa."""
+        import io, tomllib
+        from contextlib import redirect_stdout
+        from unittest import mock
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); p, env = self.d + "/ezyopn.toml", self.d + "/secrets.env"
+        with open(root + "/deploy/ezyopn.toml.example") as f: text = f.read().split("[line]")[0]
+        with open(p, "w") as f: f.write(text.replace("/var/lib/ezyopn/ezyopn.db", self.d + "/x.db").replace("https://192.168.1.1", f"https://127.0.0.1:{self.pf.server_port}").replace('fingerprint = ""', f'fingerprint = "{self.fp}"').replace("/etc/ezyopn/cert.pem", self.cert).replace("[control]                      # pausa, blocco e regole: attiva con \"ezyopn --enable-control\"\nenabled = false", "[control]\nenabled = true"))
+        with open(env, "w") as f: f.write("EZYOPN_APP_TOKEN=resta\n")
+        typed, sent, out = iter(["", "s", "", "http://192.168.1.9:8123/api/webhook/x", "", "s", "s", "s"]), [], io.StringIO()
+        with mock.patch("builtins.input", lambda q: next(typed)), mock.patch("getpass.getpass", lambda q: ""), mock.patch("subprocess.run"), mock.patch("ezyopn.notify.post", lambda *a: sent.append(a)), redirect_stdout(out), \
+                mock.patch.object(setup, "_local", lambda *a: {"items": [{"item": "group:1", "name": "Pausa Bambini"}]}), mock.patch.dict(os.environ, {"EZYOPN_API_KEY": KEY, "EZYOPN_API_SECRET": SECRET}):
+            setup.enable_notify(p); setup.enable_ha(p); setup.enable_mcp(p); setup.disable_control(p)
+        with open(p, "rb") as f: c = tomllib.load(f)
+        with open(env) as f: keys = dict(l.strip().split("=", 1) for l in f)
+        self.assertEqual((c["notify"]["enabled"], c["ha"]["enabled"], c["mcp"]["enabled"], c["control"]["enabled"]), (True, True, True, False))
+        self.assertEqual((sent[0][1]["topic"], c["notify"]["private"], c["notify"]["webhook"][-1]), (c["notify"]["topic"], False, "x"))
+        mcp_token, ha_token = keys["EZYOPN_MCP_TOKEN"].strip("'"), keys["EZYOPN_HA_TOKEN"].strip("'")
+        self.assertGreater(len(mcp_token), 40); self.assertNotEqual(mcp_token, ha_token); self.assertEqual(keys["EZYOPN_APP_TOKEN"], "resta")
+        t = out.getvalue(); self.assertIn(f"EZYOPN_FINGERPRINT={self.fp}", t); self.assertIn("resource: https://127.0.0.1:8787/api/ha?item=group:1", t); self.assertIn("""body_on: '{"on": true}'""", t); self.assertIn('is_on_template: "{{ value_json.on }}"', t)
 
     def test_upgrade_and_cap(self):
         p = self.d + "/old.db"; db = sqlite3.connect(p)

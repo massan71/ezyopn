@@ -1,5 +1,5 @@
 """Configurazione guidata: fa le domande, prova OPNsense e scrive i file."""
-import getpass, hashlib, json, os, re, shutil, socket, ssl, subprocess, time, tomllib, urllib.request
+import getpass, hashlib, json, os, re, secrets, shutil, socket, ssl, subprocess, time, tomllib, urllib.request
 from urllib.parse import urlsplit
 from . import auth
 from .opnsense import Opnsense, OpnError
@@ -118,6 +118,8 @@ def run(config):
 
 EXTRA = {"control": '\n[control]\nenabled = false\nwan = "wan"\ntimezone = "Europe/Rome"\n',
          "ai": '\n[ai]\nenabled = false\nurl = ""\nmodel = ""\n',
+         "notify": '\n[notify]\nenabled = false\nurl = "https://ntfy.sh"\ntopic = ""\nprivate = false\nwebhook = ""\napp_url = ""\n',
+         "ha": '\n[ha]\nenabled = false\n', "mcp": '\n[mcp]\nenabled = false\n',
          "access": '\n[access]\nenabled = false\nport = 8788\nteam = ""\naud = ""\nemails = []\n'}
 
 
@@ -128,16 +130,38 @@ def _load(config):
     return text, c
 
 
-def _store(config, text, section, values, secrets=None):
+def _store(config, text, section, values, keys=None):
     """Aggiunge la sezione se manca (configurazioni di versioni precedenti) e riavvia."""
     if section not in tomllib.loads(text): text = text.rstrip("\n") + "\n" + EXTRA[section]
     text = set_values(text, {section: values})
-    if secrets is not None:
+    if keys is not None:
         env = os.path.join(os.path.dirname(os.path.abspath(config)), "secrets.env")
         with open(env) as f: old = f.read()
-        write(env, set_secrets(old, secrets), 0o600)
+        write(env, set_secrets(old, keys), 0o600)
     write(config, text, 0o640)
     subprocess.run(["systemctl", "restart", "ezyopn"], check=True)
+
+
+def _local(c, path, token, tries=15):
+    """Una lettura dal servizio appena riavviato."""
+    a, ctx = c["api"], ssl.create_default_context()
+    ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE  # solo verso questo stesso container
+    for _ in range(tries):
+        time.sleep(2)
+        try:
+            q = urllib.request.Request(f"http{'s' if a.get('cert_file') else ''}://127.0.0.1:{a['port']}{path}", headers={"Authorization": "Bearer " + token})
+            with urllib.request.urlopen(q, timeout=10, context=ctx) as r: return json.load(r)
+        except OSError as e: last = e
+    raise SystemExit(f"Attivato, ma il servizio non risponde: {last}. Guarda journalctl -u ezyopn")
+
+
+def _token(name):
+    """Il token gia' in uso, oppure uno nuovo."""
+    t = os.environ.get(name, "")
+    return t if len(t) >= 16 else secrets.token_urlsafe(32)
+
+
+def _app(c): return f"http{'s' if c['api'].get('cert_file') else ''}://{my_ip(urlsplit(c['opnsense']['url']).hostname)}:{c['api']['port']}"
 
 
 def _caps(c, tries=25):
@@ -185,16 +209,20 @@ EzyOpn tocca solo ciò che crea, ma la sua chiave potrà modificare tutte le reg
 
 def disable_control(config):
     from .control import Control
+    from .dns import Filters
     from .store import Store
     text, c = _load(config)
     if not c.get("control", {}).get("enabled"): return print("Le modifiche non sono attive.")
-    print("Elimino da OPNsense le regole e gli elenchi creati da EzyOpn. Pause e blocchi finiscono subito.")
+    print("Elimino da OPNsense regole, elenchi e filtri DNS creati da EzyOpn. Pause, blocchi, quarantena e VPN per dispositivo finiscono subito.")
     if not yes("Procedo?"): return print("Nessuna modifica.")
     subprocess.run(["systemctl", "stop", "ezyopn"], check=True)
     p = c["opnsense"]
     try:
         fw = Opnsense(p["url"], os.environ["EZYOPN_API_KEY"], os.environ["EZYOPN_API_SECRET"], ca_file=p.get("ca_file", ""), fingerprint=p.get("fingerprint", ""))
-        Control(c["control"], fw, Store(c["database"]), None, None).remove_all()
+        store = Store(c["database"])
+        ctl = Control(c["control"], fw, store, None, None)
+        Filters(fw, store, None, ctl, None, None).apply({})
+        ctl.remove_all()
     except OpnError as e:
         subprocess.run(["systemctl", "start", "ezyopn"], check=True)
         raise SystemExit(f"Non riuscito: {e}")
@@ -211,7 +239,7 @@ Riceve nomi, IP e produttori dei dispositivi, blocchi, allarmi e regole. Con il 
 questi dati escono di casa. Non può modificare nulla: propone, e applichi tu.
 """)
     while True:
-        url = ask("Indirizzo di Ollama, per esempio http://10.0.1.50:11434 oppure https://ollama.com").rstrip("/")
+        url = ask("Indirizzo di Ollama, per esempio http://192.168.1.50:11434 oppure https://ollama.com").rstrip("/")
         key = getpass.getpass("Chiave API (Invio se non serve): ").strip()
         try:
             if key: set_secrets("", {"K": key})
@@ -265,3 +293,71 @@ Accesso da fuori casa con Cloudflare. Prima, nel sito di Cloudflare:
     subprocess.run(["systemctl", "enable", "ezyopn-tunnel"], check=True, capture_output=True)
     subprocess.run(["systemctl", "restart", "ezyopn-tunnel"], check=True)
     print("Fatto. Prova dal telefono con il Wi-Fi spento, poi in una finestra anonima: deve fermarsi alla pagina di Cloudflare.")
+
+
+def enable_notify(config):
+    from .notify import post
+    text, c = _load(config)
+    print("""
+Gli avvisi arrivano con ntfy, un'app gratuita per iPhone e Android. Installala sul telefono prima di continuare.
+Il server predefinito, ntfy.sh, è pubblico: chi conosce il nome del canale legge gli avvisi. Ne creo uno casuale,
+trattalo come una password. In alternativa puoi usare un server ntfy tuo.
+""")
+    old = c.get("notify", {})
+    url = ask("Server ntfy", old.get("url") or "https://ntfy.sh").rstrip("/")
+    topic = old.get("topic") or "ezyopn-" + secrets.token_urlsafe(18)
+    token = getpass.getpass("Token di ntfy, solo se il server lo richiede (Invio per saltare): ").strip()
+    private = not yes("Scrivo negli avvisi i nomi dei dispositivi? Con «n» dicono solo di aprire l'app")
+    app = ask("Indirizzo da aprire toccando l'avviso; se usi Cloudflare metti quello pubblico", old.get("app_url") or _app(c)).rstrip("/")
+    hook = ask("Webhook per Home Assistant o n8n (Invio per saltare)", old.get("webhook") or "")
+    print(f"\nNell'app ntfy tocca +, poi iscriviti al canale:\n\n  {topic}\n" + (f"  server: {url}\n" if url != "https://ntfy.sh" else ""))
+    input("Premi Invio quando hai fatto: ")
+    try:
+        if token: set_secrets("", {"K": token})
+        post(url, {"topic": topic, "title": "EzyOpn", "message": "Le notifiche funzionano.", "click": app}, {"Authorization": "Bearer " + token} if token else {})
+    except (OSError, ValueError) as e: raise SystemExit(f"Non riesco a inviare: {e}")
+    if not yes("È arrivato l'avviso di prova?"): return print("Nessuna modifica. Controlla il nome del canale e riprova.")
+    _store(config, text, "notify", {"enabled": True, "url": url, "topic": topic, "private": private, "webhook": hook, "app_url": app}, {"EZYOPN_NTFY_TOKEN": token} if token else None)
+    print("Fatto. In Impostazioni scegli per cosa essere avvisato.")
+
+
+def enable_ha(config):
+    text, c = _load(config)
+    if not c.get("control", {}).get("enabled"): raise SystemExit("Attiva prima le modifiche: ezyopn --enable-control")
+    token = _token("EZYOPN_HA_TOKEN")
+    _store(config, text, "ha", {"enabled": True}, {"EZYOPN_HA_TOKEN": token})
+    items, base = _local(c, "/api/ha", token)["items"], _app(c)
+    print("\nIn Home Assistant aggiungi a secrets.yaml:\n\n" + f'ezyopn: "Bearer {token}"' + "\n\nE a configuration.yaml:\n\nswitch:")
+    for i in items:
+        print(f"""  - platform: rest
+    name: {json.dumps(i['name'], ensure_ascii=False)}
+    unique_id: ezyopn_{i['item'].replace(':', '_')}
+    resource: {base}/api/ha?item={i['item']}
+    headers:
+      Authorization: !secret ezyopn
+      Content-Type: application/json
+    body_on: '{{"on": true}}'
+    body_off: '{{"on": false}}'
+    is_on_template: "{{{{ value_json.on }}}}"
+    verify_ssl: false""")
+    print("""
+Riavvia Home Assistant. Il token può solo mettere in pausa gruppi e dispositivi e cambiare modalità.
+Per Alexa, esponi questi interruttori da Home Assistant. Se crei altri gruppi, ripeti questo comando.""")
+
+
+def enable_mcp(config):
+    text, c = _load(config)
+    print("""
+Claude potrà leggere stato, dispositivi, traffico, allarmi e regole, e preparare proposte.
+Non può applicarle: le approvi tu nell'app. I dati che legge vengono inviati a Claude.
+""")
+    if not yes("Procedo?"): return print("Nessuna modifica.")
+    token = _token("EZYOPN_MCP_TOKEN")
+    _store(config, text, "mcp", {"enabled": True}, {"EZYOPN_MCP_TOKEN": token})
+    env = {"EZYOPN_URL": _app(c), "EZYOPN_TOKEN": token}
+    if c["api"].get("cert_file"):
+        with open(c["api"]["cert_file"]) as f: env["EZYOPN_FINGERPRINT"] = hashlib.sha256(ssl.PEM_cert_to_DER_cert(f.read().split("-----END CERTIFICATE-----")[0] + "-----END CERTIFICATE-----\n")).hexdigest()
+    print("\nSul computer dove usi Claude, scarica il collegamento:\n\n  curl -fsSLO https://raw.githubusercontent.com/massan71/ezyopn/main/tools/ezyopn-mcp.py\n"
+          "\nCon Claude Code, dalla stessa cartella:\n\n  claude mcp add --scope user ezyopn " + " ".join(f"-e {k}={v}" for k, v in env.items()) + ' -- python3 "$PWD/ezyopn-mcp.py"\n'
+          "\nCon l'app Claude per computer, in Impostazioni > Sviluppatore > Modifica configurazione:\n\n"
+          + json.dumps({"mcpServers": {"ezyopn": {"command": "python3", "args": ["/percorso/ezyopn-mcp.py"], "env": env}}}, indent=2) + "\n\nIl token vale come una password.")

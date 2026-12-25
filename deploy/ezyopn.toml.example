@@ -49,3 +49,24 @@ timezone = "Europe/Rome"       # per gli orari delle regole
 enabled = false
 url = "http://192.168.1.50:11434"  # il tuo Ollama, oppure https://ollama.com
 model = ""
+
+[line]                         # qualita' della linea: prova un collegamento ogni 30 secondi
+enabled = true
+hosts = ["1.1.1.1", "8.8.8.8"]
+
+[traffic]                      # traffico per dispositivo, letto dai collegamenti di OPNsense
+enabled = true
+
+[notify]                       # avvisi sul telefono: attiva con "ezyopn --enable-notify"
+enabled = false
+url = "https://ntfy.sh"
+topic = ""                     # nome del canale: trattalo come una password
+private = false                # true = gli avvisi non contengono nomi
+webhook = ""                   # riceve gli stessi avvisi in JSON, per esempio da Home Assistant o n8n
+app_url = ""                   # indirizzo aperto toccando l'avviso
+
+[ha]                           # interruttori per Home Assistant: attiva con "ezyopn --enable-ha"
+enabled = false
+
+[mcp]                          # gestione da Claude: attiva con "ezyopn --enable-mcp"
+enabled = false
