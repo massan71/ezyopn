@@ -119,7 +119,7 @@ def run(config):
 EXTRA = {"control": '\n[control]\nenabled = false\nwan = "wan"\ntimezone = "Europe/Rome"\n',
          "ai": '\n[ai]\nenabled = false\nurl = ""\nmodel = ""\n',
          "notify": '\n[notify]\nenabled = false\nurl = "https://ntfy.sh"\ntopic = ""\nprivate = false\nwebhook = ""\napp_url = ""\n',
-         "ha": '\n[ha]\nenabled = false\n', "mcp": '\n[mcp]\nenabled = false\n', "fingerbank": '\n[fingerbank]\nenabled = false\n', "nuclei": '\n[nuclei]\nenabled = false\n', "ntopng": '\n[ntopng]\nenabled = false\nurl = ""\nfingerprint = ""\nmac = ""\n',
+         "ha": '\n[ha]\nenabled = false\n', "mcp": '\n[mcp]\nenabled = false\n', "fingerbank": '\n[fingerbank]\nenabled = false\n', "claude": '\n[claude]\nenabled = false\nmodel = ""\nlimit = 5\n', "nuclei": '\n[nuclei]\nenabled = false\n', "ntopng": '\n[ntopng]\nenabled = false\nurl = ""\nfingerprint = ""\nmac = ""\n',
          "access": '\n[access]\nenabled = false\nport = 8788\nteam = ""\naud = ""\nemails = []\n'}
 
 
@@ -260,6 +260,46 @@ questi dati escono di casa. Non può modificare nulla: propone, e applichi tu.
     except AiError as e: raise SystemExit(f"Il modello non risponde: {e}")
     _store(config, text, "ai", {"enabled": True, "url": url, "model": model}, {"EZYOPN_AI_KEY": key} if key else None)
     print("Fatto. Nell'app trovi Ettore in basso.")
+
+
+def enable_claude(config):
+    from .detective import HIGH, LOW, Claude, cost
+    from .ettore import AiError
+    text, c = _load(config)
+    print("""
+Claude indaga sugli avvisi quando premi «Indaga»: mette insieme ciò che la rete ha registrato, dice quanto è grave
+e propone cosa fare. Non può modificare nulla: applichi tu.
+
+Ogni indagine manda ad Anthropic i dati dell'avviso e del dispositivo. I nomi di persone e dispositivi diventano sigle;
+i MAC e il registro dei siti non partono. Parte solo quando lo chiedi tu.
+
+Serve una chiave API di Anthropic, da creare su platform.claude.com. Si paga a consumo, a parte dall'abbonamento a Claude.
+""")
+    if not yes("Procedo?"): return print("Nessuna modifica.")
+    while True:
+        key = getpass.getpass("Chiave API (non si vede mentre la incolli): ").strip()
+        try:
+            set_secrets("", {"K": key})
+            models = Claude({}, key).models()
+            if models: break
+            print("La chiave funziona, ma non vede nessun modello.")
+        except (AiError, ValueError) as e: print(f"Non funziona: {e}")
+    print("\nModelli, con il costo stimato di un'indagine in dollari:\n" + "\n".join(f"  {i}. {m['name']}: {cost(m['id'], *LOW):.3f}-{cost(m['id'], *HIGH):.3f}" for i, m in enumerate(models, 1)))
+    best = str(next((i for i, m in enumerate(models, 1) if m["line"] == "sonnet"), 1))
+    while not (n := ask("Quale uso? Numero", best)).isdigit() or not 1 <= int(n) <= len(models): print("Numero non valido.")
+    while not (l := ask("Tetto di spesa al mese, in dollari", "5")).isdigit() or not 1 <= int(l) <= 200: print("Un numero da 1 a 200.")
+    _store(config, text, "claude", {"enabled": True, "model": models[int(n) - 1]["id"], "limit": int(l)}, {"EZYOPN_CLAUDE_KEY": key})
+    print("Fatto. Negli avvisi trovi «Indaga». Modello e tetto si cambiano dalle Impostazioni dell'app.")
+
+
+def disable_claude(config):
+    text, c = _load(config)
+    if not c.get("claude", {}).get("enabled"): return print("Claude non è collegato.")
+    env = os.path.join(os.path.dirname(os.path.abspath(config)), "secrets.env")
+    with open(env) as f: keep = [l for l in f.read().splitlines() if not l.startswith("EZYOPN_CLAUDE_KEY=")]
+    write(env, "\n".join(keep) + "\n", 0o600)
+    _store(config, text, "claude", {"enabled": False})
+    print("Fatto. Revoca la chiave su platform.claude.com, se non ti serve più.")
 
 
 def enable_cloudflare(config):

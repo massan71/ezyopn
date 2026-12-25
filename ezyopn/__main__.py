@@ -1,7 +1,7 @@
 import argparse, getpass, hashlib, json, logging, os, queue, signal, socket, ssl, sys, threading, time, tomllib
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from . import api, apps, auth, control, dns, ettore, events, filterlog, fingerbank, habits, household, inventory, line, lookout, mcp, notify, nuclei, protect, rules, sites, speed, stats, tail, traffic, update, watch
+from . import api, apps, auth, control, detective, dns, ettore, events, filterlog, fingerbank, habits, household, inventory, line, lookout, mcp, notify, nuclei, protect, rules, sites, speed, stats, tail, traffic, update, watch
 from .opnsense import Opnsense, OpnError
 from .siem import Sender
 from .store import Store
@@ -55,13 +55,13 @@ class Service:
         writes = {"/api/alarm": self.handle_alarm, "/api/device": self.rename, "/api/rule/preview": self.preview, "/api/ask": self.ask}
         reads |= {"/api/caps": self.caps, "/api/rules": self.rules_page, "/api/people": self.people, "/api/settings": self.settings, "/api/filters": lambda q: self.filters.view() if self.filters else self.need(),
                   "/api/traffic": lambda q: self.traffic.day(q.get("mac")) if self.traffic else None, "/api/line": lambda q: {**(self.line.view() if self.line else {"off": True}), "test": self.speed.view()},
-                  "/api/security": lambda q: self.watch.security(), "/api/vpn": self.vpn, "/api/tailscale": lambda q: self.need() and self.tail.view(), "/api/countries": self.countries, "/api/habits": lambda q: self.habits.view(), "/api/sites": self.sites.view, "/api/watch": lambda q: self.need() and self.lookout.view(), "/api/scan": lambda q: self.scanner().view(q), "/api/apps": lambda q: self.ntopng().view(q), "/api/stats/dns": lambda q: self.stats.dns(), "/api/stats/blocks": self.stats.blocks, "/api/protection": lambda q: self.need() and self.protect.view(), "/api/update": lambda q: self.updates.view(q.get("now") == "1"), "/api/proposals": self.proposals}
+                  "/api/security": lambda q: self.watch.security(), "/api/vpn": self.vpn, "/api/inquiry": lambda q: self.detective and self.detective.get(q), "/api/brain": lambda q: self.claude_ai.view() if self.claude_ai else {"off": True}, "/api/tailscale": lambda q: self.need() and self.tail.view(), "/api/countries": self.countries, "/api/habits": lambda q: self.habits.view(), "/api/sites": self.sites.view, "/api/watch": lambda q: self.need() and self.lookout.view(), "/api/scan": lambda q: self.scanner().view(q), "/api/apps": lambda q: self.ntopng().view(q), "/api/stats/dns": lambda q: self.stats.dns(), "/api/stats/blocks": self.stats.blocks, "/api/protection": lambda q: self.need() and self.protect.view(), "/api/update": lambda q: self.updates.view(q.get("now") == "1"), "/api/proposals": self.proposals}
         guard = {"/api/hold": lambda b: self.need().hold(str(b["mac"]), b["mode"], int(b["minutes"]) if b.get("minutes") else None),
                  "/api/rule/add": lambda b: self.need().add(b["spec"]), "/api/rule/confirm": lambda b: self.need().confirm(b["id"]),
                  "/api/rule/toggle": lambda b: self.need().toggle(b["id"], b["on"] is True), "/api/rule/delete": lambda b: self.need().delete(b["id"])}
         guard |= {"/api/group/save": self.group_save, "/api/group/delete": self.group_delete, "/api/group/pause": self.group_pause, "/api/group/extra": self.group_extra,
                   "/api/mode": self.mode_set, "/api/mode/save": self.mode_save, "/api/settings": self.settings_save, "/api/filters": lambda b: self.need() and self.filters.save(b),
-                  "/api/vpn": self.vpn_save, "/api/tailscale": lambda b: self.need() and self.tail.save(b), "/api/countries": self.countries_save, "/api/protection": self.protect.save, "/api/protection/block": self.protect.block, "/api/apps": lambda b: self.ntopng().save(b), "/api/apps/update": lambda b: self.ntopng().update(b), "/api/scan": lambda b: self.scanner().start(b), "/api/scan/stop": lambda b: self.scanner().stop(b), "/api/sites": lambda b: self.need() and self.sites.save(b), "/api/site": lambda b: self.need() and self.filters.choose(b), "/api/watch": lambda b: self.need() and self.lookout.save(b), "/api/list/save": lambda b: self.need() and self.lookout.list_save(b), "/api/list/delete": lambda b: self.need() and self.lookout.list_delete(b), "/api/update": self.update_start, "/api/countries/confirm": self.countries_end, "/api/accept": self.accept, "/api/proposal": self.decide}
+                  "/api/vpn": self.vpn_save, "/api/investigate": self.investigate, "/api/brain": self.claude_save, "/api/tailscale": lambda b: self.need() and self.tail.save(b), "/api/countries": self.countries_save, "/api/protection": self.protect.save, "/api/protection/block": self.protect.block, "/api/apps": lambda b: self.ntopng().save(b), "/api/apps/update": lambda b: self.ntopng().update(b), "/api/scan": lambda b: self.scanner().start(b), "/api/scan/stop": lambda b: self.scanner().stop(b), "/api/sites": lambda b: self.need() and self.sites.save(b), "/api/site": lambda b: self.need() and self.filters.choose(b), "/api/watch": lambda b: self.need() and self.lookout.save(b), "/api/list/save": lambda b: self.need() and self.lookout.list_save(b), "/api/list/delete": lambda b: self.need() and self.lookout.list_delete(b), "/api/update": self.update_start, "/api/countries/confirm": self.countries_end, "/api/accept": self.accept, "/api/proposal": self.decide}
         writes |= guard | {"/api/notify/test": self.notify_test, "/api/habits": self.habits.save, "/api/mute": self.mute, "/api/speed": lambda b: self.speed.start()}
         c = cfg.get("control", {})
         self.control = control.Control(c, self.fw, self.store, self.world, self.audit, self.house) if c.get("enabled") else None
@@ -69,6 +69,10 @@ class Service:
         self.fw_ip = socket.gethostbyname(self.fw.host)
         x = cfg.get("ai", {})
         self.ettore = ettore.Ettore(x, os.environ.get("EZYOPN_AI_KEY", "")) if x.get("enabled") else None
+        x = cfg.get("claude", {})
+        self.claude_ai = detective.Claude(x, secret("EZYOPN_CLAUDE_KEY"), self.store, self.house) if x.get("enabled") else None
+        self.detective = detective.Detective(self, self.claude_ai or self.ettore) if self.claude_ai or self.ettore else None  # le indagini vanno a Claude, se c'e'
+        self.ettore = self.ettore or self.claude_ai  # le domande restano al modello di casa, se c'e'
         a, x = cfg.get("api", {}), cfg.get("access", {})
         self.exposed = a.get("bind", "127.0.0.1") != "127.0.0.1"
         ha = (secret("EZYOPN_HA_TOKEN"), self.ha_read, self.ha_write) if cfg.get("ha", {}).get("enabled") else None
@@ -130,9 +134,19 @@ class Service:
     def caps(self, q):
         c = self.control
         return {"control": bool(c), "control_error": c.error if c and not c.ready else None, "ai": self.ettore.model if self.ettore else None,
-                "ai_cloud": bool(self.ettore and self.ettore.cloud), "nets": c.nets() if c and c.ready else {},
+                "ai_cloud": bool(self.ettore and self.ettore.cloud), "ai_auto": bool(self.ettore and self.ettore.auto), "detective": self.detective.view() if self.detective else None, "nets": c.nets() if c and c.ready else {},
                 "proposals": self.store.one("SELECT COUNT(*) n FROM proposals WHERE state='in attesa' AND ts>?", (time.time() - 86400,))["n"], "update": self.updates.available(), "traffic": bool(self.traffic), "line": bool(self.line),
                 "notify": bool(self.notify.sinks), "nuclei": bool(self.nuclei), "apps": bool(self.apps), "ha": bool(self.cfg.get("ha", {}).get("enabled")), "mcp": bool(self.cfg.get("mcp", {}).get("enabled"))}
+
+    def investigate(self, b):
+        if not self.detective: raise rules.RuleError("Le indagini non sono attive. Nel container esegui: ezyopn --enable-claude")
+        return self.detective.start(b)
+
+    def claude_save(self, b):
+        if not self.claude_ai: raise rules.RuleError("Claude non è attivo. Nel container esegui: ezyopn --enable-claude")
+        self.claude_ai.save(b)
+        self.audit("Impostazioni di Claude cambiate", "app")
+        return self.claude_ai.view()
 
     def rules_page(self, q):
         rs = self.need().list()
@@ -358,8 +372,8 @@ class Service:
             "SELECT dst, port, SUM(n) n FROM blocks WHERE mac=? AND hour>? GROUP BY dst, port ORDER BY n DESC LIMIT 12", (mac, h))}
 
     def alarms(self, q):
-        return [{**r, "about": json.loads(r["about"] or "null")} for r in self.store.rows("SELECT a.*, d.guess, d.ip, d.name, d.custom_name, d.vendor, d.random_mac, d.quarantine, h.mode hold FROM alarms a"
-                               " LEFT JOIN devices d USING(mac) LEFT JOIN holds h USING(mac) ORDER BY a.handled, a.id DESC LIMIT 100")]
+        return [{**r, "about": json.loads(r["about"] or "null")} for r in self.store.rows("SELECT a.*, d.guess, d.ip, d.name, d.custom_name, d.vendor, d.random_mac, d.quarantine, h.mode hold, i.state inquiry FROM alarms a"
+                               " LEFT JOIN devices d USING(mac) LEFT JOIN holds h USING(mac) LEFT JOIN inquiries i ON i.alarm=a.id ORDER BY a.handled, a.id DESC LIMIT 100")]
 
     def mute(self, b):
         """«Non avvisarmi più»: vale per quel tipo di avviso e quel dispositivo."""
@@ -494,7 +508,7 @@ def main():
     ap.add_argument("--set-password", action="store_true", help="imposta la password dell'app e termina")
     ap.add_argument("--setup", action="store_true", help="configurazione guidata")
     extra = {"enable_control": "attiva pausa, blocco e regole", "disable_control": "toglie da OPNsense cio' che EzyOpn ha creato e disattiva le modifiche",
-             "enable_ai": "collega Ettore a Ollama", "enable_cloudflare": "accesso da fuori casa con Cloudflare",
+             "enable_ai": "collega Ettore a Ollama", "enable_claude": "collega Claude, per le indagini sugli avvisi", "disable_claude": "scollega Claude e toglie la sua chiave", "enable_cloudflare": "accesso da fuori casa con Cloudflare",
              "enable_notify": "notifiche sul telefono", "enable_ha": "interruttori per Home Assistant e Alexa", "enable_mcp": "gestione da Claude, con la tua approvazione",
              "enable_fingerbank": "riconosce il tipo dei dispositivi con Fingerbank", "disable_fingerbank": "spegne il riconoscimento e cancella i risultati",
              "enable_nuclei": "controllo dei dispositivi con Nuclei", "disable_nuclei": "toglie Nuclei",

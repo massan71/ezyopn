@@ -135,6 +135,18 @@ Funziona con Ollama sulla tua rete (sul suo computer imposta `OLLAMA_HOST=0.0.0.
 
 Ettore può solo proporre. Ogni proposta passa dagli stessi controlli della procedura guidata e la applichi tu. Può comunque sbagliare, soprattutto con modelli piccoli: leggi sempre il riepilogo.
 
+### Indagini con Claude, facoltative
+
+```bash
+pct exec 105 -- /usr/local/sbin/ezyopn --enable-claude
+```
+
+Aggiunge il pulsante **Indaga** agli avvisi ([schermata](docs/indagine.png)). Claude legge ciò che la rete ha registrato su quel dispositivo, dice se l'avviso è innocuo, da verificare o serio, spiega perché e propone cosa fare. Le proposte di blocco valgono solo per siti e indirizzi presenti nei dati, e le applichi tu.
+
+- **Dati:** ad Anthropic vanno avviso, eventi di protezione, volumi di traffico, IP, produttore e problemi noti del dispositivo. I nomi di persone e dispositivi diventano sigle. MAC, registro dei siti e app usate non partono.
+- **Costo:** serve una chiave API di [platform.claude.com](https://platform.claude.com), a consumo. Stima per indagine, con i prezzi di dicembre 2026: meno di 1 centesimo di dollaro con Haiku 5.5, 5-11 con Sonnet 5.6, 9-22 con Opus 5.6, 18-44 con Fable 5.2. L'app mostra la stima prima e il costo dopo, e si ferma al tetto mensile che scegli.
+- **Quando:** solo se premi il pulsante. Se hai anche Ollama, le domande a Ettore restano a lui. Senza Claude, le indagini le fa Ollama.
+
 ## 7. Le altre funzioni
 
 Usano i permessi già dati per le regole, più questi, facoltativi:
@@ -251,6 +263,7 @@ Dentro il container:
 | `ezyopn --enable-control` | Attiva pausa, blocco e regole |
 | `ezyopn --disable-control` | Toglie da OPNsense ciò che EzyOpn ha creato |
 | `ezyopn --enable-ai` | Collega Ettore a Ollama |
+| `ezyopn --enable-claude` | Indagini sugli avvisi con Claude; `--disable-claude` le toglie |
 | `ezyopn --enable-cloudflare` | Accesso da fuori casa |
 | `ezyopn --enable-nuclei` | Controllo dei dispositivi |
 | `ezyopn --enable-notify` | Notifiche sul telefono |

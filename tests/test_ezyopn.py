@@ -2,7 +2,7 @@ import base64, hashlib, http.client, io, json, os, re, shutil, socket, sqlite3, 
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from datetime import datetime
-from ezyopn import apps, auth, control, dhcp, dns, fingerbank, doctor, ettore, habits, household, line, lookout, mcp, notify, protect, rules, scanner, setup, signs, sites, speed, update, events, filterlog, inventory, traffic, watch
+from ezyopn import apps, auth, control, detective, dhcp, dns, fingerbank, doctor, ettore, habits, household, line, lookout, mcp, notify, protect, rules, scanner, setup, signs, sites, speed, update, events, filterlog, inventory, traffic, watch
 from ezyopn.__main__ import Service
 from ezyopn.store import Store
 from ezyopn.opnsense import Opnsense, OpnError
@@ -482,6 +482,42 @@ class EndToEnd(unittest.TestCase):
             for secret in (self.TV, self.CAM, KEY, TOKEN): self.assertNotIn(secret, sent)
         finally:
             s.stop.set(); th.join(20); o.shutdown(); o.server_close()
+
+    def test_detective(self):
+        D = detective; self.assertAlmostEqual(D.cost("claude-sonnet-5-6", 8000, 3000), .046); self.assertEqual((D.price("claude-opus-9"), D.price("boh")), ((5, 25), (10, 50))); self.assertRaises(ValueError, D.Claude, {"url": "http://altrove.it"}, "k")
+        m = D.Mask([("Telefono di Anna", "dispositivo-3"), ("Anna", "gruppo-1"), ("TV", "dispositivo-4")]); h = m.hide({"a": ["telefono di anna e ANNA, Annalisa, aa:bb:cc:dd:ee:ff"]}); self.assertEqual(h, {"a": ["dispositivo-3 e gruppo-1, Annalisa, (MAC)"]}); self.assertEqual(m.show("Dispositivo-3, dispositivo-9"), "Telefono di Anna, dispositivo-9")
+        asked, answer = [], {}
+        class C(BaseHTTPRequestHandler):
+            def out(s, code, x): raw = json.dumps(x).encode(); s.send_response(code); s.send_header("Content-Length", str(len(raw))); s.end_headers(); s.wfile.write(raw)
+            def do_GET(s): s.out(200, {"data": [{"id": "claude-sonnet-5-6", "display_name": "Claude Sonnet 5.6", "line": "sonnet", "lifecycle": "active"}, {"id": "claude-sonnet-5-5", "line": "sonnet"}, {"id": "claude-haiku-5-5", "line": "haiku"}, {"id": "claude-opus-4", "line": "opus", "lifecycle": "retired"}]})
+            def do_POST(s):
+                asked.append((s.path, dict(s.headers), json.loads(s.rfile.read(int(s.headers["Content-Length"])))))
+                if "code" in answer: return s.out(answer["code"], {"type": "error", "error": {"type": "x", "message": answer.get("why", "")}})
+                s.out(200, {"content": [{"type": "thinking", "thinking": ""}, {"type": "text", "text": json.dumps(answer["text"]) if isinstance(answer["text"], dict) else answer["text"]}], "stop_reason": answer.get("stop", "end_turn"), "usage": {"input_tokens": 9000, "output_tokens": 2000}})
+            def log_message(s, *a): pass
+        srv = HTTPServer(("127.0.0.1", 0), C); threading.Thread(target=srv.serve_forever, daemon=True).start(); K = "c" * 40
+        with unittest.mock.patch.dict(os.environ, {"EZYOPN_CLAUDE_KEY": K}): s, th = self.controlled(claude={"enabled": True, "url": f"http://127.0.0.1:{srv.server_port}", "model": "claude-sonnet-5-6", "limit": 5})
+        try:
+            N, B = s.detective, s.claude_ai; s.rename({"mac": self.CAM, "name": "Camera di Anna"}); s.group_save({"name": "Famiglia Rossi", "macs": [self.CAM], "daily": None, "when": None})
+            s.protect.record("malware", self.CAM, "93.184.216.34", "Contatta un indirizzo segnalato come malevolo", "cattivo.example", about={"ip": "93.184.216.34", "site": "cattivo.example"}); s.alarm("site", self.CAM, "Adulti: ha chiesto segreto.example", about={"list": "adult", "site": "segreto.example"})
+            al = {a["kind"]: a["id"] for a in s.alarms(None)}; get = lambda: N.get({"alarm": al["threat"]}); done = lambda: wait(lambda: get()["state"] != "running" and not N.lock.locked())
+            self.assertRaises(rules.RuleError, N.start, {"alarm": al["site"]}); self.assertIsNone(N.start({"alarm": 999})); self.assertEqual(asked, [])
+            act = lambda k, t="": {"kind": k, "target": t, "reason": "r"}
+            answer["text"] = {"verdict": "serious", "confidence": "high", "summary": "Il dispositivo-%d parla con un server malevolo." % s.store.one("SELECT rowid i FROM devices WHERE mac=?", (self.CAM,))["i"], "why": ["uno"], "checks": [], "actions": [act("block_site", "cattivo.example"), act("block_address", "93.184.216.34"), act("isolate_device", "x")]}
+            s.investigate({"alarm": al["threat"]}); self.assertTrue(done()); r = get(); self.assertEqual((r["state"], r["result"]["verdict"], [(a["kind"], a["target"]) for a in r["result"]["actions"]]), ("done", "serious", [("block_site", "cattivo.example"), ("block_address", "93.184.216.34"), ("isolate_device", "")])); self.assertIn("Camera di Anna", r["result"]["summary"]); self.assertAlmostEqual(r["usd"], .038)
+            path, head, body = asked[0]; sent = json.dumps(body, ensure_ascii=False); self.assertEqual((path, head["Authorization"], body["model"], body["output_config"]["format"]["type"], "temperature" in body), ("/v1/messages", "Bearer " + K, "claude-sonnet-5-6", "json_schema", False)); self.assertIn("cattivo.example", sent)
+            for x in ("Anna", "Rossi", self.CAM, "segreto.example", KEY, SECRET, TOKEN): self.assertNotIn(x, sent)
+            self.assertEqual(self.dnsbl, {}); self.assertIsNone(self.by_name("_bad_mine"))  # propone soltanto
+            # proposte inventate, o verso indirizzi di casa: scartate
+            answer["text"] = {"verdict": "boh", "confidence": "?", "summary": "s", "why": "x", "checks": [1], "actions": [act("block_site", "banca.example"), act("block_site", "attivo.example"), act("block_address", "8.8.8.8"), act("rm", "x")]}; N.start({"alarm": al["threat"]}); self.assertTrue(done()); self.assertEqual((get()["result"]["actions"], get()["result"]["verdict"]), ([], "check"))
+            for k, why in (({"stop": "refusal"}, "preferito"), ({"stop": "max_tokens"}, "incompleta"), ({"code": 401}, "chiave"), ({"code": 400, "why": "Your credit balance is too low"}, "credito"), ({"text": "non json"}, "leggibile")):
+                old = dict(answer); answer.update(k); N.start({"alarm": al["threat"]}); self.assertTrue(done()); self.assertIn(why, get()["error"]); answer.clear(); answer.update(old)
+            # modelli, tetto di spesa, e niente chiamate da solo
+            v = B.view(); self.assertEqual([x["id"] for x in v["models"]], ["claude-haiku-5-5", "claude-sonnet-5-6"]); self.assertEqual(v["spent"]["n"], 5); s.claude_save({"model": "claude-haiku-5-5"}); self.assertEqual(B.model, "claude-haiku-5-5"); self.assertRaises(rules.RuleError, s.claude_save, {"model": "altro"}); self.assertRaises(rules.RuleError, s.claude_save, {"limit": 0})
+            s.store.set_meta("claude_spent", {**B.spent(), "usd": 4.999}); n = len(asked); N.start({"alarm": al["threat"]}); self.assertTrue(done()); self.assertIn("tetto", get()["error"]); s.watch.morning(force=True); self.assertEqual(len(asked), n)
+            s.claude_save({"limit": 10}); answer["text"] = '{"reply":"Va bene","proposal":"none"}'; self.assertEqual(s.ask({"turns": [{"role": "user", "content": "Come sta Camera di Anna?"}]})["reply"], "Va bene"); self.assertNotIn("Anna", json.dumps(asked[-1][2]))
+        finally:
+            s.stop.set(); th.join(20); srv.shutdown(); srv.server_close()
 
     def test_remote_changes_ask_password(self):
         auth.write_password(self.d + "/pw", "password-di-prova")

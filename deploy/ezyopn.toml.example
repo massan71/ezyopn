@@ -50,6 +50,11 @@ enabled = false
 url = "http://192.168.1.50:11434"  # il tuo Ollama, oppure https://ollama.com
 model = ""
 
+[claude]                       # indagini sugli avvisi: attiva con "ezyopn --enable-claude"
+enabled = false
+model = ""
+limit = 5                      # dollari al mese
+
 [line]                         # qualita' della linea: prova un collegamento ogni 30 secondi
 enabled = true
 hosts = ["1.1.1.1", "8.8.8.8"]

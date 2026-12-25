@@ -41,6 +41,8 @@ class AiError(Exception):
 
 
 class Ettore:
+    auto = True  # puo' scrivere da solo il riepilogo del mattino
+
     def __init__(self, cfg, key=""):
         u = urlsplit(cfg["url"])
         if u.scheme not in ("http", "https") or not u.hostname: raise ValueError("ai.url non valido")
@@ -74,13 +76,15 @@ class Ettore:
         msgs = [{"role": "assistant" if t.get("role") == "assistant" else "user", "content": str(t.get("content", ""))[:2000]} for t in turns]
         if msgs[-1]["role"] != "user" or not msgs[-1]["content"].strip(): raise AiError("Scrivi una domanda.")
         ids = {d["id"]: d.pop("mac") for d in data["dispositivi"]}
-        body = {"model": self.model, "stream": False, "options": {"temperature": 0, "num_ctx": 16384},
-                "messages": [{"role": "system", "content": SYSTEM + json.dumps(data, ensure_ascii=False)}, *msgs]}
-        if not self.cloud: body["format"] = SCHEMA
         if not self.lock.acquire(blocking=False): raise AiError("Ettore sta già rispondendo a un'altra domanda.")
-        try: text = str((self.call("POST", "/api/chat", body).get("message") or {}).get("content", ""))
+        try: text = self.say(SYSTEM + json.dumps(data, ensure_ascii=False), msgs, None if self.cloud else SCHEMA)
         finally: self.lock.release()
         return self.read(text, ids, w)
+
+    def say(self, system, msgs, schema=None):
+        body = {"model": self.model, "stream": False, "options": {"temperature": 0, "num_ctx": 16384}, "messages": [{"role": "system", "content": system}, *msgs]}
+        if schema and not self.cloud: body["format"] = schema
+        return str((self.call("POST", "/api/chat", body).get("message") or {}).get("content", ""))
 
     def brief(self, facts):
         """Due o tre frasi sui fatti gia' calcolati. I numeri restano visibili sotto, nell'app."""

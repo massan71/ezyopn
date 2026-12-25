@@ -147,7 +147,7 @@ const pages = {
           caps.control && !x.hold ? act("Blocca", "stop", async () => { await hold(x.mac, "block"); await api("/api/alarm", { id: x.id }); show(); }) : null,
           act(caps.control && !x.hold ? "È normale" : "Segna come visto", "", async () => { await api("/api/alarm", { id: x.id }); show(); })),
         x.mute && !x.handled ? act(x.kind === "site" ? "Non avvisarmi più per questo dispositivo" : "Non avvisarmi più di questo", "", async () => { await api("/api/mute", { id: x.id }); show(); }) : null,
-        caps.ai && !x.handled && x.kind !== "site" ? el("button", { onclick: () => askEttore(`Spiegami questo allarme e cosa conviene fare: ${x.mac ? name(x) + ", IP " + (x.ip || "sconosciuto") + ". " : ""}${x.message}.`) }, "Chiedi a Ettore") : null))
+        investigateButton(x)))
         : [el("div", { class: "card" }, "Nessun allarme. Ti avviso qui di dispositivi nuovi, comportamenti insoliti e interruzioni.")])];
   },
   async rules() {
@@ -307,7 +307,7 @@ function fail(x, where) {
   view.prepend(el("div", { class: "warn net", role: "alert" }, x.message));
 }
 // Pagine senza una voce propria nel menu, e la voce sotto cui stanno.
-const UNDER = { device: "devices", scan: "devices", rule: "rules", habits: "alarms", watch: "alarms", list: "alarms", group: "people", mode: "modes", proposals: "claude", update: "settings" };
+const UNDER = { inquiry: "alarms", device: "devices", scan: "devices", rule: "rules", habits: "alarms", watch: "alarms", list: "alarms", group: "people", mode: "modes", proposals: "claude", update: "settings" };
 async function show(jump) {
   const mine = ++run, [page, arg] = (location.hash.slice(1) || "home").split("/"), draw = pages[page] || pages.home;
   try {

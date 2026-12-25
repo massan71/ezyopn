@@ -117,7 +117,7 @@ class Watch(threading.Thread):
         late = (now.hour * 60 + now.minute) - (int(at[:2]) * 60 + int(at[3:])) if at else -1
         if not force and (not 0 <= late < 240 or self.store.one("SELECT 1 FROM briefs WHERE day=?", (day,))): return  # se il container era spento, vale per quattro ore
         facts, text = self.facts(), ""
-        if self.svc.ettore:
+        if self.svc.ettore and self.svc.ettore.auto:
             try: text = self.svc.ettore.brief(facts)
             except ettore.AiError as e: log.info("riepilogo senza Ettore: %s", e)
         self.store.write("INSERT INTO briefs VALUES(?,?,?,?) ON CONFLICT DO UPDATE SET ts=excluded.ts, text=excluded.text, facts=excluded.facts", (day, time.time(), text, json.dumps(facts, ensure_ascii=False)))
