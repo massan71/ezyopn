@@ -25,7 +25,7 @@ Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsen
 **Vedere**
 
 - **Dispositivi e traffico:** chi è in rete, quanti dati scambia ogni ora e verso dove, con i grafici della velocità in uso e del traffico per dispositivo.
-- **Allarmi:** dispositivi nuovi, una telecamera che invia molto più del solito, blocchi insoliti, interruzioni ([schermata](docs/allarmi.png)).
+- **Allarmi:** dispositivi nuovi, una telecamera che invia molto più del solito, posti mai visti, orari insoliti, contatti a intervalli regolari, DNS esterni, porte aperte, limite dati, interruzioni ([schermata](docs/allarmi.png)).
 - **Linea Internet:** ritardo, perdite, storico delle interruzioni e prova di velocità ([schermata](docs/linea.png)).
 - **Sicurezza:** porte aperte da Internet, dispositivi esposti, aggiornamenti di OPNsense ([schermata](docs/sicurezza.png)).
 
@@ -251,7 +251,7 @@ curl -k -H "Authorization: Bearer $EZYOPN_APP_TOKEN" https://127.0.0.1:8787/api/
 ## Limiti
 
 - Blocchi e traffico si contano da quando il servizio è attivo e si conservano circa una settimana.
-- Gli allarmi sui comportamenti insoliti iniziano dopo tre giorni di dati.
+- Gli allarmi su invii e blocchi insoliti iniziano dopo tre giorni di dati, quelli sulle abitudini dopo una settimana.
 - I dispositivi solo IPv6 non compaiono.
 - I telefoni con MAC casuale possono apparire come nuovi; il campo `random_mac` li segnala.
 

@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from .inventory import clean
 from .rules import TIME, RuleError, in_window
 
-KINDS = ("new_device", "blocks", "upload", "line", "firewall", "brief", "proposal", "threat")
+KINDS = ("new_device", "blocks", "upload", "line", "firewall", "brief", "proposal", "threat", "strange", "offline", "plan", "port")
 # gli stessi codici accettati da OPNsense
 COUNTRIES = (
     "AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD "
@@ -19,7 +19,7 @@ HOME = "IT"  # mai bloccabile
 MODES = {"night": {"name": "Notte", "groups": [], "rules": [], "newcomers": "usual", "when": None},
          "guests": {"name": "Ospiti", "groups": [], "rules": [], "newcomers": "allow", "when": None},
          "away": {"name": "Vacanza", "groups": [], "rules": [], "newcomers": "quarantine", "when": None}}
-DEFAULTS = {"quarantine": False, "brief": "", "notify": list(KINDS), "vpn": {"gateway": "", "macs": []}, "filters": {}, "geo": {"on": [], "free": []}, "geo_trial": None, "protect": {}, "modes": MODES,
+DEFAULTS = {"quarantine": False, "brief": "", "notify": list(KINDS), "vpn": {"gateway": "", "macs": []}, "filters": {}, "geo": {"on": [], "free": []}, "geo_trial": None, "protect": {}, "habits": {}, "mute": [], "modes": MODES,
             "mode": None, "mode_until": None, "mode_skip": None}
 
 

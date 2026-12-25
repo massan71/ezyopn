@@ -1,7 +1,7 @@
 import argparse, getpass, hashlib, json, logging, os, queue, signal, socket, ssl, sys, threading, time, tomllib
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from . import api, auth, control, dns, ettore, events, filterlog, household, inventory, line, mcp, notify, protect, rules, speed, traffic, update, watch
+from . import api, auth, control, dns, ettore, events, filterlog, habits, household, inventory, line, mcp, notify, protect, rules, speed, traffic, update, watch
 from .opnsense import Opnsense, OpnError
 from .siem import Sender
 from .store import Store
@@ -41,21 +41,21 @@ class Service:
         self.line = line.Line(x, self.store, self.stop, self.line_changed) if x.get("enabled", True) else None
         self.traffic = traffic.Traffic(self) if cfg.get("traffic", {}).get("enabled", True) else None
         self.updates = update.Updates()
-        self.protect = protect.Protect(self)
+        self.protect, self.habits = protect.Protect(self), habits.Habits(self)
         self.watch, self.speed = watch.Watch(self), speed.Speed(self.store, self.stop)
         reads = {"/api/status": lambda q: self.status(), "/api/home": self.home, "/api/devices": self.devices,
                  "/api/device": self.device, "/api/alarms": self.alarms}
         writes = {"/api/alarm": self.handle_alarm, "/api/device": self.rename, "/api/rule/preview": self.preview, "/api/ask": self.ask}
         reads |= {"/api/caps": self.caps, "/api/rules": self.rules_page, "/api/people": self.people, "/api/settings": self.settings, "/api/filters": lambda q: self.filters.view() if self.filters else self.need(),
                   "/api/traffic": lambda q: self.traffic.day(q.get("mac")) if self.traffic else None, "/api/line": lambda q: {**(self.line.view() if self.line else {"off": True}), "test": self.speed.view()},
-                  "/api/security": lambda q: self.watch.security(), "/api/vpn": self.vpn, "/api/countries": self.countries, "/api/protection": lambda q: self.need() and self.protect.view(), "/api/update": lambda q: self.updates.view(q.get("now") == "1"), "/api/proposals": self.proposals}
+                  "/api/security": lambda q: self.watch.security(), "/api/vpn": self.vpn, "/api/countries": self.countries, "/api/habits": lambda q: self.habits.view(), "/api/protection": lambda q: self.need() and self.protect.view(), "/api/update": lambda q: self.updates.view(q.get("now") == "1"), "/api/proposals": self.proposals}
         guard = {"/api/hold": lambda b: self.need().hold(str(b["mac"]), b["mode"], int(b["minutes"]) if b.get("minutes") else None),
                  "/api/rule/add": lambda b: self.need().add(b["spec"]), "/api/rule/confirm": lambda b: self.need().confirm(b["id"]),
                  "/api/rule/toggle": lambda b: self.need().toggle(b["id"], b["on"] is True), "/api/rule/delete": lambda b: self.need().delete(b["id"])}
         guard |= {"/api/group/save": self.group_save, "/api/group/delete": self.group_delete, "/api/group/pause": self.group_pause, "/api/group/extra": self.group_extra,
                   "/api/mode": self.mode_set, "/api/mode/save": self.mode_save, "/api/settings": self.settings_save, "/api/filters": lambda b: self.need() and self.filters.save(b),
                   "/api/vpn": self.vpn_save, "/api/countries": self.countries_save, "/api/protection": self.protect.save, "/api/update": self.update_start, "/api/countries/confirm": self.countries_end, "/api/accept": self.accept, "/api/proposal": self.decide}
-        writes |= guard | {"/api/notify/test": self.notify_test, "/api/speed": lambda b: self.speed.start()}
+        writes |= guard | {"/api/notify/test": self.notify_test, "/api/habits": self.habits.save, "/api/mute": self.mute, "/api/speed": lambda b: self.speed.start()}
         c = cfg.get("control", {})
         self.control = control.Control(c, self.fw, self.store, self.world, self.audit, self.house) if c.get("enabled") else None
         self.filters = dns.Filters(self.fw, self.store, self.house, self.control, self.audit, self.stop) if self.control else None
@@ -95,13 +95,13 @@ class Service:
             me = self.by_ip.get(s.getsockname()[0], {})
         return rules.World(self.store.rows("SELECT * FROM devices"), self.control.nets() if self.control and self.control.ready else {}, self.fw_ip, me.get("mac", ""), me.get("interface", ""), v6=self.v6)
 
-    def alarm(self, kind, mac, text, page=None):
+    def alarm(self, kind, mac, text, page=None, mute=""):
         """Allarme nell'app, evento al SIEM e avviso sul telefono."""
-        self.store.insert("INSERT INTO alarms(ts,kind,mac,message) VALUES(?,?,?,?)", (time.time(), kind, mac or "", text))
+        self.store.insert("INSERT INTO alarms(ts,kind,mac,message,mute) VALUES(?,?,?,?,?)", (time.time(), kind, mac or "", text, mute))
         d = self.store.one("SELECT * FROM devices WHERE mac=?", (mac,)) if mac else None
         who = d and (d["custom_name"] or d["name"] or d["vendor"] or d["ip"])
         if self.siem_on and kind != "new_device": self.store.push([events.alarm(kind, f"{who}: {text}" if who else text, d and {**d, "name": who}, self.name)])
-        if kind != "line": self.notify.push(kind, {"new_device": "Nuovo dispositivo", "blocks": "Attività insolita", "upload": "Attività insolita", "firewall": "Firewall", "threat": "Protezione"}.get(kind, "EzyOpn"),
+        if kind != "line": self.notify.push(kind, {"new_device": "Nuovo dispositivo", "blocks": "Attività insolita", "upload": "Attività insolita", "firewall": "Firewall", "threat": "Protezione", "strange": "Attività insolita", "offline": "Dispositivo", "plan": "Limite dati", "port": "Attenzione al firewall"}.get(kind, "EzyOpn"),
                                             text if kind == "new_device" or not who else f"{who}. {text}", page or "alarms")
 
     def line_changed(self, down, start, stop):
@@ -344,6 +344,14 @@ class Service:
     def alarms(self, q):
         return self.store.rows("SELECT a.*, d.ip, d.name, d.custom_name, d.vendor, d.random_mac, d.quarantine, h.mode hold FROM alarms a"
                                " LEFT JOIN devices d USING(mac) LEFT JOIN holds h USING(mac) ORDER BY a.handled, a.id DESC LIMIT 100")
+
+    def mute(self, b):
+        """«Non avvisarmi più»: vale per quel tipo di avviso e quel dispositivo."""
+        a = self.store.one("SELECT * FROM alarms WHERE id=?", (int(b["id"]),))
+        if not a or not a["mute"]: return None
+        self.house.change(mute=sorted({*self.house.settings()["mute"], a["mute"]}))
+        self.store.write("UPDATE alarms SET handled=1 WHERE mute=?", (a["mute"],))
+        return {"ok": True}
 
     def handle_alarm(self, b):
         return {"ok": True} if self.store.write("UPDATE alarms SET handled=1 WHERE id=?", (int(b["id"]),)) else None

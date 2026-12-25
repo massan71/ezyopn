@@ -31,6 +31,7 @@ class Traffic(threading.Thread):
             if not dev or not outside(there): continue
             # il primo valore e' il verso di chi ha aperto il collegamento
             self.svc.protect.contact(dev["mac"], there)
+            if r.get("direction") == "in": self.svc.habits.see(dev["mac"], there, int(r["dst_port"]) if str(r.get("dst_port")).isdigit() else 0, r["id"], r.get("age", ""))
             up, down = (int(b[0]), int(b[1])) if r.get("direction") == "in" else (int(b[1]), int(b[0]))
             key = (r["id"], r.get("iface"))
             now[key] = (up, down)
@@ -58,6 +59,7 @@ class Traffic(threading.Thread):
         first = self.last is None
         sums, total = self.measure(self.svc.fw.states()), {}
         self.save(sums)
+        self.svc.habits.flush(sums)
         if not first:  # bit al secondo di tutta la casa verso Internet
             self.store.write("INSERT OR REPLACE INTO rate VALUES(?,?,?)", (int(time.time()), *(int(sum(v[k] for v in sums.values()) * 8 / max(secs, 1)) for k in (0, 1))))
             self.store.write("DELETE FROM rate WHERE ts<?", (int(time.time()) - 25 * 3600,))

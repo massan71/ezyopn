@@ -280,6 +280,20 @@ Object.assign(pages, {
       el("details", { class: "card" }, el("summary", {}, el("b", {}, "Dispositivi esclusi" + (p.free.length ? `, ${p.free.length}` : ""))), el("div", { class: "mute" }, "Per esempio un computer con cui fai prove di sicurezza. Gli indirizzi pericolosi restano bloccati anche per loro."), await devicePicks(p.free, v => p.free = v), act("Salva", "", async () => { await api("/api/protection", { free: p.free }); show(); }, say)),
       el("div", { class: "mute" }, "Non vede cosa succede tra due dispositivi della stessa rete, né dentro il traffico cifrato. Contro il ransomware servono anche copie dei dati staccate dalla rete e computer aggiornati.")];
   },
+  async habits() {
+    const h = await api("/api/habits"), say = saying();
+    const save = async b => { try { await api("/api/habits", b); await show(); } catch (x) { fail(x, say); } };
+    const row = (k, title, about) => el("div", { class: "row" }, el("div", {}, el("b", {}, title), el("small", {}, about)), el("button", { type: "button", role: "switch", class: "switch", "aria-checked": String(h[k]), "aria-label": title, onclick: () => save({ [k]: !h[k] }) }));
+    const gb = el("input", { id: "gb", type: "number", inputmode: "numeric", min: 0, max: 1000000, value: h.plan || "", placeholder: "Nessun limite" });
+    return [back("Allarmi", "#alarms"), el("h1", {}, "Scegli gli allarmi"), say,
+      h.learning && (h.place || h.beacon || h.night) ? el("div", { class: "card pale" }, `Sto imparando le abitudini: gli avvisi partono tra ${h.learning === 1 ? "un giorno" : h.learning + " giorni"}.`) : null,
+      el("div", { class: "card list" }, row("place", "Posto mai visto", "Un apparecchio che parla con pochi server ne contatta uno nuovo"), row("night", "Orario insolito", "Usa Internet a un'ora in cui non lo fa mai"),
+        row("beacon", "Contatti a intervalli regolari", "Chiama lo stesso indirizzo nuovo come un orologio, tipico dei malware"), row("dns", "DNS esterno", "Usa un altro DNS e può aggirare i filtri"), row("port", "Nuova porta aperta", "Qualcuno ha aperto un accesso da Internet nel firewall")),
+      el("div", { class: "card" }, el("b", {}, "Limite dati del mese"), el("div", { class: "mute" }, `Finora ${size(h.used)}` + (h.since ? `, contati dal ${h.since.split("-").reverse().slice(0, 2).join("/")}` : "") + ". Avviso all'80% e al 100%."), el("label", { for: "gb" }, "Gigabyte"), gb, act("Salva limite", "", () => save({ plan: Number(gb.value) || 0 }), say)),
+      el("details", { class: "card" }, el("summary", {}, el("b", {}, "Avvisami se si scollegano" + (h.offline.length ? `: ${h.offline.length}` : ""))), el("div", { class: "mute" }, "Per esempio l'allarme, un NAS o una telecamera. Dopo circa dieci minuti, e quando tornano."), await devicePicks(h.offline, v => h.offline = v), act("Salva", "", () => save({ offline: h.offline }), say)),
+      el("div", { class: "card" }, el("b", {}, "Sempre accesi"), el("div", { class: "mute" }, "Dispositivi nuovi, invio di dati insolito, molti blocchi, interruzioni di Internet. In Impostazioni scegli quali ti arrivano sul telefono."), h.muted ? act(`Riattiva ${h.muted === 1 ? "l'avviso silenziato" : `i ${h.muted} avvisi silenziati`}`, "", () => save({ unmute: true }), say) : null),
+      el("div", { class: "mute" }, "Ogni avviso arriva al massimo una volta al giorno per dispositivo. Computer e telefoni cambiano di continuo: «Posto mai visto» li ignora.")];
+  },
   async proposals() {
     const [p] = await Promise.all([api("/api/proposals"), getCaps()]), open = p.filter(x => x.state === "in attesa"), old = p.filter(x => x.state !== "in attesa"), say = saying();
     const go = (x, ok) => async () => { const r = await api("/api/proposal", { id: x.id, ok }); if (ok && r.kind === "rule") location.hash = "rules"; else await show(); };
@@ -320,7 +334,7 @@ Object.assign(pages, {
   async settings() {
     const [s] = await Promise.all([api("/api/settings"), getCaps()]), say = saying();
     const save = async b => { try { await api("/api/settings", b); show(); } catch (x) { fail(x, say); } };
-    const kinds = { new_device: "Dispositivo nuovo", blocks: "Molti blocchi insoliti", upload: "Invio di dati insolito", line: "Interruzioni di Internet", firewall: "OPNsense non risponde", brief: "Riepilogo del mattino", proposal: "Proposte di Claude", threat: "Protezione: malware, attacchi, scansioni" };
+    const kinds = { new_device: "Dispositivo nuovo", blocks: "Molti blocchi insoliti", upload: "Invio di dati insolito", line: "Interruzioni di Internet", firewall: "OPNsense non risponde", brief: "Riepilogo del mattino", proposal: "Proposte di Claude", threat: "Protezione: malware, attacchi, scansioni", strange: "Abitudini insolite", offline: "Dispositivi spariti o tornati", plan: "Limite dati del mese", port: "Nuove porte aperte" };
     const sw = (on, label, fn) => el("button", { type: "button", role: "switch", class: "switch", "aria-checked": String(on), "aria-label": label, onclick: fn }), ntfy = s.sinks.ntfy;
     return [back("Home", "#home"), el("h1", {}, "Impostazioni"), say,
       el("div", { class: "card list" }, el("div", { class: "row" }, el("div", {}, el("b", {}, "Quarantena"), el("small", {}, "Un dispositivo nuovo resta senza Internet finché non lo accetti. Può passare qualche decina di secondi prima che sia isolato.")), sw(s.quarantine, "Quarantena", () => save({ quarantine: !s.quarantine })))),

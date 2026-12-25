@@ -2,7 +2,7 @@ import base64, hashlib, http.client, io, json, os, re, shutil, socket, sqlite3, 
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from datetime import datetime
-from ezyopn import auth, control, dns, doctor, ettore, household, line, mcp, notify, protect, rules, setup, speed, update, events, filterlog, inventory, traffic, watch
+from ezyopn import auth, control, dns, doctor, ettore, habits, household, line, mcp, notify, protect, rules, setup, speed, update, events, filterlog, inventory, traffic, watch
 from ezyopn.__main__ import Service
 from ezyopn.store import Store
 from ezyopn.opnsense import Opnsense, OpnError
@@ -657,9 +657,45 @@ class EndToEnd(unittest.TestCase):
             # gia' acceso dalla persona: non si tocca
             self.ids = {"enabled": "1", "mode": "netmap", "interfaces": "wan"}; n = len([1 for p, _ in self.posts if "/ids/settings" in p]); P.save({"ids": True}); self.assertTrue(wait(lambda: s.store.meta("ids_ready"))); P.save({"ids": False}); self.assertTrue(wait(lambda: not s.store.meta("ids_ready")))
             self.assertEqual((self.ids["mode"], len([1 for p, _ in self.posts if "/ids/settings" in p])), ("netmap", n))
-            self.assertIn("threat", s.house.settings()["notify"]); s.house.change(notify=["line"]); self.assertEqual(s.house.settings()["notify"], ["line", "threat"]); s.house.save_settings({"notify": ["line"]}); self.assertEqual(s.house.settings()["notify"], ["line"])
+            self.assertIn("threat", s.house.settings()["notify"]); s.house.change(notify=["line"]); self.assertEqual(s.house.settings()["notify"], ["line", *household.KINDS[7:]]); s.house.save_settings({"notify": ["line"]}); self.assertEqual(s.house.settings()["notify"], ["line"])
         finally:
             s.stop.set(); P.wake.set(); th.join(20)
+
+    def test_habits(self):
+        s, th = self.controlled(); H = s.habits; now = time.time(); day = 86400
+        try:
+            msgs = lambda k: [a["message"] for a in s.alarms(None) if a["kind"] == k and not a["handled"]]
+            H._name = lambda ip: ip
+            H.save({k: True for k in ("place", "night", "beacon", "dns", "port")})
+            # il primo giorno impara e tace
+            H.see(self.CAM, "151.101.1.1", 443); H.flush({(self.CAM, "151.101.1.1"): [900, 100]}); self.assertEqual((msgs("strange"), H.view()["learning"]), ([], 7))
+            s.store.set_meta("habits_since", now - 9 * day); s.store.write("UPDATE habits SET first=?", (now - 9 * day,))
+            H.see(self.CAM, "151.101.77.7", 443); H.flush({}); self.assertEqual(msgs("strange"), [])  # stessa rete di sempre
+            H.see(self.CAM, "8.6.0.1", 443); H.flush({}); H.see(self.CAM, "9.6.0.1", 443); H.flush({}); self.assertEqual(len(msgs("strange")), 1); self.assertIn("8.6.0.1", msgs("strange")[0])  # uno al giorno
+            for i in range(60): s.store.write("INSERT INTO habits VALUES(?,?,?,?)", (self.TV, f"n{i}", now - 9 * day, now))
+            H.see(self.TV, "8.6.0.1", 443); H.flush({}); self.assertEqual(len(msgs("strange")), 1)  # un computer: le novita' sono normali
+            # regolari verso un posto nuovo si', verso quello di sempre no
+            for i in range(20):
+                for dst in ("8.6.0.1", "151.101.1.1"): H.see(self.CAM, dst, 443, f"{dst}{i}", "%02d:%02d:%02d" % (0, 20 - i, i % 2))
+            H.beacon(); self.assertEqual([m for m in msgs("strange") if "8.6.0.1 ogni 60 secondi" in m].__len__(), 1); self.assertFalse([m for m in msgs("strange") if "151.101.1.1 ogni" in m])
+            self.assertIsNone(habits.regular([1, 5, 90, 91, 200, 260, 300, 500, 505, 700, 1000, 1001, 1500])); self.assertIsNone(habits.regular([1, 2, 3]))
+            # DNS esterno, e "non avvisarmi piu'"
+            H.see(self.TV, "8.8.8.8", 53); H.flush({}); a = next(x for x in s.alarms(None) if "DNS esterno" in x["message"]); s.mute({"id": a["id"]}); s.store.set_meta("told", {})
+            H.see(self.TV, "8.8.8.8", 53); H.flush({}); self.assertFalse([m for m in msgs("strange") if "DNS" in m]); self.assertEqual(H.view()["muted"], 1); H.save({"unmute": True}); self.assertEqual(H.view()["muted"], 0)
+            # orario insolito
+            h = int(now // 3600); s.store.write("DELETE FROM usage")
+            for d in range(1, 8): s.store.write("INSERT INTO usage VALUES(?,?,?,?,0)", (h - 24 * d + 8, self.TV, "", 50_000_000))
+            s.store.write("INSERT INTO usage VALUES(?,?,?,?,0)", (h, self.TV, "", 40_000_000)); H.night(h); self.assertIn("ora insolita", " ".join(msgs("strange")))
+            # porte: quelle di adesso no, le nuove si'
+            self.forwards = [{"uuid": "a", "disabled": "0", "destination.port": "443", "target": "192.168.1.5"}]; H.ports(); self.assertEqual(msgs("port"), [])
+            self.forwards.append({"uuid": "b", "disabled": "0", "destination.port": "3389", "target": "192.168.1.6"}); H.ports(); H.ports(); self.assertEqual(len(msgs("port")), 1); self.assertIn("3389", msgs("port")[0])
+            # limite del mese: 80 e 100, una volta ciascuno
+            H.save({"plan": 10, "offline": [self.TV]}); s.store.write("DELETE FROM daily"); H.flush({(self.TV, "x"): [int(8.5e9), 0]}); H.plan(); H.plan(); self.assertEqual(len(msgs("plan")), 1); H.flush({(self.TV, "x"): [0, int(2e9)]}); H.plan(); H.plan(); self.assertEqual(len(msgs("plan")), 2)
+            # scollegato e tornato
+            s.store.write("UPDATE devices SET online=0, last_seen=? WHERE mac=?", (now - 900, self.TV)); H.offline(); H.offline(); self.assertEqual(len(msgs("offline")), 1); s.store.write("UPDATE devices SET online=1 WHERE mac=?", (self.TV,)); H.offline(); H.offline(); self.assertEqual(len(msgs("offline")), 2)
+            H.clean()
+        finally:
+            s.stop.set(); th.join(20)
 
     def test_countries(self):
         s, th = self.controlled()

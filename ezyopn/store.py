@@ -16,6 +16,8 @@ CREATE TABLE IF NOT EXISTS usage(hour INTEGER, mac TEXT, dst TEXT, down INTEGER,
 CREATE TABLE IF NOT EXISTS rate(ts INTEGER PRIMARY KEY, down INTEGER, up INTEGER);
 CREATE TABLE IF NOT EXISTS geo(hour INTEGER, mac TEXT, dst TEXT, n INTEGER, PRIMARY KEY(hour, mac, dst)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS threats(hour INTEGER, cat TEXT, mac TEXT, text TEXT, other TEXT, detail TEXT, n INTEGER, ts REAL, PRIMARY KEY(hour, cat, mac, text, other, detail)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS habits(mac TEXT, net TEXT, first REAL, last REAL, PRIMARY KEY(mac, net)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS daily(day TEXT, mac TEXT, down INTEGER, up INTEGER, PRIMARY KEY(day, mac)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS active(day TEXT, who TEXT, secs INTEGER, PRIMARY KEY(day, who)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS groups(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, daily INTEGER, sched TEXT, pause_until REAL, extra_until REAL);
 CREATE TABLE IF NOT EXISTS members(gid INTEGER, mac TEXT, PRIMARY KEY(gid, mac)) WITHOUT ROWID;
@@ -33,7 +35,7 @@ class Store:
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(SCHEMA)
-        for table, col, kind in (("alarms", "handled", "INTEGER DEFAULT 0"), ("devices", "custom_name", "TEXT DEFAULT ''"), ("sessions", "fresh", "REAL DEFAULT 0"),
+        for table, col, kind in (("alarms", "handled", "INTEGER DEFAULT 0"), ("alarms", "mute", "TEXT DEFAULT ''"), ("devices", "custom_name", "TEXT DEFAULT ''"), ("sessions", "fresh", "REAL DEFAULT 0"),
                                  ("devices", "quarantine", "INTEGER DEFAULT 0"), ("rules", "last_hit", "REAL"), ("geo", "country", "TEXT DEFAULT ''")):
             if col not in {r[1] for r in self.db.execute(f"PRAGMA table_info({table})")}:  # aggiorna i dati della 0.1
                 self.db.execute(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")

@@ -140,7 +140,7 @@ const pages = {
   },
   async alarms() {
     const [a] = await Promise.all([api("/api/alarms"), getCaps()]), open = a.filter(x => !x.handled).length;
-    return [el("div", { class: "head" }, el("div", {}, el("h1", {}, "Allarmi"), el("div", { class: "mute" }, open ? open + " da vedere" : "Tutto visto"))),
+    return [el("div", { class: "head" }, el("div", {}, el("h1", {}, "Allarmi"), el("div", { class: "mute" }, open ? open + " da vedere" : "Tutto visto")), el("a", { class: "btn main", href: "#habits" }, "Scegli")),
       ...(a.length ? a.map(x => el("div", { class: "card" + (x.handled ? " done" : "") },
         el("div", {}, el("div", { class: "mute" }, when(x.ts)), x.mac ? el("a", { class: "name", href: "#device/" + encodeURIComponent(x.mac) }, name(x)) : null,
           el("div", { class: x.mac ? "mute" : "name" }, x.kind === "new_device" ? (x.quarantine ? "Nuovo dispositivo, in quarantena" : "Nuovo dispositivo in rete") + (x.ip ? ", " + x.ip : "") + (x.random_mac ? ", MAC casuale" : "") : x.message)),
@@ -148,6 +148,7 @@ const pages = {
           : !x.mac ? act("Segna come visto", "", async () => { await api("/api/alarm", { id: x.id }); show(); }) : el("div", { class: caps.control && !x.hold ? "two" : "" },
           caps.control && !x.hold ? act("Blocca", "stop", async () => { await hold(x.mac, "block"); await api("/api/alarm", { id: x.id }); show(); }) : null,
           act(caps.control && !x.hold ? "È normale" : "Segna come visto", "", async () => { await api("/api/alarm", { id: x.id }); show(); })),
+        x.mute && !x.handled ? act("Non avvisarmi più di questo", "", async () => { await api("/api/mute", { id: x.id }); show(); }) : null,
         caps.ai && !x.handled ? el("button", { onclick: () => askEttore(`Spiegami questo allarme e cosa conviene fare: ${x.mac ? name(x) + ", IP " + (x.ip || "sconosciuto") + ". " : ""}${x.message}.`) }, "Chiedi a Ettore") : null))
         : [el("div", { class: "card" }, "Nessun allarme. Ti avviso qui di dispositivi nuovi, comportamenti insoliti e interruzioni.")])];
   },
@@ -314,12 +315,12 @@ async function show(jump) {
     if (mine !== run) return;
     view.replaceChildren(...kids.filter(Boolean));
     nav.hidden = false;
-    const here = "#" + (page === "device" ? "devices" : page === "rule" ? "rules" : ["devices", "rules", "alarms", "ettore"].includes(page) ? page : "home");
+    const here = "#" + (page === "device" ? "devices" : page === "rule" ? "rules" : page === "habits" ? "alarms" : ["devices", "rules", "alarms", "ettore"].includes(page) ? page : "home");
     for (const a of nav.children) a.hash === here ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
     if (jump) scrollTo(0, 0);
   } catch (x) { if (mine === run) fail(x); }
 }
 addEventListener("hashchange", () => show(true));
-const refresh = () => { if (!document.hidden && !nav.hidden && !/^#(rule$|ettore|group|mode\/|vpn|countries|update|protection)/.test(location.hash) && !document.querySelector("dialog, button:disabled, details[open]") && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName)) show(); };
+const refresh = () => { if (!document.hidden && !nav.hidden && !/^#(rule$|ettore|group|mode\/|vpn|countries|update|protection|habits)/.test(location.hash) && !document.querySelector("dialog, button:disabled, details[open]") && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName)) show(); };
 setInterval(refresh, 30000);
 document.addEventListener("visibilitychange", refresh);
