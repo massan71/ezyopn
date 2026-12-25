@@ -53,8 +53,12 @@ class Traffic(threading.Thread):
                 self.store.db.execute("INSERT INTO usage VALUES(?,?,?,?,?) ON CONFLICT DO UPDATE SET down=down+excluded.down, up=up+excluded.up", (hour, mac, dst, down, up))
 
     def poll(self, secs=EVERY):
+        first = self.last is None
         sums, total = self.measure(self.svc.fw.states()), {}
         self.save(sums)
+        if not first:  # bit al secondo di tutta la casa verso Internet
+            self.store.write("INSERT OR REPLACE INTO rate VALUES(?,?,?)", (int(time.time()), *(int(sum(v[k] for v in sums.values()) * 8 / max(secs, 1)) for k in (0, 1))))
+            self.store.write("DELETE FROM rate WHERE ts<?", (int(time.time()) - 25 * 3600,))
         for (mac, _), v in sums.items(): total[mac] = total.get(mac, 0) + sum(v)
         self.svc.house.count({m for m, n in total.items() if n >= BUSY * secs / EVERY}, int(secs))
 
@@ -72,6 +76,23 @@ class Traffic(threading.Thread):
         self.pool.shutdown(wait=False, cancel_futures=True)
 
     # --- lettura
+    def speed(self):
+        """Banda usata: ultima ora punto per punto, ultime 24 ore in medie di dieci minuti."""
+        now = int(time.time())
+        rows = self.store.rows("SELECT ts, down, up FROM rate WHERE ts>? ORDER BY ts", (now - 86400,))
+        slots = {}
+        for r in rows: slots.setdefault(r["ts"] // 600, []).append(r)
+        day = [{"ts": k * 600 + 300, **{x: sum(r[x] for r in v) // len(v) for x in ("down", "up")}} for k, v in sorted(slots.items())]
+        fresh = rows and rows[-1]["ts"] > now - 120
+        return {"hour": [r for r in rows if r["ts"] > now - 3600], "day": day, "now": rows[-1] if fresh else None, "peak": {x: max((r[x] for r in rows), default=0) for x in ("down", "up")}}
+
+    def by_device(self, macs):
+        """Traffico ora per ora dei dispositivi indicati; tutti gli altri insieme."""
+        now, out, rest = int(time.time() // 3600), {m: [0] * 24 for m in macs}, [0] * 24
+        for r in self.store.rows("SELECT hour, mac, SUM(down)+SUM(up) n FROM usage WHERE hour>? GROUP BY hour, mac", (now - 24,)):
+            if 0 <= (i := r["hour"] - now + 23) < 24: out.get(r["mac"], rest)[i] += r["n"]
+        return {"macs": out, "rest": rest}
+
     def resolve(self, ips):
         """Nomi delle destinazioni, senza far aspettare: al massimo due secondi."""
         def ask(ip):
@@ -94,4 +115,5 @@ class Traffic(threading.Thread):
             out["top"] = [{**t, "name": names.get(t["dst"], "")} for t in top]
         else: out["top"] = self.store.rows("SELECT u.mac, d.name, d.custom_name, d.vendor, d.ip, SUM(u.down) down, SUM(u.up) up FROM usage u LEFT JOIN devices d USING(mac) WHERE hour>?"
                                            " GROUP BY u.mac ORDER BY SUM(u.down)+SUM(u.up) DESC LIMIT 20", (now - 24,))
+        if not mac: out |= {"speed": self.speed(), "devices": self.by_device([t["mac"] for t in out["top"][:5]])}
         return out

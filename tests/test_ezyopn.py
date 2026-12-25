@@ -2,7 +2,7 @@ import base64, hashlib, http.client, json, os, re, socket, sqlite3, ssl, subproc
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from datetime import datetime
-from ezyopn import auth, control, dns, doctor, ettore, household, line, mcp, notify, rules, setup, events, filterlog, inventory, traffic, watch
+from ezyopn import auth, control, dns, doctor, ettore, household, line, mcp, notify, rules, setup, speed, events, filterlog, inventory, traffic, watch
 from ezyopn.__main__ import Service
 from ezyopn.store import Store
 from ezyopn.opnsense import Opnsense, OpnError
@@ -562,6 +562,8 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual(d, {self.TV: (850_000, 1000), self.CAM: (740, 360)})
             self.assertEqual({r["who"] for r in s.store.rows("SELECT who FROM active")}, {self.TV})
             self.assertEqual(len(s.traffic.day(self.CAM)["top"]), 2)
+            r = s.traffic.day()["speed"]; self.assertEqual((r["now"]["down"], len(r["hour"])), (850_740 * 8 // 30, 1))
+            d = s.traffic.day()["devices"]; self.assertEqual((d["macs"][self.TV][23], d["rest"]), (851_000, [0] * 24)); self.assertEqual(s.traffic.by_device([self.CAM])["rest"][23], 851_000)
             # telecamera che invia molto piu' del solito, una volta sola
             h = int(time.time() // 3600); s.store.write("DELETE FROM usage")
             for k in range(1, 100): s.store.write("INSERT INTO usage VALUES(?,?,?,0,?)", (h - k, self.CAM, "151.101.1.1", 10_000_000))
@@ -601,6 +603,31 @@ class EndToEnd(unittest.TestCase):
         l = line.Line({}, st, threading.Event(), lambda *a: told.append(a), lambda h: 20.0)  # riavvio durante il guasto
         l.step(now + 90); self.assertEqual(told[1:], [(False, now + 30, now + 90)])
         v = l.view(); self.assertEqual((v["down"], v["ms"], v["loss"], len(v["hours"])), (False, 16.0, 66.7, 24))
+
+    def test_speed(self):
+        from http.server import ThreadingHTTPServer
+        ok = [True]
+        class C(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+            def do_GET(s):
+                s.send_response(200 if ok[0] else 429); s.send_header("Content-Length", "50000000" if ok[0] else "0"); s.end_headers()
+                try:
+                    for _ in range(500 if ok[0] else 0): s.wfile.write(bytes(100_000)); time.sleep(0.01)
+                except OSError: s.close_connection = True
+            def do_POST(s):
+                n = int(s.headers["Content-Length"])
+                while n > 0 and (b := s.rfile.read(min(n, 65536))): n -= len(b)
+                s.send_response(200); s.send_header("Content-Length", "0"); s.end_headers()
+            def log_message(s, *a): pass
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), C); srv.handle_error = lambda *a: None; threading.Thread(target=srv.serve_forever, daemon=True).start()
+        p = speed.Speed(Store(self.d + "/s.db"), threading.Event(), f"http://127.0.0.1:{srv.server_port}", 1.5, 0.3)
+        p.start()
+        with self.assertRaises(rules.RuleError): p.start()
+        self.assertTrue(wait(lambda: not p.running, 20)); v = p.view(); self.assertIsNone(v["error"])
+        self.assertTrue(150e6 < v["last"][0]["down"] < 330e6, v); self.assertGreater(v["last"][0]["up"], 1e6)  # circa 4 x 80 Mbit/s
+        with self.assertRaises(rules.RuleError): p.start()  # non subito dopo
+        p.store.set_meta("speed", []); ok[0] = False; p.start(); self.assertTrue(wait(lambda: not p.running, 20)); self.assertIn("429", p.error)
+        srv.shutdown(); srv.server_close()
 
     def test_notify(self):
         got, fail = [], [True]

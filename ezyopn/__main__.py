@@ -1,7 +1,7 @@
 import argparse, getpass, hashlib, json, logging, os, queue, signal, socket, ssl, sys, threading, time, tomllib
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from . import api, auth, control, dns, ettore, events, filterlog, household, inventory, line, mcp, notify, rules, traffic, watch
+from . import api, auth, control, dns, ettore, events, filterlog, household, inventory, line, mcp, notify, rules, speed, traffic, watch
 from .opnsense import Opnsense, OpnError
 from .siem import Sender
 from .store import Store
@@ -40,12 +40,12 @@ class Service:
         x = cfg.get("line", {})
         self.line = line.Line(x, self.store, self.stop, self.line_changed) if x.get("enabled", True) else None
         self.traffic = traffic.Traffic(self) if cfg.get("traffic", {}).get("enabled", True) else None
-        self.watch = watch.Watch(self)
+        self.watch, self.speed = watch.Watch(self), speed.Speed(self.store, self.stop)
         reads = {"/api/status": lambda q: self.status(), "/api/home": self.home, "/api/devices": self.devices,
                  "/api/device": self.device, "/api/alarms": self.alarms}
         writes = {"/api/alarm": self.handle_alarm, "/api/device": self.rename, "/api/rule/preview": self.preview, "/api/ask": self.ask}
         reads |= {"/api/caps": self.caps, "/api/rules": self.rules_page, "/api/people": self.people, "/api/settings": self.settings, "/api/filters": lambda q: self.filters.view() if self.filters else self.need(),
-                  "/api/traffic": lambda q: self.traffic.day(q.get("mac")) if self.traffic else None, "/api/line": lambda q: self.line.view() if self.line else {"off": True},
+                  "/api/traffic": lambda q: self.traffic.day(q.get("mac")) if self.traffic else None, "/api/line": lambda q: {**(self.line.view() if self.line else {"off": True}), "test": self.speed.view()},
                   "/api/security": lambda q: self.watch.security(), "/api/vpn": self.vpn, "/api/proposals": self.proposals}
         guard = {"/api/hold": lambda b: self.need().hold(str(b["mac"]), b["mode"], int(b["minutes"]) if b.get("minutes") else None),
                  "/api/rule/add": lambda b: self.need().add(b["spec"]), "/api/rule/confirm": lambda b: self.need().confirm(b["id"]),
@@ -53,7 +53,7 @@ class Service:
         guard |= {"/api/group/save": self.group_save, "/api/group/delete": self.group_delete, "/api/group/pause": self.group_pause, "/api/group/extra": self.group_extra,
                   "/api/mode": self.mode_set, "/api/mode/save": self.mode_save, "/api/settings": self.settings_save, "/api/filters": lambda b: self.need() and self.filters.save(b),
                   "/api/vpn": self.vpn_save, "/api/accept": self.accept, "/api/proposal": self.decide}
-        writes |= guard | {"/api/notify/test": self.notify_test}
+        writes |= guard | {"/api/notify/test": self.notify_test, "/api/speed": lambda b: self.speed.start()}
         c = cfg.get("control", {})
         self.control = control.Control(c, self.fw, self.store, self.world, self.audit, self.house) if c.get("enabled") else None
         self.filters = dns.Filters(self.fw, self.store, self.house, self.control, self.audit, self.stop) if self.control else None

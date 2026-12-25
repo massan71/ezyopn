@@ -32,6 +32,55 @@ function bars(hours, key, show, label) {
 }
 const axis = hours => el("div", { class: "axis" }, ...[0, 6, 12, 18].map(i => el("span", {}, hour(hours[i].t))), el("span", {}, "ora"));
 
+let range = "hour";
+// Senza un nome proprio, due apparecchi della stessa marca si distinguono dalla fine dell'indirizzo.
+const distinct = x => name(x) + (x.custom_name || x.name || !x.vendor || !x.ip ? "" : " ." + x.ip.split(".").pop());
+const speed = b => b >= 1e9 ? dec(b / 1e9) + " Gbit/s" : b >= 1e6 ? dec(b / 1e6) + " Mbit/s" : dec(Math.round(b / 1e3)) + " kbit/s";
+// Ogni dispositivo tiene il suo colore finché la pagina resta aperta, anche se cambia posto in classifica.
+const colours = new Map();
+function slots(macs) {
+  for (const m of [...colours.keys()]) if (!macs.includes(m)) colours.delete(m);
+  for (const m of macs) if (!colours.has(m)) colours.set(m, [1, 2, 3, 4, 5].find(n => ![...colours.values()].includes(n)));
+  return colours;
+}
+const nice = v => { const p = 10 ** Math.floor(Math.log10(Math.max(v, 1))); return [1, 1.5, 2, 3, 4, 5, 6, 8, 10].map(k => k * p).find(k => k >= v); };
+
+// Linee o barre impilate. Toccando il grafico, o con le frecce, la riga sopra mostra i valori di quel momento.
+function plot({ kind, xs, series, show: fmt, label, gap }) {
+  const NS = "http://www.w3.org/2000/svg", W = 320, H = 130, n = xs.length, stack = kind === "stack", sum = i => series.reduce((a, s) => a + s.values[i], 0);
+  const top = nice(Math.max(1, ...(stack ? xs.map((_, i) => sum(i)) : series.flatMap(s => s.values)))), y = v => H - H * v / top;
+  const x = i => stack ? (i + .5) * W / n : W * (xs[i] - xs[0]) / Math.max(1, xs[n - 1] - xs[0]);
+  const node = (t, a) => { const e = document.createElementNS(NS, t); for (const [k, v] of Object.entries(a)) e.setAttribute(k, v); return e; };
+  const svg = node("svg", { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: "none", class: "plot", role: "img", "aria-label": `${label}. Scala fino a ${fmt(top)}`, tabindex: 0 });
+  for (const f of [0, .5, 1]) svg.append(node("line", { x1: 0, x2: W, y1: H * f, y2: H * f, class: "grid" }));
+  if (stack) xs.forEach((_, i) => { let base = 0; for (const s of series) { const v = s.values[i]; if (!v) continue; svg.append(node("rect", { x: i * W / n + 1, width: W / n - 2, y: y(base + v), height: Math.max(.5, H * v / top), class: "seg " + s.cls, "data-i": i })); base += v; } });
+  else for (const s of series) {
+    let d = ""; // la linea si interrompe dove mancano le misure
+    s.values.forEach((v, i) => { d += (i && xs[i] - xs[i - 1] <= gap ? "L" : "M") + x(i).toFixed(1) + " " + y(v).toFixed(1); });
+    svg.append(node("path", { d, class: "path " + s.cls }));
+  }
+  const mark = node("line", { y1: 0, y2: H, class: "mark", visibility: "hidden" }); svg.append(mark);
+  const say = el("div", { class: stack ? "sums" : "read" });
+  let at = -1;
+  const pick = i => {
+    at = i; mark.setAttribute("visibility", i < 0 || stack ? "hidden" : "visible");
+    svg.querySelectorAll(".seg").forEach(r => r.classList.toggle("dim", i >= 0 && r.dataset.i !== String(i)));
+    if (stack) return say.replaceChildren(el("div", { class: "mute" }, i < 0 ? "Totale 24 ore. Tocca una barra per l'ora" : `Dalle ${hour(xs[i])} alle ${hour(xs[i] + 3600)}`),
+      ...series.map(s => el("div", { class: "row1" }, el("span", { class: "key" }, el("i", { class: s.cls }), s.name), el("b", {}, fmt(i < 0 ? s.values.reduce((a, v) => a + v, 0) : s.values[i])))));
+    if (i < 0) return say.replaceChildren(el("span", { class: "mute" }, "Tocca il grafico per i valori"));
+    mark.setAttribute("x1", x(i)); mark.setAttribute("x2", x(i));
+    say.replaceChildren(el("span", { class: "mute" }, hour(xs[i])), ...series.map(s => el("span", { class: "key" }, el("i", { class: "ln " + s.cls }), el("b", {}, fmt(s.values[i])))));
+  };
+  const move = e => { const b = svg.getBoundingClientRect(), p = W * (e.clientX - b.left) / b.width; let k = 0; for (let i = 1; i < n; i++) if (Math.abs(x(i) - p) < Math.abs(x(k) - p)) k = i; pick(k); };
+  svg.addEventListener("pointermove", move); svg.addEventListener("pointerdown", move); svg.addEventListener("pointerleave", e => { if (e.pointerType === "mouse") pick(-1); });
+  svg.addEventListener("keydown", e => { const s = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (s) { e.preventDefault(); pick(Math.max(0, Math.min(n - 1, (at < 0 ? n : at) + s))); } });
+  pick(-1);
+  const ticks = [0, 1, 2, 3].map(k => stack ? hour(xs[Math.round(k * (n - 1) / 3)]) : hour(xs[0] + k * (xs[n - 1] - xs[0]) / 3));
+  return el("div", { class: "fig" }, say, el("div", { class: "scale" }, fmt(top)), svg, el("div", { class: "axis" }, ...ticks.map(t => el("span", {}, t))),
+    el("details", {}, el("summary", { class: "mute" }, "Vedi i numeri"), el("div", { class: "scroll" }, el("table", {}, el("thead", {}, el("tr", {}, el("th", {}, "Ora"), ...series.map(s => el("th", {}, s.name)))),
+      el("tbody", {}, ...xs.map((t, i) => el("tr", {}, el("td", {}, hour(t)), ...series.map(s => el("td", {}, fmt(s.values[i])))))))))) ;
+}
+
 Object.assign(pages, {
   async people() {
     const [p] = await Promise.all([api("/api/people"), getCaps()]);
@@ -98,21 +147,37 @@ Object.assign(pages, {
   async traffic() {
     await getCaps();
     if (!caps.traffic) return [back("Home", "#home"), el("h1", {}, "Traffico"), el("div", { class: "card" }, "La misura è spenta nella configurazione.")];
-    const t = await api("/api/traffic"), max = Math.max(1, ...t.top.map(x => x.down + x.up));
+    const t = await api("/api/traffic"), day = range === "day", pts = t.speed[range], max = Math.max(1, ...t.top.map(x => x.down + x.up));
+    const five = t.top.slice(0, 5), rest = t.devices.rest.some(Boolean), slot = slots(five.map(x => x.mac));
+    const series = five.map(x => ({ name: distinct(x), cls: "c" + slot.get(x.mac), values: t.devices.macs[x.mac] })).concat(rest ? [{ name: "Altri", cls: "cx", values: t.devices.rest }] : []);
     return [back("Home", "#home"), el("h1", {}, "Traffico"), t.error ? el("div", { class: "warn" }, "Misura ferma: " + t.error) : null,
-      el("div", { class: "card dark" }, el("div", { class: "two" }, el("div", {}, el("div", { class: "mute" }, "Scaricati, 24 ore"), el("div", { class: "big" }, size(t.down))), el("div", {}, el("div", { class: "mute" }, "Inviati"), el("div", { class: "big" }, size(t.up)))),
-        chart(t.hours.map(h => ({ t: h.t, n: h.down + h.up })), "Traffico", size), axis(t.hours)),
-      t.top.length ? el("div", { class: "card list" }, ...t.top.map(x => el("a", { class: "row", href: "#device/" + encodeURIComponent(x.mac) }, el("div", { class: "grow" }, el("b", {}, name(x)), el("small", {}, `${size(x.down)} scaricati, ${size(x.up)} inviati`), el("progress", { max, value: x.down + x.up, "aria-hidden": "true" })), el("div", { class: "num" }, size(x.down + x.up)))))
+      el("div", { class: "card" }, el("div", { class: "row1" }, el("b", {}, "Velocità in uso"), el("div", { class: "mute" }, t.speed.now ? "adesso" : "in attesa di dati")),
+        el("div", { class: "two" }, ...[["down", "In arrivo", "c1"], ["up", "In uscita", "c2"]].map(([k, l, c]) => el("div", {}, el("div", { class: "mute key" }, el("i", { class: "ln " + c }), l), el("div", { class: "big" }, t.speed.now ? speed(t.speed.now[k]) : "n.d."), el("div", { class: "mute" }, "Max 24 h: " + speed(t.speed.peak[k]))))),
+        opts([["hour", "Ultima ora"], ["day", "24 ore"]], range, v => range = v),
+        pts.length > 1 ? plot({ kind: "line", xs: pts.map(p => p.ts), gap: day ? 1500 : 100, series: [{ name: "In arrivo", cls: "c1", values: pts.map(p => p.down) }, { name: "In uscita", cls: "c2", values: pts.map(p => p.up) }], show: speed, label: day ? "Velocità, medie di dieci minuti" : "Velocità, ogni mezzo minuto" })
+          : el("div", { class: "mute" }, "Il grafico compare dopo un paio di minuti."),
+        el("a", { href: "#line" }, "Quanto può andare la linea? Fai una prova")),
+      t.top.length ? el("div", { class: "card" }, el("div", { class: "row1" }, el("b", {}, "Dispositivi, ora per ora"), el("div", { class: "mute" }, `24 ore: ${size(t.down + t.up)}`)),
+        plot({ kind: "stack", xs: t.hours.map(h => h.t), series, show: size, label: "Traffico per dispositivo, ora per ora" })) : null,
+      t.top.length ? el("div", { class: "card list" }, ...t.top.map((x, k) => el("a", { class: "row", href: "#device/" + encodeURIComponent(x.mac) }, el("div", { class: "grow" }, el("b", { class: "key" }, el("i", { class: k < 5 ? "c" + slot.get(x.mac) : "cx" }), distinct(x)), el("small", {}, `${size(x.down)} scaricati, ${size(x.up)} inviati`), el("progress", { max, value: x.down + x.up, "aria-hidden": "true" })), el("div", { class: "num" }, size(x.down + x.up)))))
         : el("div", { class: "card" }, "Ancora nessun dato. Le prime misure arrivano entro un minuto o due."),
       el("div", { class: "mute" }, "Conta solo il traffico verso Internet, da quando EzyOpn è acceso.")];
   },
   async line() {
     const l = await api("/api/line");
-    if (l.off) return [back("Home", "#home"), el("h1", {}, "Linea Internet"), el("div", { class: "card" }, "La misura è spenta nella configurazione.")];
+    const x = l.test, best = x.last[0], say = saying();
+    if (x.running) setTimeout(() => location.hash === "#line" && show(), 2000);
+    const test = el("div", { class: "card" }, el("b", {}, "Quanto può andare"),
+      best ? el("div", { class: "two" }, ...[["down", "Scarica a"], ["up", "Invia a"]].map(([k, t]) => el("div", {}, el("div", { class: "mute" }, t), el("div", { class: "big" }, speed(best[k]))))) : null,
+      best ? el("div", { class: "mute" }, "Misurata " + when(best.ts)) : null, x.error ? el("div", { class: "mute" }, "Prova non riuscita: " + x.error) : null,
+      x.running ? el("div", { role: "status" }, x.running === "down" ? "Misuro lo scaricamento…" : "Misuro l'invio…") : act("Misura adesso", "main", async () => { await api("/api/speed", { ok: true }); await show(); }, say), say,
+      el("div", { class: "mute" }, "Dura una ventina di secondi e usa i server di Cloudflare. Consuma dati: su una linea da 1 Gbit/s fino a 3 GB. Sulle linee molto veloci può fermarsi prima, al limite del container."),
+      x.last.length > 1 ? el("details", {}, el("summary", {}, "Prove precedenti"), ...x.last.slice(1).map(p => info(when(p.ts), "", `${speed(p.down)} / ${speed(p.up)}`))) : null);
+    if (l.off) return [back("Home", "#home"), el("h1", {}, "Linea Internet"), test, el("div", { class: "card" }, "La misura di ritardo e interruzioni è spenta nella configurazione.")];
     return [back("Home", "#home"), el("h1", {}, "Linea Internet"), l.down ? el("div", { class: "warn" }, "Internet non funziona in questo momento.") : null,
       el("div", { class: "card dark" }, el("div", { class: "two" }, el("div", {}, el("div", { class: "mute" }, "Ritardo medio"), el("div", { class: "big" }, l.ms == null ? "n.d." : dec(l.ms) + " ms")), el("div", {}, el("div", { class: "mute" }, "Perdite"), el("div", { class: "big" }, l.loss == null ? "n.d." : dec(l.loss) + "%"))),
         bars(l.hours, "ms", n => dec(n) + " ms", "Ritardo per ora"), axis(l.hours), el("div", { class: "mute" }, "In arancione le ore con tentativi falliti")),
-      el("h2", {}, "Interruzioni"),
+      test, el("h2", {}, "Interruzioni"),
       l.outages.length ? el("div", { class: "card list" }, ...l.outages.map(o => info(when(o.start), "", o.stop ? mins(Math.max(1, Math.round((o.stop - o.start) / 60))) : "In corso"))) : el("div", { class: "card" }, "Nessuna da quando EzyOpn misura la linea.")];
   },
   async security() {

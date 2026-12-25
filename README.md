@@ -24,9 +24,9 @@ Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsen
 
 **Vedere**
 
-- **Dispositivi e traffico:** chi è in rete, quanti dati scambia ogni ora e verso dove.
+- **Dispositivi e traffico:** chi è in rete, quanti dati scambia ogni ora e verso dove, con i grafici della velocità in uso e del traffico per dispositivo.
 - **Allarmi:** dispositivi nuovi, una telecamera che invia molto più del solito, blocchi insoliti, interruzioni ([schermata](docs/allarmi.png)).
-- **Linea Internet:** ritardo, perdite e storico delle interruzioni ([schermata](docs/linea.png)).
+- **Linea Internet:** ritardo, perdite, storico delle interruzioni e prova di velocità ([schermata](docs/linea.png)).
 - **Sicurezza:** porte aperte da Internet, dispositivi esposti, aggiornamenti di OPNsense ([schermata](docs/sicurezza.png)).
 
 **Governare**
@@ -139,7 +139,7 @@ OPNsense non ha permessi di sola lettura per queste pagine: ognuno dà anche la 
 
 **VPN.** Prima crea in OPNsense la VPN, il suo gateway e la regola NAT in uscita. Se il gateway cade, OPNsense usa la linea normale; per evitarlo attiva «Skip rules when gateway is down» in Firewall, Settings, Advanced. Una regola «Consenti» creata nell'app viene prima e fa uscire dalla linea normale.
 
-**Traffico e linea.** Il traffico si calcola ogni 30 secondi dai collegamenti di OPNsense: quelli brevissimi possono sfuggire. La linea si misura con un collegamento a `1.1.1.1` e `8.8.8.8`; si cambiano o si spengono in `[line]`.
+**Traffico e linea.** Il traffico si calcola ogni 30 secondi dai collegamenti di OPNsense: quelli brevissimi possono sfuggire. La linea si misura con un collegamento a `1.1.1.1` e `8.8.8.8`; si cambiano o si spengono in `[line]`. La prova di velocità parte solo quando la chiedi, usa i server di Cloudflare e può consumare fino a 3 GB.
 
 ### Notifiche
 
