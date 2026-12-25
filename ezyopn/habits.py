@@ -9,9 +9,10 @@ log = logging.getLogger("habits")
 LEARN = 7 * 86400
 QUIET = 40  # chi parla con piu' reti di cosi' (computer, telefoni) cambia ogni giorno: le novita' non dicono nulla
 MB = 1_000_000
+LONG, LONGER = 4 * 3600, 12 * 3600  # collegamento molto lungo: per un apparecchio semplice, e per computer e telefoni
 RESOLVERS = {"1.1.1.1", "1.0.0.1", "8.8.8.8", "8.8.4.4", "9.9.9.9", "149.112.112.112", "208.67.222.222", "208.67.220.220", "94.140.14.14", "94.140.15.15",
              "2606:4700:4700::1111", "2606:4700:4700::1001", "2001:4860:4860::8888", "2001:4860:4860::8844", "2620:fe::fe"}
-DEFAULTS = {"place": False, "night": False, "beacon": False, "dns": False, "port": False, "offline": [], "plan": 0}
+DEFAULTS = {"place": False, "night": False, "beacon": False, "long": False, "dns": False, "port": False, "offline": [], "plan": 0}
 
 
 def net(ip):
@@ -31,20 +32,23 @@ def regular(ts):
 class Habits:
     def __init__(self, svc):
         self.svc, self.store, self.lock = svc, svc.store, threading.Lock()
-        self.nets, self.asked, self.beats, self.ids = {}, set(), {}, {}
+        self.nets, self.asked, self.beats, self.ids, self.longs = {}, set(), {}, {}, {}
 
     def settings(self): return {**DEFAULTS, **self.svc.house.settings()["habits"]}
 
     # --- osservazione: chiamata per ogni collegamento verso Internet, ogni mezzo minuto
-    def see(self, mac, dst, port, sid="", age=""):
+    def see(self, mac, dst, port, sid="", age="", up=0, down=0, moved=False):
         now = time.time()
         with self.lock:
             self.nets[(mac, net(dst))] = dst
             if port in (53, 853) or (port == 443 and dst in RESOLVERS): self.asked.add((mac, dst))
+            try: h, m, s = (int(x) for x in str(age).split(":"))
+            except ValueError: h = m = s = 0
+            secs = h * 3600 + m * 60 + s
             if sid and port not in (53, 123) and sid not in self.ids and len(self.beats) < 20_000:
-                try: h, m, s = (int(x) for x in str(age).split(":"))
-                except ValueError: h = m = s = 0
-                self.beats.setdefault((mac, dst, port), collections.deque(maxlen=60)).append(now - h * 3600 - m * 60 - s)
+                self.beats.setdefault((mac, dst, port), collections.deque(maxlen=60)).append(now - secs)
+            if sid and secs >= LONG:  # il firewall tiene in elenco anche i collegamenti abbandonati: conta solo chi scambia ancora dati
+                self.longs[sid] = (mac, dst, port, secs, up, down, now if moved else self.longs[sid][6] if sid in self.longs else 0)
             if sid: self.ids[sid] = now
 
     def flush(self, sums, now=None):
@@ -53,6 +57,7 @@ class Habits:
         with self.lock:
             nets, self.nets, asked, self.asked = self.nets, {}, self.asked, set()
             self.ids = {k: t for k, t in self.ids.items() if t > now - 600}
+            self.longs = {k: v for k, v in self.longs.items() if k in self.ids}
             self.beats = {k: d for k, d in self.beats.items() if d[-1] > now - 7200}
         since = self.store.meta("habits_since")
         if not since: self.store.set_meta("habits_since", since := now)
@@ -126,6 +131,18 @@ class Habits:
             x = self.svc.protect.redpill.about(dst)
             self.tell("beacon", mac, f"Contatta {self._name(dst)} ogni {f'{every:.0f} secondi' if every < 120 else f'{every / 60:.0f} minuti'}, con regolarità sospetta" + (f". Red Pill: {x}" if x else ""))
 
+    def long(self, now=None):
+        """Un solo collegamento tenuto aperto per ore verso un posto nuovo: cosi' funziona chi comanda un apparecchio da fuori."""
+        now = now or time.time()
+        if not self.settings()["long"] or now - self.store.meta("habits_since", now) < LEARN: return
+        with self.lock: longs = sorted(self.longs.values(), key=lambda v: -v[3])
+        for mac, dst, port, secs, up, down, moved in longs:
+            if moved < now - 1800: continue
+            h, (n, age) = self.store.one("SELECT first FROM habits WHERE mac=? AND net=?", (mac, net(dst))), self._known(mac, now)
+            if not h or h["first"] < now - LEARN or age < LEARN or secs < (LONG if n <= QUIET else LONGER): continue
+            x = self.svc.protect.redpill.about(dst)
+            self.tell("long", mac, f"Collegato da {secs // 3600} ore di fila a {self._name(dst)}, un posto nuovo" + (f", porta {port}" if port else "") + f". Ha inviato {size(up)} e ricevuto {size(down)}" + (f". Red Pill: {x}" if x else ""))
+
     def offline(self, now=None):
         now, was = now or time.time(), self.store.meta("away", {})
         want = self.settings()["offline"]
@@ -177,7 +194,7 @@ class Habits:
     # --- app
     def save(self, b):
         s = self.settings()
-        for k in ("place", "night", "beacon", "dns", "port"):
+        for k in ("place", "night", "beacon", "long", "dns", "port"):
             if k in b: s[k] = b[k] is True
         if "plan" in b:
             s["plan"] = int(b["plan"] or 0)

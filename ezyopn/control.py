@@ -244,6 +244,9 @@ class Control:
                 from .protect import FEEDS
                 self._geo_drop([f"bad_{k}" for k in FEEDS])
                 self.store.set_meta("feeds_made", False)
+            if self.store.meta("crowd_made", False):
+                self._geo_drop(["bad_crowd", "bad_crowdin"])
+                self.store.set_meta("crowd_made", False)
             if parts := self._geo_parts():
                 self._geo_drop([*parts, "geofree"])
                 self.store.set_meta("geo_parts", [])
@@ -389,6 +392,33 @@ class Control:
             except OpnError:
                 try: drop()
                 except OpnError as e: log.error("elenchi non ripuliti: %s", e)
+                raise
+
+    def crowd(self, on):
+        """Elenco di CrowdSec: l'alias con le credenziali lo crea la persona in OPNsense, qui si crea solo un gruppo che lo richiama."""
+        with self.lock:
+            self._need()
+            parts, name = ["bad_crowd", "bad_crowdin"], f"{self.tag}_bad_crowd"
+            def drop():
+                self._geo_drop(parts)
+                self._reload()
+                self.store.set_meta("crowd_made", False)
+            if not on: return drop() if self.store.meta("crowd_made") else None
+            if not self.fw.has_crowdsec(): raise OpnError("in OPNsense manca l'alias «crowdsec»")
+            self.store.set_meta("crowd_made", True)
+            try:
+                self._alias(name, "networkgroup", ["crowdsec"], "indirizzi segnalati da CrowdSec")
+                self.fw.save("/api/firewall/alias/reconfigure", {}, ok=("ok",), timeout=170)
+                body = {"action": "block", "quick": "1", "interfacenot": "1", "direction": "in", "ipprotocol": "inet46", "protocol": "any", "source_not": "0", "destination_not": "0"}
+                self._rule("bad_crowd", {**body, "interface": self.wan, "log": "1", "source_net": "any", "destination_net": name}, 70050, "pericolosi: CrowdSec", True)
+                # e da Internet verso casa: serve a chi ha porte aperte. Senza registro, sarebbe solo rumore
+                self._rule("bad_crowdin", {**body, "interface": ",".join(self.nets()), "log": "0", "source_net": name, "destination_net": "any"}, 70051, "pericolosi in entrata: CrowdSec", True)
+                self._apply()
+                time.sleep(1)
+                self.fw.arp()
+            except OpnError:
+                try: drop()
+                except OpnError as e: log.error("CrowdSec non ripulito: %s", e)
                 raise
 
     def feed_codes(self, feeds): return {self._id(f"rule:bad_{k}"): k for k in feeds}

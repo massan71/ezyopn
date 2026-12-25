@@ -2,7 +2,7 @@ import base64, hashlib, http.client, io, json, os, re, shutil, socket, sqlite3, 
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from datetime import datetime
-from ezyopn import auth, control, dns, doctor, ettore, habits, household, line, mcp, notify, protect, rules, setup, speed, update, events, filterlog, inventory, traffic, watch
+from ezyopn import auth, control, dns, doctor, ettore, habits, household, line, mcp, notify, protect, rules, setup, sites, speed, update, events, filterlog, inventory, traffic, watch
 from ezyopn.__main__ import Service
 from ezyopn.store import Store
 from ezyopn.opnsense import Opnsense, OpnError
@@ -74,7 +74,7 @@ class EndToEnd(unittest.TestCase):
         self.posts, self.aliases, self.rules, self.refuse, self.deny = [], {}, {}, False, False
         self.dnsbl, self.states, self.stats, self.forbid, self.forwards, self.incoming, self.geo, self.pending = {}, [], {}, (), [], [], 1000, "Click to check for updates."
 
-        self.slow, self.fetch = 0, []
+        self.slow, self.fetch, self.queries, self.clients, self.dnson, self.crowd = 0, [], [], {}, "1", False
         self.ids, self.sets, self.alerts = {"enabled": "0", "mode": "netmap", "interfaces": "wan"}, {f: "0" for f in protect.RULESETS + ["emerging-games.rules"]}, []
         def ids(p, b):  # come IDS/Api: impostazioni, gruppi di regole, servizio
             if p[-1] == "update_rules" and self.fetch: return {"status": self.fetch.pop(0)}
@@ -87,7 +87,7 @@ class EndToEnd(unittest.TestCase):
             def do_GET(s):
                 me.seen.append((s.command, s.headers.get("Authorization")))
                 if any(x in s.path for x in me.forbid): s.send_response(403); s.send_header("Content-Length", "2"); s.end_headers(); s.wfile.write(b"{}"); return
-                data = [{"mac": "aa:00:00:00:00:51", "ip": "2a00:1:2:3::51", "intf": "igb1", "intf_description": "LAN"}] if "get_ndp" in s.path else \
+                data = {"enabled": me.dnson} if "overview/is_enabled" in s.path else {"rows": me.queries[:1000], "total": len(me.queries)} if "search_queries" in s.path else {"1790000000": me.clients} if "overview/rolling" in s.path else ({"uuid": "x"} if me.crowd else []) if "get_alias_u_u" in s.path else [{"mac": "aa:00:00:00:00:51", "ip": "2a00:1:2:3::51", "intf": "igb1", "intf_description": "LAN"}] if "get_ndp" in s.path else \
                     {"name": "fw", "versions": ["OPNsense 26.7.1-amd64"], "updates": me.pending} if "system_information" in s.path else {"status": "ok", "stats": me.stats} if "rule_stats" in s.path else \
                     {"rule": {"gateway": {"": {"value": "none", "selected": 1}, "WAN_GW": {"value": "WAN_GW - 198.51.100.1", "selected": 0}, "VPN_GW": {"value": "VPN_GW - 10.9.0.1", "selected": 0}}}} if s.path.endswith("filter/get_rule") else \
                     {"alias": {"geoip": {"url": "https://x/?license_key=SEGRETA", "usages": 0, "address_count": me.geo, "timestamp": "2026-12-22T10:00:00"}}} if "get_geo" in s.path else {"ids": {"general": {"enabled": me.ids["enabled"], "mode": {k: {"value": k, "selected": int(k == me.ids["mode"])} for k in ("pcap", "netmap", "divert")}, "interfaces": {k: {"value": k, "selected": int(k in me.ids["interfaces"].split(","))} for k in ("wan", "lan", "opt1")}}}} if "ids/settings/get" in s.path else \
@@ -102,6 +102,7 @@ class EndToEnd(unittest.TestCase):
                 if p[-2] in ("set_item", "set_rule") and not re.fullmatch("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", p[-1]): out = {"result": "failed"}  # come Type::isUUID
                 elif "/api/ids/" in s.path: out = ids(p, b)
                 elif "set_item" in p and b["alias"]["type"] == "geoip" and not (set(b["alias"]["content"].split("\n")) <= set(household.COUNTRIES) and b["alias"]["proto"] == "IPv4,IPv6"): out = {"result": "failed"}
+                elif "set_item" in p and b["alias"]["type"] == "networkgroup" and not (me.crowd and b["alias"]["content"] == "crowdsec"): out = {"result": "failed"}
                 elif "set_item" in p: me.aliases[p[-1]] = b["alias"]; out = {"result": "saved"}
                 elif "set_rule" in p:
                     names = {a["name"] for a in me.aliases.values()} | {"any", "lan", "opt1"}
@@ -638,6 +639,11 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual([(x["kind"], x["mac"]) for x in s.alarms(None)], [("threat", self.CAM)])  # tre eventi, un solo allarme
             P.blocked([(self.CAM, "151.101.5.5", "rp")]); self.assertIn("Cobalt Strike, fiducia 90, segnalato da ThreatFox", [e["detail"] for e in P.view()["events"]])
             n = len(s.alarms(None)); [P.contact(self.TV, i) for i in ("151.101.6.6", "151.101.6.6", "151.101.5.5", "8.8.8.8")]; self.assertEqual(([e["n"] for e in P.view()["events"] if e["cat"] == "other"], len(s.alarms(None))), ([1], n))
+            # CrowdSec: serve l'alias della persona, e si tocca solo il gruppo di EzyOpn
+            self.assertRaises(rules.RuleError, P.save, {"crowd": True}); self.crowd = True; r0 = len(self.rules); P.save({"crowd": True}); self.assertTrue(wait(lambda: s.store.meta("crowd_made") and not P.busy)); self.assertEqual((P.errors, P.view()["crowdsec"]), ({}, {"set": True, "count": 1200}))
+            out, into = (self.rules[s.control._id("rule:" + k)] for k in ("bad_crowd", "bad_crowdin")); g = self.by_name("_bad_crowd")["name"]; self.assertEqual((out["destination_net"], out["interface"], into["source_net"], into["interface"], into["destination_net"]), (g, "wan", g, "lan,opt1", "any"))
+            P.blocked([(self.TV, "151.101.44.4", "crowd")]); self.assertIn("Segnalato da CrowdSec", [e["detail"] for e in P.view()["events"]]); s.store.write("DELETE FROM threats WHERE other='151.101.44.4'")
+            P.save({"crowd": False}); self.assertTrue(wait(lambda: not s.store.meta("crowd_made") and not P.busy)); self.assertEqual(len(self.rules), r0)
             # comportamenti: normale navigazione no, scansione si', con pausa
             for i in range(300): P.guard.see(self.TV, f"151.101.{i // 250}.{i % 250}", 443)
             for i in range(19): P.guard.see(self.TV, f"151.101.9.{i}", 23)
@@ -667,6 +673,38 @@ class EndToEnd(unittest.TestCase):
         finally:
             s.stop.set(); P.wake.set(); th.join(20)
 
+    def test_sites(self):
+        s, th = self.controlled(); S, F = s.sites, s.filters; now = int(time.time()) // 10 * 10 - 600
+        try:
+            row = lambda t, c, d, a="Pass", k="A", why="", pol="": {"time": now + t, "client": c, "domain": d + ".", "type": k, "action": a, "blocklist": why, "policy": pol}
+            tv, cam = (s.store.one("SELECT ip FROM devices WHERE mac=?", (m,))["ip"] for m in (self.TV, self.CAM))
+            self.queries = [row(1, tv, "www.esempio.it")]; S.poll(); self.assertEqual(s.store.rows("SELECT * FROM sites"), [])  # spento: non raccoglie nulla
+            S.wake.wait = lambda t=None: s.stop.wait(t); S.save({"on": True}); time.sleep(.3)
+            with S.lock: S.last = None; s.store.set_meta("sites_last", now - 5); s.store.write("DELETE FROM sites")
+            self.clients = {tv: {"count": 3, "hostname": "tv.casa"}, cam: {"count": 1, "hostname": "doppio"}, "192.168.1.250": {"count": 1, "hostname": "ignoto"}}; S.named = 0
+            self.queries = [row(6, "ignoto", "a.co.uk"), row(5, cam, "1.168.192.in-addr.arpa", k="PTR"), row(5, "127.0.0.1", "pool.ntp.org"), row(4, "tv.casa", "ads.esempio.com", "Block", why="Pubblicità", pol="EzyOpn: tutta la casa"), row(2, tv, "<b>x</b>.it"), row(1, tv, "WWW.esempio.it", k="HTTPS"), row(1, tv, "www.esempio.it", k="AAAA"), row(1, tv, "www.esempio.it"), row(-9, tv, "vecchio.it")]
+            S.poll(); S.poll(); got = {(r["mac"], r["host"], r["blocked"], r["n"]) for r in s.store.rows("SELECT * FROM sites")}
+            self.assertEqual(got, {(self.TV, "www.esempio.it", 0, 1), (self.TV, "ads.esempio.com", 1, 1), ("", "a.co.uk", 0, 1)})
+            self.queries.insert(0, row(30, tv, "www.esempio.it")); S.poll(); self.assertEqual(s.store.one("SELECT n FROM sites WHERE host='www.esempio.it'")["n"], 2)
+            v = S.view({"mac": self.TV}); self.assertEqual({(g["site"], g["n"], g["blocked"]) for g in v["sites"]}, {("esempio.it", 2, 0), ("esempio.com", 1, 1)}); self.assertTrue(next(g for g in v["sites"] if g["blocked"])["hosts"][0]["ours"])
+            self.assertEqual([g["site"] for g in S.view({"only": "blocked"})["sites"]], ["esempio.com"]); self.assertEqual([g["site"] for g in S.view({"mac": "-", "find": "co.uk"})["sites"]], ["a.co.uk"])
+            # solo Unbound dietro a un altro DNS, e statistiche spente
+            self.queries = [row(60, "127.0.0.1", "x.it")]; S.poll(); self.assertTrue(S.view({})["blind"]); self.dnson = "0"; S.poll(); self.assertTrue(S.view({})["stats_off"]); self.dnson = "1"
+            # bloccare e consentire: un solo elenco per la casa, e il consenso vale anche nei gruppi
+            s.group_save({"name": "TV", "macs": [self.TV], "daily": None, "when": None}); F.save({"scope": "1", "on": ["ads"]})
+            F.choose({"domain": "https://Www.Gioco.it/pagina", "what": "block"}); F.choose({"domain": "ads.esempio.com", "what": "allow"})
+            self.assertTrue(wait(lambda: len(self.dnsbl) == 2 and all(x["allowlists"] for x in self.dnsbl.values()) and not F.busy)); x = next(x for x in self.dnsbl.values() if not x["source_nets"]); self.assertEqual(x["wildcards"], "www.gioco.it")
+            for d, ok in (("ads.esempio.com", 1), ("x.ads.esempio.com", 1), ("badads.esempio.com", 0), ("ads.esempio.com.altro.it", 0)): self.assertEqual(bool(re.compile(x["allowlists"], re.I).match(d)), bool(ok), d)
+            F.choose({"domain": "www.gioco.it", "what": "allow"}); self.assertEqual(F.chosen(), {"allow": ["ads.esempio.com", "www.gioco.it"], "block": []})
+            for d in ("ads.esempio.com", "www.gioco.it"): F.choose({"domain": d, "what": None})
+            self.assertTrue(wait(lambda: len(self.dnsbl) == 1 and not F.busy)); self.assertEqual(next(iter(self.dnsbl.values()))["allowlists"], "")
+            for bad in ("com", "co.uk", "a b.it", "x,y.it", "1.2.3.4", "", "(.*).it"): self.assertRaises(rules.RuleError, F.choose, {"domain": bad, "what": "block"})
+            # escluso, e poi tutto spento: non resta niente
+            S.save({"free": [self.TV]}); self.assertEqual({r["mac"] for r in s.store.rows("SELECT mac FROM sites")}, {""}); S.save({"on": False}); self.assertEqual(s.store.rows("SELECT * FROM sites"), [])
+            self.assertNotIn("esempio.it", json.dumps(mcp.Server(s).status({})))
+        finally:
+            s.stop.set(); th.join(20)
+
     def test_habits(self):
         s, th = self.controlled(); H = s.habits; now = time.time(); day = 86400
         try:
@@ -685,6 +723,11 @@ class EndToEnd(unittest.TestCase):
                 for dst in ("8.6.0.1", "151.101.1.1"): H.see(self.CAM, dst, 443, f"{dst}{i}", "%02d:%02d:%02d" % (0, 20 - i, i % 2))
             H.beacon(); self.assertEqual([m for m in msgs("strange") if "8.6.0.1 ogni 60 secondi" in m].__len__(), 1); self.assertFalse([m for m in msgs("strange") if "151.101.1.1 ogni" in m])
             self.assertIsNone(habits.regular([1, 5, 90, 91, 200, 260, 300, 500, 505, 700, 1000, 1001, 1500])); self.assertIsNone(habits.regular([1, 2, 3]))
+            # collegamento lungo: solo se nuovo, vivo e abbastanza vecchio
+            H.save({"long": True}); L = lambda dst, sid, age, up, moved, mac=self.CAM: H.see(mac, dst, 8443, sid, age, up, 5_000_000, moved); long = lambda: [m for m in msgs("strange") if "ore di fila" in m]
+            L("8.6.0.1", "a", "03:59:00", 1, True); L("8.6.0.1", "b", "09:00:00", 1, False); L("151.101.1.1", "c", "30:00:00", 1, True); L("8.6.0.1", "d", "05:00:00", 1, True, self.TV); H.long(); self.assertEqual(long(), [])
+            L("8.6.0.1", "b", "09:01:00", 3_000_000, True); H.long(); H.long(); self.assertEqual(len(long()), 1); self.assertIn("da 9 ore di fila a 8.6.0.1, un posto nuovo, porta 8443. Ha inviato 3,0 MB", long()[0])
+            L("8.6.0.1", "d", "12:30:00", 1, True, self.TV); H.long(); self.assertEqual(len(long()), 2)
             # DNS esterno, e "non avvisarmi piu'"
             H.see(self.TV, "8.8.8.8", 53); H.flush({}); a = next(x for x in s.alarms(None) if "DNS esterno" in x["message"]); s.mute({"id": a["id"]}); s.store.set_meta("told", {})
             H.see(self.TV, "8.8.8.8", 53); H.flush({}); self.assertFalse([m for m in msgs("strange") if "DNS" in m]); self.assertEqual(H.view()["muted"], 1); H.save({"unmute": True}); self.assertEqual(H.view()["muted"], 0)
@@ -889,7 +932,7 @@ class EndToEnd(unittest.TestCase):
         self.states = [self.state("a", "192.168.1.51", "151.101.1.1", 1, 2)]
         self.assertEqual(doctor.run(fw, say=out.append), 0, out); self.assertNotIn("192.168", "".join(out))
         self.assertEqual({p for p, _ in self.posts}, {"/api/diagnostics/firewall/query_states"})  # nessuna modifica
-        self.forbid = ("unbound", "d_nat"); out.clear(); self.assertEqual(doctor.run(fw, say=out.append), 0); self.assertEqual(sum("manca" in x for x in out), 2)
+        self.forbid = ("unbound", "d_nat"); out.clear(); self.assertEqual(doctor.run(fw, say=out.append), 0); self.assertEqual(sum("manca" in x for x in out), 3)
         self.states = [{"id": "x"}]; self.assertEqual(doctor.run(fw, "igb9", say=out.append), 2)
 
     def test_enable_commands(self):

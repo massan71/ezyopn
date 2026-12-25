@@ -122,7 +122,7 @@ class Server:
     def _shield(self):
         p = self.svc.protect
         s = p.settings()
-        return {"accesi": [k for k in ("lists", "behave", "pause", "ids") if s[k]], "suricata_attivo": bool(self.store.meta("ids_ready")), "in_corso": p.step or p.busy, "errori": p.errors}
+        return {"accesi": [k for k in ("lists", "crowd", "behave", "pause", "ids") if s[k]], "suricata_attivo": bool(self.store.meta("ids_ready")), "in_corso": p.step or p.busy, "errori": p.errors}
 
     def devices(self, a):
         by, w = {m: i for i, m in self._ids().items()}, self.svc.world()
@@ -139,7 +139,7 @@ class Server:
     def protection(self, a):
         self.svc.need()
         v, by, w = self.svc.protect.view(), {m: i for i, m in self._ids().items()}, self.svc.world()
-        return {"accesi": {k: v[k] for k in ("lists", "behave", "pause", "ids")}, "errori": v["errors"], "elenchi": v["feeds"],
+        return {"accesi": {k: v[k] for k in ("lists", "crowd", "behave", "pause", "ids")}, "errori": v["errors"], "elenchi": v["feeds"],
                 "eventi_7_giorni": [{"quando": self._when(e["ts"]), "tipo": v["cats"][e["cat"]], "dispositivo": by.get(e["mac"]), "nome": w.name(e["mac"]) if e["mac"] in w.devices else None,
                                      "testo": e["text"], "dettaglio": e["detail"], "altro_indirizzo": e["other"], "volte": e["n"]} for e in v["events"]]}
 

@@ -100,7 +100,7 @@ const pages = {
         el("a", { class: "tile" + (h.alarms ? " warm" : ""), href: "#alarms" }, el("strong", {}, num(h.alarms)), "da vedere")),
       el("div", { class: "card list" },
         go("Persone e gruppi", "Pausa, orari e tempo al giorno", "people"), go("Modalità", "Notte, Ospiti, Vacanza", "modes"), go("Filtri", "Pubblicità, social, giochi, adulti", "filters"),
-        go("Paesi", "Con quali paesi la casa non deve parlare", "countries"), go("Traffico", "Chi usa Internet, e quanto", "traffic"), l ? go("Linea Internet", l.loss ? `Perdite ${dec(l.loss)}%` : "Ritardo e interruzioni", "line", l.down ? "Giù" : l.ms == null ? "›" : dec(l.ms) + " ms") : null,
+        go("Siti visitati", "Cosa chiede ogni dispositivo", "sites"), go("Paesi", "Con quali paesi la casa non deve parlare", "countries"), go("Traffico", "Chi usa Internet, e quanto", "traffic"), l ? go("Linea Internet", l.loss ? `Perdite ${dec(l.loss)}%` : "Ritardo e interruzioni", "line", l.down ? "Giù" : l.ms == null ? "›" : dec(l.ms) + " ms") : null,
         go("Protezione", "Malware, attacchi, scansioni", "protection"), go("Sicurezza", "Porte aperte, aggiornamenti, dispositivi esposti", "security"), go("VPN", "Quali dispositivi escono dalla VPN", "vpn"), go("Claude", caps.mcp ? "Collegamento e proposte" : "Da collegare", "claude"), go("Impostazioni", "Quarantena, riepilogo, notifiche", "settings")),
       el("div", { class: "card list" },
         info("SIEM", !s.enabled ? "Facoltativo" : s.queued || s.dropped ? `${num(s.queued)} in coda, ${num(s.dropped)} persi` : `${num(s.sent)} eventi inviati dall'avvio`, siem),
@@ -134,6 +134,7 @@ const pages = {
       el("div", { class: "card list" }, info("Indirizzo", d.mac, d.ip || "n.d."), info("Rete", "", d.interface || "n.d."), info("Produttore", "", d.random_mac ? "MAC casuale" : d.vendor || "Sconosciuto"), info("Prima volta", "", when(d.first_seen))),
       t ? el("h2", {}, `Traffico, 24 ore: ${size(t.down)} scaricati, ${size(t.up)} inviati`) : null,
       t?.top.length ? el("div", { class: "card list" }, ...t.top.map(x => info(site(x), x.name && x.dst, size(x.down + x.up)))) : null,
+      caps.control ? el("a", { class: "card row1", href: "#sites/" + encodeURIComponent(d.mac) }, el("b", {}, "Siti visitati"), "›") : null,
       el("h2", {}, "Bloccati nelle ultime 24 ore"),
       d.destinations.length ? el("div", { class: "card list" }, ...d.destinations.map(x => info(x.dst || "Altre destinazioni", x.port ? "Porta " + x.port : "", num(x.n))))
         : el("div", { class: "card" }, "Nessun collegamento bloccato.")];

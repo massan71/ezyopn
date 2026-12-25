@@ -25,7 +25,8 @@ Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsen
 **Vedere**
 
 - **Dispositivi e traffico:** chi è in rete, quanti dati scambia ogni ora e verso dove, con i grafici della velocità in uso e del traffico per dispositivo.
-- **Allarmi:** dispositivi nuovi, una telecamera che invia molto più del solito, posti mai visti, orari insoliti, contatti a intervalli regolari, DNS esterni, porte aperte, limite dati, interruzioni ([schermata](docs/allarmi.png)).
+- **Siti visitati:** quali siti chiede ogni dispositivo, con «Blocca» e «Consenti» accanto; spento finché non lo accendi ([schermata](docs/siti.png)).
+- **Allarmi:** dispositivi nuovi, una telecamera che invia molto più del solito, posti mai visti, orari insoliti, contatti a intervalli regolari, collegamenti aperti per ore, DNS esterni, porte aperte, limite dati, interruzioni ([schermata](docs/allarmi.png)).
 - **Linea Internet:** ritardo, perdite, storico delle interruzioni e prova di velocità ([schermata](docs/linea.png)).
 - **Sicurezza:** porte aperte da Internet, dispositivi esposti, aggiornamenti di OPNsense ([schermata](docs/sicurezza.png)).
 
@@ -48,7 +49,7 @@ Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsen
 
 Appena installato legge soltanto. Tutto ciò che modifica la rete si attiva a parte. Usa l'API ufficiale e la libreria standard di Python, senza altre dipendenze.
 
-> Versione iniziale. Installazione, app, pausa, regole, lettura di traffico, linea e sicurezza, e collegamento con Claude sono in uso su un sistema vero con OPNsense 26.7. Il resto (Ettore, tunnel Cloudflare, gruppi, modalità, quarantena, filtri, paesi, protezione, VPN, notifiche, Home Assistant) è stato provato con sistemi simulati, scritti seguendo il codice di OPNsense. Le segnalazioni sono benvenute.
+> Versione iniziale. Installazione, app, pausa, regole, lettura di traffico, linea e sicurezza, e collegamento con Claude sono in uso su un sistema vero con OPNsense 26.7. Il resto (Ettore, tunnel Cloudflare, gruppi, modalità, quarantena, filtri, registro dei siti, paesi, protezione, CrowdSec, VPN, notifiche, Home Assistant) è stato provato con sistemi simulati, scritti seguendo il codice di OPNsense. Le segnalazioni sono benvenute.
 
 EzyOpn è un progetto indipendente, non affiliato a OPNsense o Deciso.
 
@@ -129,7 +130,7 @@ Usano i permessi già dati per le regole, più questi, facoltativi:
 
 | Permesso per l'utente `ezyopn` | A cosa serve |
 | --- | --- |
-| `Services: Unbound` | Filtri |
+| `Services: Unbound` | Filtri e registro dei siti |
 | `Firewall: NAT: Destination NAT` | Vedere le porte inoltrate, in Sicurezza |
 | `Services: Intrusion Detection` | Accendere Suricata e leggerne gli avvisi, in Protezione |
 | `Diagnostics: NDP Table` | Contare anche il traffico IPv6 |
@@ -139,6 +140,10 @@ OPNsense non ha permessi di sola lettura per queste pagine: ognuno dà anche la 
 **Persone, modalità, quarantena.** Orari, limiti e modalità li applica EzyOpn. Il tempo al giorno è una stima: conta i mezzi minuti in cui un dispositivo scambia almeno 150 kB, anche in sottofondo. Con la quarantena un dispositivo nuovo può usare la rete per qualche decina di secondi prima di essere isolato, e verso la propria rete locale non è mai isolato.
 
 **Filtri.** Usano gli elenchi di Unbound e valgono solo per chi usa il DNS di OPNsense. Giochi e video sono elenchi brevi di EzyOpn. I filtri di un gruppo seguono gli indirizzi IPv4 dei suoi dispositivi: chi chiede il DNS in IPv6 riceve solo quelli di tutta la casa.
+
+**Siti visitati.** Il registro legge le statistiche di Unbound: si accendono in OPNsense, Reporting, Unbound DNS. È spento all'inizio, dura tre giorni (o uno, o sette) e si cancella quando lo spegni. Non va a Ettore, a Claude o al SIEM; i siti che scegli di bloccare o consentire compaiono invece nella cronologia delle modifiche. OPNsense conserva per conto suo le richieste per sette giorni. Mostra i nomi chiesti al DNS, non le pagine lette. Avvisa chi vive in casa prima di accenderlo.
+
+**CrowdSec.** Facoltativo, con un account gratuito. L'alias `crowdsec`, con le credenziali, lo crei tu in OPNsense: i passi sono in Protezione. EzyOpn controlla solo che esista e non legge le credenziali.
 
 **Paesi.** Serve l'elenco degli indirizzi, che OPNsense scarica con una chiave gratuita di [MaxMind](https://docs.opnsense.org/manual/how-tos/maxmind_geo_ip.html): si imposta in Firewall, Aliases, GeoIP settings. EzyOpn non legge né mostra la chiave. Conta dove si trova il server, non chi lo gestisce. L'Italia non si può bloccare.
 

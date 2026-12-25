@@ -31,12 +31,12 @@ class Traffic(threading.Thread):
             if not dev or not outside(there): continue
             # il primo valore e' il verso di chi ha aperto il collegamento
             self.svc.protect.contact(dev["mac"], there)
-            if r.get("direction") == "in": self.svc.habits.see(dev["mac"], there, int(r["dst_port"]) if str(r.get("dst_port")).isdigit() else 0, r["id"], r.get("age", ""))
             up, down = (int(b[0]), int(b[1])) if r.get("direction") == "in" else (int(b[1]), int(b[0]))
             key = (r["id"], r.get("iface"))
             now[key] = (up, down)
             was = self.last.get(key, (0, 0)) if self.last is not None else (up, down)
             if up < was[0] or down < was[1]: was = (0, 0)  # identificativo riusato
+            if r.get("direction") == "in": self.svc.habits.see(dev["mac"], there, int(r["dst_port"]) if str(r.get("dst_port")).isdigit() else 0, r["id"], r.get("age", ""), up, down, (up, down) != was)
             d = out.setdefault((dev["mac"], there), [0, 0])
             d[0] += down - was[1]
             d[1] += up - was[0]

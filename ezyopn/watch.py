@@ -60,7 +60,7 @@ class Watch(threading.Thread):
         n, h = 0, self.svc.habits
         while not self.svc.stop.wait(60):
             n += 1
-            for every, job in ((5, self.unusual), (30, self.hits), (1, self.morning), (360, self.svc.updates.check), (1, h.offline), (5, h.beacon), (5, h.night), (10, h.plan), (15, h.ports), (1440, h.clean)):
+            for every, job in ((5, self.unusual), (30, self.hits), (1, self.morning), (360, self.svc.updates.check), (1, h.offline), (5, h.beacon), (5, h.long), (5, h.night), (10, h.plan), (15, h.ports), (1440, h.clean)):
                 if n % every and not (every == 360 and n == 1): continue  # gli aggiornamenti anche appena acceso
                 try: job()
                 except Exception as e: log.warning("%s: %s", job.__name__, e)

@@ -1,7 +1,8 @@
 """Filtri DNS per categoria, con gli elenchi di Unbound in OPNsense. Tocca solo quelli creati da EzyOpn."""
-import logging, threading, time
+import logging, re, threading, time
 from .opnsense import OpnError
 from .rules import RuleError
+from .sites import domain
 
 log = logging.getLogger("dns")
 GAMES = ["roblox.com", "rbxcdn.com", "epicgames.com", "fortnite.com", "unrealengine.com", "minecraft.net", "mojang.com", "minecraftservices.com", "steampowered.com", "steamcontent.com",
@@ -31,14 +32,18 @@ class Filters(threading.Thread):
 
     def wanted(self):
         """Un elenco per la casa e uno per ogni gruppo, con gli indirizzi attuali dei suoi dispositivi."""
-        f, out, ip = self.home.settings()["filters"], {}, {d["mac"]: d["ip"] for d in self.store.rows("SELECT mac, ip FROM devices")}
+        s, out = self.home.settings(), {}
+        f, d = {"all": [], **s["filters"]}, s["domains"]
+        free = ",".join(rf"(.*\.)?{re.escape(x)}$" for x in d["allow"])  # OPNsense confronta dall'inizio del nome
+        ip = {d["mac"]: d["ip"] for d in self.store.rows("SELECT mac, ip FROM devices")}
         groups = {str(g["id"]): g for g in self.home.groups()}
         for scope, cats in f.items():
             cats = [c for c in CATEGORIES if c in cats]
-            if not cats or (scope != "all" and scope not in groups): continue
+            mine = d["block"] if scope == "all" else []
+            if not (cats or mine) or (scope != "all" and scope not in groups): continue
             nets = [] if scope == "all" else sorted({ip[m] for m in groups[scope]["macs"] if ip.get(m) and ":" not in ip[m]})
             if scope != "all" and not nets: continue  # vuoto vorrebbe dire "tutti"
-            out[scope] = {"enabled": "1", "type": ",".join(x for c in cats for x in CATEGORIES[c][2]), "wildcards": ",".join(x for c in cats for x in CATEGORIES[c][3]),
+            out[scope] = {"enabled": "1", "type": ",".join(x for c in cats for x in CATEGORIES[c][2]), "wildcards": ",".join(dict.fromkeys([x for c in cats for x in CATEGORIES[c][3]] + mine)), "allowlists": free,
                           "source_nets": ",".join(nets), "description": "EzyOpn: " + ("tutta la casa" if scope == "all" else groups[scope]["name"])}
         return out
 
@@ -71,9 +76,24 @@ class Filters(threading.Thread):
         self.wake.set()
         return self.view()
 
+    def chosen(self): return self.home.settings()["domains"]
+
+    def choose(self, b):
+        """Un sito scelto a mano: sempre bloccato, sempre consentito, o come decidono i filtri."""
+        what, d = b.get("what"), self.chosen()
+        if what not in ("block", "allow", None): raise RuleError("Scelta non valida.")
+        x = domain(b["domain"]) if what else str(b["domain"])
+        d = {k: [y for y in v if y != x] + ([x] if k == what else []) for k, v in d.items()}
+        if max(map(len, d.values())) > 300: raise RuleError("Al massimo 300 siti per elenco.")
+        self.home.change(domains=d)
+        self.audit({"block": "Sito bloccato: ", "allow": "Sito consentito: ", None: "Sito non più scelto a mano: "}[what] + x, "app")
+        self.busy = True
+        self.wake.set()
+        return {"ok": True}
+
     def view(self):
         f = self.home.settings()["filters"]
-        return {"categories": [{"key": k, "name": v[0], "about": v[1]} for k, v in CATEGORIES.items()], "busy": self.busy, "error": self.error,
+        return {"categories": [{"key": k, "name": v[0], "about": v[1]} for k, v in CATEGORIES.items()], "busy": self.busy, "error": self.error, "chosen": self.chosen(),
                 "scopes": [{"scope": "all", "name": "Tutta la casa", "on": f.get("all", [])}] + [{"scope": str(g["id"]), "name": g["name"], "on": f.get(str(g["id"]), [])} for g in self.home.groups()]}
 
     def run(self):

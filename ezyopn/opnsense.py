@@ -17,9 +17,11 @@ OURS = "/api/firewall/alias/search_item?rowCount=-1&searchPhrase=ezyopn_"
 IDS, IDS_SETS, IDS_STATUS = "/api/ids/settings/get", "/api/ids/settings/list_rulesets?rowCount=-1", "/api/ids/service/status"
 GEO = "/api/firewall/alias/get_geo_i_p"
 FILTERS = "/api/unbound/settings/search_dnsbl"
+DNS_ON, DNS_LOG, DNS_WHO = "/api/unbound/overview/is_enabled", "/api/unbound/overview/search_queries", "/api/unbound/overview/rolling/1/1"
+CROWD = "/api/firewall/alias/get_alias_u_u_i_d/crowdsec"  # dice solo se esiste: le credenziali che contiene non si leggono
 INCOMING = "/api/firewall/filter/search_rule?rowCount=-1&interface="
 STATES = "/api/diagnostics/firewall/query_states"
-ALLOWED = {ARP, TIME, RES, NETS, RULES, NDP, SYSTEM, STATS, TEMPLATE, FORWARDS, FILTERS, GEO, OURS, IDS, IDS_SETS, IDS_STATUS, *LEASES.values()}
+ALLOWED = {ARP, TIME, RES, NETS, RULES, NDP, SYSTEM, STATS, TEMPLATE, FORWARDS, FILTERS, GEO, OURS, IDS, IDS_SETS, IDS_STATUS, DNS_ON, DNS_LOG, DNS_WHO, CROWD, *LEASES.values()}
 _ID = "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
 WRITES = re.compile(f"/api/(firewall/(alias/(set_item|del_item)/{_ID}|alias/reconfigure|filter/(set_rule|del_rule)/{_ID}"
                     f"|filter/toggle_rule/{_ID}/[01]|filter/apply)|diagnostics/firewall/kill_states"
@@ -115,6 +117,24 @@ class Opnsense:
         """Gli ultimi avvisi, dal piu' recente. E' una lettura, anche se OPNsense la vuole in POST."""
         r = self._send("POST", "/api/ids/service/query_alerts", {"current": 1, "rowCount": n})
         return r.get("rows") or [] if isinstance(r, dict) else []
+
+    def dns_stats(self):
+        r = self.get(DNS_ON)
+        return isinstance(r, dict) and str(r.get("enabled")) in ("1", "True")
+
+    def dns_queries(self):
+        """Le ultime mille richieste DNS, dalla piu' recente."""
+        r = self.get(DNS_LOG)
+        return r["rows"] if isinstance(r, dict) and isinstance(r.get("rows"), list) else []
+
+    def dns_clients(self):
+        """[(indirizzo, nome)] dei dispositivi che hanno usato il DNS nell'ultima ora."""
+        r = self.get(DNS_WHO)
+        return {(str(ip), str(x.get("hostname") or "")) for part in (r.values() if isinstance(r, dict) else ()) if isinstance(part, dict) for ip, x in part.items() if isinstance(x, dict)}
+
+    def has_crowdsec(self):
+        r = self.get(CROWD)
+        return isinstance(r, dict) and bool(r.get("uuid"))
 
     def rule_stats(self):
         r = self.get(STATS)

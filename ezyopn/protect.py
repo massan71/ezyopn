@@ -10,6 +10,7 @@ REDPILL, SURE = "https://massan71.github.io/breach-monitor/api/iocs.json", 75
 FEEDS = {"rp": ("Red Pill, server di malware e attacchi", [REDPILL], "0.25"), "drop": ("Reti in mano a criminali (Spamhaus)", ["https://www.spamhaus.org/drop/drop.txt", "https://www.spamhaus.org/drop/dropv6.txt"], "0.5"),
          "c2": ("Server di comando di malware (abuse.ch)", ["https://feodotracker.abuse.ch/downloads/ipblocklist.txt"], "0.25"),
          "et": ("Indirizzi ostili noti (Emerging Threats)", ["https://rules.emergingthreats.net/fwrules/emerging-Block-IPs.txt"], "0.5")}
+NAMES = {**{k: v[0] for k, v in FEEDS.items()}, "crowd": "Segnalato da CrowdSec"}
 # Red Pill pubblica un JSON: OPNsense ne estrae solo indirizzi con fiducia alta, senza le uscite di Tor. Gli indirizzi di casa si scartano anche se ci finissero per errore
 MORE = {"rp": {"type": "urljson", "path_expression": f'.data[] | select((.type=="ip" or .type=="ip:port" or .type=="cidr") and (.confidence // 0) >= {SURE} and (.tor // false | not)) | select(.ioc | test("^(10|127|0|169[.]254|192[.]168|172[.](1[6-9]|2[0-9]|3[01]))[.]") | not) | if .type=="ip:port" then (.ioc | split(":")[0]) else .ioc end'}}
 # gruppi di regole utili in casa, senza quelli che segnalano traffico normale
@@ -99,7 +100,7 @@ class Protect(threading.Thread):
         self.wake, self.busy, self.errors, self.lock = threading.Event(), None, {}, threading.Lock()
         self.step, self.again, self.patience = "", {}, 240  # secondi concessi a Suricata per partire
 
-    def settings(self): return {"lists": False, "behave": False, "pause": False, "ids": False, "free": [], **self.svc.house.settings()["protect"]}
+    def settings(self): return {"lists": False, "crowd": False, "behave": False, "pause": False, "ids": False, "free": [], **self.svc.house.settings()["protect"]}
 
     # --- eventi
     def record(self, cat, mac, other, text, detail="", n=1):
@@ -116,7 +117,7 @@ class Protect(threading.Thread):
 
     def blocked(self, items):
         """Collegamenti fermati dagli elenchi: (mac, destinazione, elenco)."""
-        for mac, dst, feed in items: self.record("list", mac, dst, "Ha cercato un indirizzo pericoloso", self.redpill.about(dst) or FEEDS[feed][0])
+        for mac, dst, feed in items: self.record("list", mac, dst, "Ha cercato un indirizzo pericoloso", self.redpill.about(dst) or NAMES[feed])
 
     def contact(self, mac, dst):
         """Collegamento in corso verso un indirizzo segnalato con fiducia piu' bassa: si annota, senza bloccare ne' allarmare."""
@@ -200,14 +201,15 @@ class Protect(threading.Thread):
     def apply(self):
         with self.lock:
             s, c = self.settings(), self.svc.control
-            want = {"lists": s["lists"], "ids": s["ids"]}
-            have = {"lists": bool(self.store.meta("feeds_made")), "ids": bool(self.store.meta("ids_ready"))}
+            want = {"lists": s["lists"], "crowd": s["crowd"], "ids": s["ids"]}
+            have = {"lists": bool(self.store.meta("feeds_made")), "crowd": bool(self.store.meta("crowd_made")), "ids": bool(self.store.meta("ids_ready"))}
             if not want["ids"] and self.store.meta("ids_made"): have["ids"] = True  # acceso solo a meta': va comunque riportato com'era
             for part in want:
                 if want[part] == have[part] or time.time() < self.again.get(part, 0): continue
                 self.busy = part
                 try:
                     if part == "lists": c.feeds(want[part], FEEDS, MORE)
+                    elif part == "crowd": c.crowd(want[part])
                     elif want[part]:
                         self.ids_on()
                         self.store.set_meta("ids_last", time.time())
@@ -250,20 +252,21 @@ class Protect(threading.Thread):
     def save(self, b):
         self.svc.need()
         s = self.settings()
-        for k in ("lists", "behave", "pause", "ids"):
+        for k in ("lists", "crowd", "behave", "pause", "ids"):
             if k in b: s[k] = b[k] is True
         if "free" in b:
             free = sorted({str(m).lower() for m in b["free"]})
             if not set(free) <= {r["mac"] for r in self.store.rows("SELECT mac FROM devices")}: raise RuleError("Uno dei dispositivi non è conosciuto.")
             s["free"] = free
+        if b.get("crowd") is True and not self.fw.has_crowdsec(): raise RuleError("In OPNsense non c'è ancora l'alias «crowdsec»: segui i passi qui sotto.")
         self.svc.house.change(protect=s)
-        names = {"lists": "indirizzi pericolosi", "behave": "comportamenti", "pause": "pausa automatica", "ids": "Suricata"}
+        names = {"lists": "indirizzi pericolosi", "crowd": "CrowdSec", "behave": "comportamenti", "pause": "pausa automatica", "ids": "Suricata"}
         self.svc.audit("Protezione: " + (", ".join(names[k] for k in names if s[k]) or "spenta"), "app")
-        for k in ("lists", "ids"):
+        for k in ("lists", "crowd", "ids"):
             if k in b:
                 self.errors.pop(k, None)
                 self.again.pop(k, None)
-        self.busy = next((k for k in ("lists", "ids") if k in b), None)
+        self.busy = next((k for k in ("lists", "crowd", "ids") if k in b), None)
         self.wake.set()
         return self.view()
 
@@ -277,7 +280,12 @@ class Protect(threading.Thread):
         if self.store.meta("feeds_made"):
             try: feeds = [{"name": FEEDS[k][0], "count": v} for k, v in self.svc.control.feed_sizes(FEEDS).items()]
             except OpnError as e: self.errors["feeds"] = str(e)
-        return {**self.settings(), "busy": self.busy, "step": self.step, "errors": self.errors, "cats": CATS, "times": [(start // step + i) * step * 3600 for i in range(n)], "step": step * 3600, "by_cat": by, "feeds": feeds,
+        crowd = {"set": None, "count": None}
+        try:
+            crowd["set"] = self.fw.has_crowdsec()
+            if self.store.meta("crowd_made"): crowd["count"] = self.svc.control.feed_sizes(["crowd"])["crowd"]
+        except OpnError as e: log.debug("CrowdSec: %s", e)
+        return {**self.settings(), "crowdsec": crowd, "busy": self.busy, "step": self.step, "errors": self.errors, "cats": CATS, "times": [(start // step + i) * step * 3600 for i in range(n)], "step": step * 3600, "by_cat": by, "feeds": feeds,
                 "ids_ready": bool(self.store.meta("ids_ready")), "ids_own": bool(made.get("own")), "redpill": {"count": len(self.redpill.ips), "date": self.redpill.date, "error": self.redpill.error},
                 "events": self.store.rows("SELECT t.cat, t.mac, t.text, t.detail, MAX(t.other) other, SUM(t.n) n, MAX(t.ts) ts, d.name, d.custom_name, d.vendor, d.ip FROM threats t LEFT JOIN devices d USING(mac)"
                                           " WHERE t.hour>=? GROUP BY t.cat, t.mac, t.text, t.detail ORDER BY MAX(t.ts) DESC LIMIT 40", (start,))}
