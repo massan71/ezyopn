@@ -1,8 +1,8 @@
-import base64, hashlib, http.client, io, json, os, re, shutil, socket, sqlite3, ssl, subprocess, sys, tarfile, tempfile, threading, time, unittest, urllib.error, urllib.request
+import base64, hashlib, http.client, io, json, os, re, shutil, socket, sqlite3, ssl, subprocess, sys, tarfile, tempfile, threading, time, unittest, urllib.error, urllib.request, unittest.mock
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from datetime import datetime
-from ezyopn import auth, control, dns, doctor, ettore, habits, household, line, mcp, notify, protect, rules, setup, sites, speed, update, events, filterlog, inventory, traffic, watch
+from ezyopn import auth, control, dhcp, dns, fingerbank, doctor, ettore, habits, household, line, mcp, notify, protect, rules, setup, sites, speed, update, events, filterlog, inventory, traffic, watch
 from ezyopn.__main__ import Service
 from ezyopn.store import Store
 from ezyopn.opnsense import Opnsense, OpnError
@@ -56,6 +56,17 @@ class Unit(unittest.TestCase):
     def test_cef_escape(self):
         d = {"ip": "192.168.1.7", "mac": "aa:00:00:00:00:07", "name": "x=1 act=pass|y", "random_mac": 1}
         self.assertIn("shost=x\\=1 act\\=pass|y ", events.render(events.new_device(d, "fw"), "cef"))
+
+    @staticmethod
+    def packet(mac, *opts, op=1):
+        return bytes([op, 1, 6, 0]) + bytes(24) + bytes.fromhex(mac.replace(":", "")) + bytes(10 + 192) + b"\x63\x82\x53\x63" + b"".join(bytes([k, len(v)]) + v for k, v in opts) + b"\xff"
+
+    def test_dhcp(self):
+        P, M = self.packet, "aa:00:00:00:00:51"
+        self.assertEqual(dhcp.parse(P(M, (53, b"\x01"), (12, b"nome-privato"), (55, bytes([1, 3, 6])), (60, b"android\x00-dhcp"))), {"mac": M, "fp": "1,3,6", "vendor": "android-dhcp"})
+        good = P(M, (53, b"\x03"), (55, b"\x01"))
+        for bad in (b"", good[:200], good[:-3], P(M, (53, b"\x05"), (55, b"\x01")), P(M, (53, b"\x01")), P(M, (53, b"\x01"), (55, b"\x01"), op=2), os.urandom(300)): self.assertIsNone(dhcp.parse(bad))
+        self.assertIsNone(dhcp.parse(good[:-1] + bytes([60, 200, 1])))  # lunghezza falsa
 
     def test_only_reads(self):
         with self.assertRaises(OpnError): Opnsense("https://x", KEY, SECRET).get("/api/firewall/filter/apply")
@@ -705,6 +716,38 @@ class EndToEnd(unittest.TestCase):
             self.assertNotIn("esempio.it", json.dumps(mcp.Server(s).status({})))
         finally:
             s.stop.set(); th.join(20)
+
+    def test_fingerbank(self):
+        asked, answer = [], {}
+        class F(BaseHTTPRequestHandler):
+            def do_POST(s):
+                b = json.loads(s.rfile.read(int(s.headers["Content-Length"]))); asked.append((s.path, s.headers["Authorization"], b)); code, x = answer.get("force") or ((200, answer["dhcp"]) if "dhcp_fingerprint" in b else (200, answer["mac"]) if b["mac"].startswith("000000") else (404, {}))
+                raw = json.dumps(x).encode(); s.send_response(code); s.send_header("Content-Length", str(len(raw))); s.end_headers(); s.wfile.write(raw)
+            def log_message(s, *a): pass
+        fb = HTTPServer(("127.0.0.1", 0), F); threading.Thread(target=fb.serve_forever, daemon=True).start()
+        answer |= {"dhcp": {"device": {"name": "Telecamera <b>X</b>"}, "device_name": "Internet of Things (IoT)/Telecamera <b>X</b>", "score": 88}, "mac": {"device": {"name": "Marca"}, "device_name": "Hardware Manufacturer/Marca", "score": 40}}
+        with unittest.mock.patch.dict(os.environ, {"EZYOPN_FINGERBANK_KEY": "f" * 40}): s, th = self.controlled(fingerbank={"enabled": True, "url": f"http://127.0.0.1:{fb.server_port}"})
+        try:
+            G = s.finger; G.gap = 0; G.wake.set(); dev = lambda m: s.store.one("SELECT * FROM devices WHERE mac=?", (m,))
+            self.assertTrue(wait(lambda: s.store.one("SELECT 1 FROM kinds"))); G.tick()
+            full = s.store.one("SELECT mac FROM devices WHERE random_mac=0")
+            if full: self.assertEqual((dev(full["mac"])["guess"], dev(full["mac"])["guess_from"]), ("Marca", "mac"))
+            self.assertEqual(dev(self.CAM)["guess"], "")  # MAC casuale e nessun annuncio: non si chiede niente
+            # un annuncio vero, dal processo che ascolta fino al dispositivo
+            a, b = socket.socket(socket.AF_INET, socket.SOCK_DGRAM), socket.socket(socket.AF_INET, socket.SOCK_DGRAM); a.bind(("127.0.0.1", 0)); a.settimeout(.2); go = [1]
+            t = threading.Thread(target=dhcp.listen, args=(a, G.path, lambda: go)); t.start(); pk = Unit.packet(self.CAM, (53, b"\x01"), (12, b"nome-privato"), (55, bytes([1, 3, 6])), (60, b"dhcpcd"))
+            for _ in range(5): b.sendto(pk, a.getsockname())
+            self.assertTrue(wait(lambda: dev(self.CAM)["guess"])); go.clear(); t.join(5); a.close(); b.close(); d = dev(self.CAM)
+            self.assertEqual((d["guess"], d["guess_kind"], d["guess_score"], d["guess_from"], d["name"]), ("Telecamera <b>X</b>", "Apparecchio smart", 88, "dhcp", "Telecamera"))
+            n = len(asked); G.tick(); self.assertEqual(len(asked), n)  # ogni domanda si fa una volta
+            sent = json.dumps([x[2] for x in asked]); self.assertNotIn("nome-privato", sent); self.assertNotIn(self.CAM.replace(":", ""), sent.replace(":", "")); self.assertEqual({len(x[2].get("mac", "0" * 12)) for x in asked}, {12}); self.assertTrue(all(x[2].get("mac", "000000").endswith("000000") for x in asked)); self.assertEqual({x[1] for x in asked}, {"Bearer " + "f" * 40})
+            # chiave rifiutata: si ferma e lo dice; i risultati restano
+            answer["force"] = (401, {}); s.store.write("DELETE FROM kinds"); G.tick(); n = len(asked); G.tick(); self.assertEqual((G.view()["error"], len(asked), dev(self.CAM)["guess_score"]), ("chiave non valida", n, 88))
+            # risposte poco sicure o malformate
+            self.assertEqual(fingerbank.read({"device": None, "device_name": 5, "score": "x"}), ("5", "", 0)); answer["force"] = (200, {"device": {"name": "Boh"}, "score": 12}); G.until = 0; G.tick(); self.assertEqual(dev(self.CAM)["guess"], "")
+            self.assertEqual(s.settings(None)["finger"]["total"], len(s.devices({})))
+        finally:
+            s.stop.set(); th.join(20); fb.shutdown(); fb.server_close()
 
     def test_stats(self):
         s, th = self.controlled(); S = s.stats

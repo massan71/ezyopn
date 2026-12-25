@@ -127,7 +127,7 @@ class Server:
     def devices(self, a):
         by, w = {m: i for i, m in self._ids().items()}, self.svc.world()
         gb = {t["mac"]: t for t in self.svc.traffic.day()["top"]} if self.svc.traffic else {}
-        return [{"id": by[d["mac"]], "nome": w.name(d["mac"]), "produttore": d["vendor"], "rete": d["interface"], "ip": d["ip"], "collegato": bool(d["online"]), "visto": self._when(d["last_seen"]),
+        return [{"id": by[d["mac"]], "nome": w.name(d["mac"]), "produttore": d["vendor"], "tipo_probabile": d["guess"] or None, "rete": d["interface"], "ip": d["ip"], "collegato": bool(d["online"]), "visto": self._when(d["last_seen"]),
                  "stato": "quarantena" if d["quarantine"] else {"pause": "in pausa", "block": "bloccato"}.get(d["hold"], "libero"), "bloccati_24h": d["blocked"],
                  "MB_24h": round(sum(gb.get(d["mac"], {}).get(x, 0) for x in ("down", "up")) / 1e6)} for d in self.svc.devices(None) if d["mac"] in by]
 

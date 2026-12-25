@@ -436,6 +436,8 @@ Object.assign(pages, {
       caps.notify ? el("div", { class: "card list" }, ...s.kinds.map(k => el("div", { class: "row" }, el("div", {}, el("b", {}, kinds[k])), sw(s.notify.includes(k), kinds[k], () => save({ notify: s.notify.includes(k) ? s.notify.filter(x => x !== k) : [...s.notify, k] })))),
         el("div", { class: "row" }, el("div", {}, el("b", {}, "Prova"), el("small", {}, ntfy?.error ? "Ultimo invio non riuscito: " + ntfy.error : "Manda un avviso adesso")), act("Invia", "", async () => { await api("/api/notify/test", { ok: true }); show(); }, say))) : off("--enable-notify"),
       el("a", { class: "card row1", href: "#update" }, el("div", {}, el("b", {}, "Aggiornamento di EzyOpn"), el("div", { class: "mute" }, caps.update ? "Nuova versione disponibile" : "Controlla e installa da qui")), "›"),
+      el("h2", {}, "Riconoscimento dei dispositivi"), !s.finger ? off("--enable-fingerbank") : el("div", { class: "card" }, el("div", { class: "row1" }, el("b", {}, "Fingerbank"), el("div", {}, `${s.finger.known} su ${s.finger.total}`)), s.finger.error ? el("div", { class: "warn" }, "Fingerbank: " + s.finger.error) : null,
+        el("div", { class: "mute" }, s.finger.heard ? `${s.finger.dhcp} riconosciuti dagli annunci DHCP, ultimo ${when(s.finger.heard)}.` : "Ancora nessun annuncio DHCP: per ora si vede solo il produttore. Arrivano quando un dispositivo si ricollega."), el("div", { class: "mute" }, "A Fingerbank vanno solo l'impronta DHCP e il produttore, mai nomi, indirizzi o MAC completi.")),
       caps.ha ? null : el("h2", {}, "Home Assistant e Alexa"), caps.ha ? null : off("--enable-ha")];
   }
 });

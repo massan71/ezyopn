@@ -114,7 +114,7 @@ const pages = {
     return [el("h1", {}, "Dispositivi"),
       el("div", { class: "chips" }, ...groups.map(g => el("button", { "aria-pressed": String(g === filter), onclick: () => { filter = g; show(); } }, g))),
       list.length ? el("div", { class: "card list" }, ...list.map(d => el("a", { class: "row", href: "#device/" + encodeURIComponent(d.mac) },
-        el("div", {}, el("b", {}, name(d)), el("small", {}, [d.interface, d.ip].filter(Boolean).join(", "))),
+        el("div", {}, el("b", {}, name(d)), el("small", {}, [d.guess, d.interface, d.ip].filter(Boolean).join(", "))),
         el("div", { class: "num" }, d.quarantine ? "Quarantena" : d.hold === "pause" ? "In pausa" : d.hold ? "Bloccato" : d.online ? "Collegato" : "Assente", el("small", {}, d.blocked ? num(d.blocked) + " bloccati" : "")))))
         : el("div", { class: "card" }, "Nessun dispositivo qui.")];
   },
@@ -131,7 +131,7 @@ const pages = {
         e.preventDefault();
         try { await api("/api/device", { mac: d.mac, name: input.value }); input.blur(); show(); } catch (x) { fail(x, say); }
       } }, el("label", { for: "nm" }, "Nome"), input, el("button", { class: "main" }, "Salva nome"), say),
-      el("div", { class: "card list" }, info("Indirizzo", d.mac, d.ip || "n.d."), info("Rete", "", d.interface || "n.d."), info("Produttore", "", d.random_mac ? "MAC casuale" : d.vendor || "Sconosciuto"), info("Prima volta", "", when(d.first_seen))),
+      el("div", { class: "card list" }, info("Indirizzo", d.mac, d.ip || "n.d."), info("Rete", "", d.interface || "n.d."), info("Produttore", "", d.random_mac ? "MAC casuale" : d.vendor || "Sconosciuto"), d.guess ? info(d.guess_score > 75 ? "Quasi certamente è" : d.guess_score > 50 ? "Probabilmente è" : "Forse è", [d.guess_kind !== d.guess && d.guess_kind, d.guess_from === "mac" ? "dedotto solo dal produttore" : "da come si presenta in rete"].filter(Boolean).join(", "), d.guess) : null, info("Prima volta", "", when(d.first_seen))),
       t ? el("h2", {}, `Traffico, 24 ore: ${size(t.down)} scaricati, ${size(t.up)} inviati`) : null,
       t?.top.length ? el("div", { class: "card list" }, ...t.top.map(x => info(site(x), x.name && x.dst, size(x.down + x.up)))) : null,
       caps.control ? el("a", { class: "card row1", href: "#sites/" + encodeURIComponent(d.mac) }, el("b", {}, "Siti visitati"), "›") : null,
@@ -144,7 +144,7 @@ const pages = {
     return [el("div", { class: "head" }, el("div", {}, el("h1", {}, "Allarmi"), el("div", { class: "mute" }, open ? open + " da vedere" : "Tutto visto")), el("a", { class: "btn main", href: "#habits" }, "Scegli")),
       ...(a.length ? a.map(x => el("div", { class: "card" + (x.handled ? " done" : "") },
         el("div", {}, el("div", { class: "mute" }, when(x.ts)), x.mac ? el("a", { class: "name", href: "#device/" + encodeURIComponent(x.mac) }, name(x)) : null,
-          el("div", { class: x.mac ? "mute" : "name" }, x.kind === "new_device" ? (x.quarantine ? "Nuovo dispositivo, in quarantena" : "Nuovo dispositivo in rete") + (x.ip ? ", " + x.ip : "") + (x.random_mac ? ", MAC casuale" : "") : x.message)),
+          el("div", { class: x.mac ? "mute" : "name" }, x.kind === "new_device" ? (x.quarantine ? "Nuovo dispositivo, in quarantena" : "Nuovo dispositivo in rete") + (x.ip ? ", " + x.ip : "") + (x.random_mac ? ", MAC casuale" : "") + (x.guess ? ". Sembra: " + x.guess : "") : x.message)),
         x.handled ? null : x.quarantine ? el("div", { class: "two" }, act("Accetta", "main", async () => { await api("/api/accept", { mac: x.mac }); show(); }), act("Lascia isolato", "", async () => { await api("/api/alarm", { id: x.id }); show(); }))
           : !x.mac ? act("Segna come visto", "", async () => { await api("/api/alarm", { id: x.id }); show(); }) : el("div", { class: caps.control && !x.hold ? "two" : "" },
           caps.control && !x.hold ? act("Blocca", "stop", async () => { await hold(x.mac, "block"); await api("/api/alarm", { id: x.id }); show(); }) : null,

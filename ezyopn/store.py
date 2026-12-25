@@ -18,6 +18,8 @@ CREATE TABLE IF NOT EXISTS geo(hour INTEGER, mac TEXT, dst TEXT, n INTEGER, PRIM
 CREATE TABLE IF NOT EXISTS threats(hour INTEGER, cat TEXT, mac TEXT, text TEXT, other TEXT, detail TEXT, n INTEGER, ts REAL, PRIMARY KEY(hour, cat, mac, text, other, detail)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS sites(hour INTEGER, mac TEXT, host TEXT, blocked INTEGER, n INTEGER, ts REAL, why TEXT, policy TEXT, PRIMARY KEY(hour, mac, host, blocked)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS reasons(hour INTEGER, reason TEXT, n INTEGER, PRIMARY KEY(hour, reason)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS fingers(mac TEXT PRIMARY KEY, fp TEXT, vendor TEXT, ts REAL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS kinds(sig TEXT PRIMARY KEY, name TEXT, kind TEXT, score INTEGER, ts REAL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS habits(mac TEXT, net TEXT, first REAL, last REAL, PRIMARY KEY(mac, net)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS daily(day TEXT, mac TEXT, down INTEGER, up INTEGER, PRIMARY KEY(day, mac)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS active(day TEXT, who TEXT, secs INTEGER, PRIMARY KEY(day, who)) WITHOUT ROWID;
@@ -37,7 +39,7 @@ class Store:
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(SCHEMA)
-        for table, col, kind in (("alarms", "handled", "INTEGER DEFAULT 0"), ("alarms", "mute", "TEXT DEFAULT ''"), ("devices", "custom_name", "TEXT DEFAULT ''"), ("sessions", "fresh", "REAL DEFAULT 0"),
+        for table, col, kind in (("alarms", "handled", "INTEGER DEFAULT 0"), ("alarms", "mute", "TEXT DEFAULT ''"), ("devices", "custom_name", "TEXT DEFAULT ''"), ("devices", "guess", "TEXT DEFAULT ''"), ("devices", "guess_kind", "TEXT DEFAULT ''"), ("devices", "guess_score", "INTEGER DEFAULT 0"), ("devices", "guess_from", "TEXT DEFAULT ''"), ("sessions", "fresh", "REAL DEFAULT 0"),
                                  ("devices", "quarantine", "INTEGER DEFAULT 0"), ("rules", "last_hit", "REAL"), ("geo", "country", "TEXT DEFAULT ''")):
             if col not in {r[1] for r in self.db.execute(f"PRAGMA table_info({table})")}:  # aggiorna i dati della 0.1
                 self.db.execute(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")

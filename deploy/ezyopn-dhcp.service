@@ -1,0 +1,22 @@
+[Unit]
+Description=EzyOpn, ascolto degli annunci DHCP per riconoscere i dispositivi
+After=network-online.target ezyopn.service
+Wants=network-online.target
+
+[Service]
+User=ezyopn
+Group=ezyopn
+WorkingDirectory=/opt/ezyopn
+ExecStart=/usr/bin/python3 -B -m ezyopn.dhcp
+Restart=on-failure
+RestartSec=30
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+MemoryMax=64M
+
+[Install]
+WantedBy=multi-user.target

@@ -119,7 +119,7 @@ def run(config):
 EXTRA = {"control": '\n[control]\nenabled = false\nwan = "wan"\ntimezone = "Europe/Rome"\n',
          "ai": '\n[ai]\nenabled = false\nurl = ""\nmodel = ""\n',
          "notify": '\n[notify]\nenabled = false\nurl = "https://ntfy.sh"\ntopic = ""\nprivate = false\nwebhook = ""\napp_url = ""\n',
-         "ha": '\n[ha]\nenabled = false\n', "mcp": '\n[mcp]\nenabled = false\n',
+         "ha": '\n[ha]\nenabled = false\n', "mcp": '\n[mcp]\nenabled = false\n', "fingerbank": '\n[fingerbank]\nenabled = false\n',
          "access": '\n[access]\nenabled = false\nport = 8788\nteam = ""\naud = ""\nemails = []\n'}
 
 
@@ -330,6 +330,48 @@ trattalo come una password. In alternativa puoi usare un server ntfy tuo.
     if not yes("È arrivato l'avviso di prova?"): return print("Notifiche non attivate. Controlla il nome del canale e ripeti il comando: il canale resta lo stesso.")
     _store(config, text, "notify", {"enabled": True, "url": url, "topic": topic, "private": private, "webhook": hook, "app_url": app}, {"EZYOPN_NTFY_TOKEN": token} if token else None)
     print("Fatto. In Impostazioni scegli per cosa essere avvisato.")
+
+
+def enable_fingerbank(config):
+    from .fingerbank import Refused, ask as interrogate, read
+    text, c = _load(config)
+    print("""
+Fingerbank riconosce che tipo di apparecchio è ogni dispositivo: una TV, una telecamera, una console.
+EzyOpn ascolta gli annunci DHCP della sua rete e invia a Fingerbank solo l'impronta DHCP e le prime tre
+coppie del MAC, che indicano il produttore. Mai nomi, indirizzi IP o MAC completi. Le impronte che
+Fingerbank non conosce entrano nel suo archivio.
+
+Serve una chiave gratuita: registrati su https://api.fingerbank.org/users/register e copia la «API key».
+Usane una sola per tutta la casa: Fingerbank blocca chi ne usa più di una dalla stessa linea.
+""")
+    if not yes("Hai la chiave e vuoi procedere?"): return print("Nessuna modifica.")
+    while True:
+        key = getpass.getpass("API key (non si vede): ").strip()
+        try:
+            set_secrets("", {"K": key})
+            x = interrogate(key, {"dhcp_fingerprint": "1,33,3,6,12,15,28,51,58,59,119"})
+            print("Chiave valida" + (f": un'impronta di prova risulta «{read(x)[0]}»." if x else "."))
+            break
+        except (Refused, ValueError) as e: print(f"Non funziona: {e}")
+    _store(config, text, "fingerbank", {"enabled": True}, {"EZYOPN_FINGERBANK_KEY": key})
+    subprocess.run(["systemctl", "enable", "ezyopn-dhcp"], check=True, capture_output=True)
+    subprocess.run(["systemctl", "restart", "ezyopn-dhcp"], check=True)
+    time.sleep(2)
+    if subprocess.run(["systemctl", "is-active", "--quiet", "ezyopn-dhcp"]).returncode: print("Attenzione: l'ascolto DHCP non è partito, quindi vedrai solo i produttori. Il motivo: journalctl -u ezyopn-dhcp")
+    print("Fatto. I primi risultati arrivano in pochi minuti, in Dispositivi. Diventano precisi quando ogni dispositivo si ricollega alla rete.")
+
+
+def disable_fingerbank(config):
+    from .store import Store
+    text, c = _load(config)
+    if not c.get("fingerbank", {}).get("enabled"): return print("Il riconoscimento non è attivo.")
+    subprocess.run(["systemctl", "disable", "--now", "ezyopn-dhcp"], capture_output=True)
+    _store(config, text, "fingerbank", {"enabled": False})
+    s = Store(c["database"])
+    s.write("DELETE FROM fingers")
+    s.write("DELETE FROM kinds")
+    s.write("UPDATE devices SET guess='', guess_kind='', guess_score=0, guess_from=''")
+    print("Fatto: riconoscimento spento e risultati cancellati.")
 
 
 def enable_ha(config):

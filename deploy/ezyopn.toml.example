@@ -70,3 +70,6 @@ enabled = false
 
 [mcp]                          # gestione da Claude: attiva con "ezyopn --enable-mcp"
 enabled = false
+
+[fingerbank]                   # riconosce il tipo dei dispositivi: attiva con "ezyopn --enable-fingerbank"
+enabled = false

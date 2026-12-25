@@ -46,11 +46,12 @@ Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsen
 **Collegare**
 
 - **Ettore:** il copilota, con l'API di Ollama. Risponde sulla rete, prepara le regole e scrive il riepilogo del mattino.
+- **Riconoscimento** del tipo di dispositivo con Fingerbank, facoltativo.
 - **Notifiche** sul telefono con ntfy, **Home Assistant e Alexa**, **Claude** tramite MCP, **SIEM** in ECS, CEF o syslog.
 
 Appena installato legge soltanto. Tutto ciò che modifica la rete si attiva a parte. Usa l'API ufficiale e la libreria standard di Python, senza altre dipendenze.
 
-> Versione iniziale. Installazione, app, pausa, regole, lettura di traffico, linea e sicurezza, e collegamento con Claude sono in uso su un sistema vero con OPNsense 26.7. Il resto (Ettore, tunnel Cloudflare, gruppi, modalità, quarantena, filtri, statistiche DNS, registro dei siti, paesi, protezione, CrowdSec, VPN, notifiche, Home Assistant) è stato provato con sistemi simulati, scritti seguendo il codice di OPNsense. Le segnalazioni sono benvenute.
+> Versione iniziale. Installazione, app, pausa, regole, lettura di traffico, linea e sicurezza, e collegamento con Claude sono in uso su un sistema vero con OPNsense 26.7. Il resto (Ettore, tunnel Cloudflare, gruppi, modalità, quarantena, filtri, statistiche DNS, registro dei siti, riconoscimento dei dispositivi, paesi, protezione, CrowdSec, VPN, notifiche, Home Assistant) è stato provato con sistemi simulati, scritti seguendo il codice di OPNsense. Le segnalazioni sono benvenute.
 
 EzyOpn è un progetto indipendente, non affiliato a OPNsense o Deciso.
 
@@ -154,6 +155,16 @@ OPNsense non ha permessi di sola lettura per queste pagine: ognuno dà anche la 
 
 **Traffico e linea.** Il traffico si calcola ogni 30 secondi dai collegamenti di OPNsense: quelli brevissimi possono sfuggire. La linea si misura con un collegamento a `1.1.1.1` e `8.8.8.8`; si cambiano o si spengono in `[line]`. La prova di velocità parte solo quando la chiedi, usa i server di Cloudflare e può consumare fino a 3 GB.
 
+### Riconoscimento dei dispositivi
+
+```bash
+pct exec 105 -- /usr/local/sbin/ezyopn --enable-fingerbank
+```
+
+[Fingerbank](https://www.fingerbank.org) dice che tipo di apparecchio è ogni dispositivo. Serve una chiave gratuita, una sola per tutta la casa. EzyOpn ascolta gli annunci DHCP con un servizio a parte, che non risponde mai a nessuno, e invia solo l'impronta DHCP e le prime tre coppie del MAC. Mai nomi, indirizzi o MAC completi. Le impronte sconosciute entrano nell'archivio di Fingerbank.
+
+Vede solo la rete in cui si trova il container. All'inizio conosce solo il produttore; diventa preciso quando un dispositivo si ricollega. I nomi che hai scelto non cambiano. Per spegnerlo e cancellare tutto: `--disable-fingerbank`.
+
 ### Notifiche
 
 ```bash
@@ -201,6 +212,7 @@ Dentro il container:
 | `ezyopn --enable-ai` | Collega Ettore a Ollama |
 | `ezyopn --enable-cloudflare` | Accesso da fuori casa |
 | `ezyopn --enable-notify` | Notifiche sul telefono |
+| `ezyopn --enable-fingerbank` | Riconosce il tipo dei dispositivi |
 | `ezyopn --enable-ha` | Interruttori per Home Assistant |
 | `ezyopn --enable-mcp` | Collegamento con Claude |
 | `journalctl -u ezyopn -f` | Mostra i log |

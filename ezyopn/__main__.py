@@ -1,7 +1,7 @@
 import argparse, getpass, hashlib, json, logging, os, queue, signal, socket, ssl, sys, threading, time, tomllib
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from . import api, auth, control, dns, ettore, events, filterlog, habits, household, inventory, line, mcp, notify, protect, rules, sites, speed, stats, traffic, update, watch
+from . import api, auth, control, dns, ettore, events, filterlog, fingerbank, habits, household, inventory, line, mcp, notify, protect, rules, sites, speed, stats, traffic, update, watch
 from .opnsense import Opnsense, OpnError
 from .siem import Sender
 from .store import Store
@@ -42,6 +42,7 @@ class Service:
         self.traffic = traffic.Traffic(self) if cfg.get("traffic", {}).get("enabled", True) else None
         self.updates = update.Updates()
         self.protect, self.habits = protect.Protect(self), habits.Habits(self)
+        self.finger = fingerbank.Fingerbank(self, secret("EZYOPN_FINGERBANK_KEY"), os.path.dirname(os.path.abspath(cfg.get("database", "/var/lib/ezyopn/ezyopn.db"))), cfg["fingerbank"].get("url") or fingerbank.URL) if cfg.get("fingerbank", {}).get("enabled") else None
         self.sites, self.stats = sites.Sites(self), stats.Stats(self)
         self.watch, self.speed = watch.Watch(self), speed.Speed(self.store, self.stop)
         reads = {"/api/status": lambda q: self.status(), "/api/home": self.home, "/api/devices": self.devices,
@@ -183,7 +184,7 @@ class Service:
 
     def settings(self, q):
         s = self.house.settings()
-        return {k: s[k] for k in ("quarantine", "brief", "notify")} | {"kinds": household.KINDS, "sinks": self.notify.view()}
+        return {k: s[k] for k in ("quarantine", "brief", "notify")} | {"kinds": household.KINDS, "sinks": self.notify.view(), "finger": self.finger.view() if self.finger else None}
 
     def settings_save(self, b):
         if b.get("quarantine"): self.need()
@@ -343,7 +344,7 @@ class Service:
             "SELECT dst, port, SUM(n) n FROM blocks WHERE mac=? AND hour>? GROUP BY dst, port ORDER BY n DESC LIMIT 12", (mac, h))}
 
     def alarms(self, q):
-        return self.store.rows("SELECT a.*, d.ip, d.name, d.custom_name, d.vendor, d.random_mac, d.quarantine, h.mode hold FROM alarms a"
+        return self.store.rows("SELECT a.*, d.guess, d.ip, d.name, d.custom_name, d.vendor, d.random_mac, d.quarantine, h.mode hold FROM alarms a"
                                " LEFT JOIN devices d USING(mac) LEFT JOIN holds h USING(mac) ORDER BY a.handled, a.id DESC LIMIT 100")
 
     def mute(self, b):
@@ -459,7 +460,7 @@ class Service:
         for t in work: t.start()
         if self.sender: self.sender.start()
         if self.control: threading.Thread(target=self.control.loop, args=(self.stop,), daemon=True).start()
-        for t in (self.traffic, self.line, self.watch, self.filters, self.notify, self.protect, self.sites if self.control else None):
+        for t in (self.traffic, self.line, self.watch, self.filters, self.notify, self.protect, self.sites if self.control else None, self.finger):
             if t: t.start()
         for w in self.web: threading.Thread(target=w.serve_forever, daemon=True).start()
         if not self.login.ready(): log.warning("password dell'app non impostata: usa --set-password")
@@ -480,7 +481,8 @@ def main():
     ap.add_argument("--setup", action="store_true", help="configurazione guidata")
     extra = {"enable_control": "attiva pausa, blocco e regole", "disable_control": "toglie da OPNsense cio' che EzyOpn ha creato e disattiva le modifiche",
              "enable_ai": "collega Ettore a Ollama", "enable_cloudflare": "accesso da fuori casa con Cloudflare",
-             "enable_notify": "notifiche sul telefono", "enable_ha": "interruttori per Home Assistant e Alexa", "enable_mcp": "gestione da Claude, con la tua approvazione"}
+             "enable_notify": "notifiche sul telefono", "enable_ha": "interruttori per Home Assistant e Alexa", "enable_mcp": "gestione da Claude, con la tua approvazione",
+             "enable_fingerbank": "riconosce il tipo dei dispositivi con Fingerbank", "disable_fingerbank": "spegne il riconoscimento e cancella i risultati"}
     for k, v in extra.items(): ap.add_argument("--" + k.replace("_", "-"), action="store_true", help=v)
     a = ap.parse_args()
     for k in extra:
