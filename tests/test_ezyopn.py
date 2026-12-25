@@ -1209,6 +1209,16 @@ class EndToEnd(unittest.TestCase):
             a = bridge(rpc("initialize", protocolVersion="2025-11-25"), {"jsonrpc": "2.0", "method": "notifications/initialized"}, rpc("tools/list", 2), call("leggi_dispositivi", 3), rpc("tools/list", 4, **meta))
             self.assertEqual([x["id"] for x in a], [1, 2, 3, 4]); devs = json.loads(a[2]["result"]["content"][0]["text"])
             self.assertNotIn(self.TV, a[2]["result"]["content"][0]["text"]); tv = next(d["id"] for d in devs if d["nome"] == "TV")
+            # EzyOpn spento all'avvio: il ponte resta acceso, e quando torna lo dice a Claude
+            free = socket.create_server(("127.0.0.1", 0)); gone = free.getsockname()[1]; free.close()
+            p = subprocess.Popen([sys.executable, root + "/tools/ezyopn-mcp.py"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env={**env, "EZYOPN_URL": f"http://127.0.0.1:{gone}", "EZYOPN_FINGERPRINT": "", "EZYOPN_RETRY": ".2"})
+            def ask_(m): p.stdin.write(json.dumps(m).encode() + b"\n"); p.stdin.flush(); return json.loads(p.stdout.readline())
+            self.assertEqual(ask_(rpc("initialize", protocolVersion="2025-06-18"))["result"]["protocolVersion"], "2025-06-18"); self.assertEqual(ask_(rpc("tools/list", 2))["result"]["tools"], []); x = ask_(call("leggi_stato", 3))["result"]; self.assertTrue(x["isError"]); self.assertIn("non raggiungibile", x["content"][0]["text"])
+            class Back(BaseHTTPRequestHandler):
+                def do_POST(h): b = json.loads(h.rfile.read(int(h.headers["Content-Length"]))); raw = json.dumps({"jsonrpc": "2.0", "id": b.get("id"), "result": {"tools": [{"name": "leggi_stato"}]}}).encode(); h.send_response(200); h.send_header("Content-Length", str(len(raw))); h.end_headers(); h.wfile.write(raw)
+                def log_message(h, *a): pass
+            up = HTTPServer(("127.0.0.1", gone), Back); threading.Thread(target=up.serve_forever, daemon=True).start()
+            self.assertEqual(json.loads(p.stdout.readline())["method"], "notifications/tools/list_changed"); self.assertEqual(len(ask_(rpc("tools/list", 4))["result"]["tools"]), 1); p.stdin.close(); p.wait(5); p.stdout.close(); up.shutdown(); up.server_close()
             self.assertIn("certificato", bridge(rpc("tools/list"), EZYOPN_FINGERPRINT="0" * 64)[0]["error"]["message"])
             for t in ("leggi_stato", "leggi_allarmi", "leggi_regole", "leggi_sicurezza", "leggi_linea", "leggi_protezione", "leggi_proposte"): self.assertFalse(web("POST", "/mcp", M, call(t))[1]["result"]["isError"], t)
             self.assertFalse(web("POST", "/mcp", M, call("leggi_dispositivo", dispositivo=tv))[1]["result"]["isError"])

@@ -3,8 +3,10 @@
 
 Legge i messaggi MCP da standard input e li inoltra a EzyOpn. Riconosce il certificato
 autofirmato dalla sua impronta SHA-256, prima di inviare il token.
+
+Se EzyOpn non risponde, per esempio quando sei fuori casa, il ponte resta acceso e si ricollega da solo.
 """
-import base64, hashlib, http.client, json, os, ssl, sys
+import base64, errno, hashlib, http.client, json, os, ssl, sys, threading, time
 from urllib.parse import urlsplit
 
 URL, TOKEN = urlsplit(os.environ["EZYOPN_URL"]), os.environ["EZYOPN_TOKEN"]
@@ -33,14 +35,66 @@ def send(m):
     finally: c.close()
 
 
-for line in sys.stdin.buffer:
-    if not line.strip(): continue
-    m = {}
-    try:
-        m = json.loads(line)
-        out = send(m)
-    except Exception as e:
-        out = json.dumps({"jsonrpc": "2.0", "id": m.get("id"), "error": {"code": -32000, "message": f"EzyOpn non raggiungibile: {e}"}}) if isinstance(m, dict) and "id" in m else ""
-    if out and "id" in m:
-        sys.stdout.buffer.write(out.encode() + b"\n")
+KNOWN, EVERY = ("2025-11-25", "2025-06-18", "2025-03-26"), float(os.environ.get("EZYOPN_RETRY", "15"))
+lock, waiting = threading.Lock(), threading.Event()
+
+
+def say(text):
+    with lock:
+        sys.stdout.buffer.write(text.encode() + b"\n")
         sys.stdout.flush()
+
+
+def why(e):
+    hint = " Sul Mac controlla Impostazioni di Sistema, Privacy e sicurezza, Rete locale: Claude deve essere acceso." if sys.platform == "darwin" and getattr(e, "errno", None) == errno.EHOSTUNREACH else ""
+    return f"EzyOpn non raggiungibile: {e}.{hint}"
+
+
+def again():
+    """Riprova finche' EzyOpn risponde, poi dice a Claude di rileggere gli strumenti."""
+    while True:
+        waiting.wait()
+        time.sleep(EVERY)
+        try: found = "result" in json.loads(send({"jsonrpc": "2.0", "id": 0, "method": "tools/list"}))
+        except Exception: found = False
+        if found:
+            waiting.clear()
+            say(json.dumps({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}))
+
+
+def alone(m, e):
+    """La risposta quando EzyOpn non c'e': quanto basta perche' Claude non abbandoni il collegamento."""
+    method, p = m.get("method"), m.get("params") if isinstance(m.get("params"), dict) else {}
+    ok = lambda r: {"jsonrpc": "2.0", "id": m["id"], "result": r}
+    if "_meta" not in p or not (p["_meta"] or {}).get("io.modelcontextprotocol/protocolVersion"):
+        if method == "initialize":
+            v = p.get("protocolVersion")
+            return ok({"protocolVersion": v if v in KNOWN else KNOWN[0], "capabilities": {"tools": {"listChanged": True}}, "serverInfo": {"name": "ezyopn", "title": "EzyOpn", "version": "0"}})
+        if method == "ping": return ok({})
+        if method == "tools/list": return ok({"tools": []})
+        if method == "tools/call": return ok({"content": [{"type": "text", "text": why(e)}], "isError": True})
+    return {"jsonrpc": "2.0", "id": m["id"], "error": {"code": -32000, "message": why(e)}}
+
+
+def main():
+    threading.Thread(target=again, daemon=True).start()
+    for line in sys.stdin.buffer:
+        if not line.strip(): continue
+        try: m = json.loads(line)
+        except ValueError: continue
+        if not isinstance(m, dict): continue
+        try:
+            out = send(m)
+            if m.get("method") == "initialize":  # la lista puo' cambiare: se EzyOpn si perde e poi torna, lo si dice
+                x = json.loads(out)
+                x["result"]["capabilities"]["tools"]["listChanged"] = True
+                out = json.dumps(x)
+        except Exception as e:
+            if isinstance(e, OSError) and "token" not in str(e) and "certificato" not in str(e) or isinstance(e, http.client.HTTPException):
+                waiting.set()
+                out = json.dumps(alone(m, e)) if "id" in m else ""
+            else: out = json.dumps({"jsonrpc": "2.0", "id": m["id"], "error": {"code": -32000, "message": why(e)}}) if "id" in m else ""
+        if out and "id" in m: say(out)
+
+
+if __name__ == "__main__": main()
