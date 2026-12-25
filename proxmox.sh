@@ -5,16 +5,16 @@
 set -euo pipefail
 
 REPO=massan71/ezyopn
-VERSION=v0.3.0
+BRANCH_SRC=main
 die() { echo "Errore: $*" >&2; exit 1; }
 ask() { local v; read -rp "$1 [$2]: " v; echo "${v:-$2}"; }
 
-deploy() { # scarica la versione indicata e la installa nel container $1
+deploy() { # scarica l'ultima versione e la installa nel container $1
   local tmp; tmp=$(mktemp -d)
   # shellcheck disable=SC2064
   trap "rm -rf '$tmp'" EXIT
-  echo "Scarico EzyOpn $VERSION..."
-  curl -fsSL "https://github.com/$REPO/archive/refs/tags/$VERSION.tar.gz" -o "$tmp/e.tar.gz" || die "download non riuscito"
+  echo "Scarico EzyOpn..."
+  curl -fsSL "https://github.com/$REPO/archive/refs/heads/$BRANCH_SRC.tar.gz" -o "$tmp/e.tar.gz" || die "download non riuscito"
   pct exec "$1" -- sh -c 'rm -rf /root/ezyopn-src && mkdir -p /root/ezyopn-src'
   pct push "$1" "$tmp/e.tar.gz" /root/ezyopn-src/e.tar.gz
   pct exec "$1" -- sh -c 'cd /root/ezyopn-src && tar xzf e.tar.gz --strip-components=1 && ./install.sh && cd / && rm -rf /root/ezyopn-src'
