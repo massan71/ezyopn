@@ -24,7 +24,7 @@ class Fail(Exception):
 
 class Server:
     def __init__(self, svc):
-        self.svc, self.store = svc, svc.store
+        self.svc, self.store, self.saved = svc, svc.store, 0
         obj = lambda req=(), **p: {"type": "object", "properties": p, "required": list(req), "additionalProperties": False}
         ids = {"type": "array", "items": {"type": "integer"}, "description": "id dei dispositivi, da leggi_dispositivi"}
         self.tools = {
@@ -48,6 +48,7 @@ class Server:
     # --- protocollo
     def handle(self, m, headers):
         """(codice HTTP, risposta). None = nessun corpo."""
+        self.seen("last")
         i, method, p = m.get("id"), m.get("method"), m.get("params") if isinstance(m.get("params"), dict) else {}
         err = lambda http, code, text, **data: (http, {"jsonrpc": "2.0", "id": i, "error": {"code": code, "message": text, **({"data": data} if data else {})}})
         if m.get("jsonrpc") != "2.0" or not isinstance(method, str): return err(400, -32600, "Richiesta non valida")
@@ -76,6 +77,12 @@ class Server:
             text, bad = self._run(p["name"], p.get("arguments") or {})
             return ok({"content": [{"type": "text", "text": text}], "isError": bad})
         return err(404 if modern else 200, -32601, "Metodo non trovato")
+
+    def seen(self, what):
+        """Ricorda l'ultimo collegamento, o l'ultimo token rifiutato, per la pagina dell'app."""
+        if what == "last" and time.time() - self.saved < 20: return
+        if what == "last": self.saved = time.time()
+        self.store.set_meta("mcp_" + what, time.time())
 
     @staticmethod
     def _plain(v):

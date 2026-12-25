@@ -70,7 +70,9 @@ def make(bind, port, token, login, reads, writes, access=None, tls=None, guarded
                 if not isinstance(body, dict): raise ValueError
             except ValueError: return self.out(400, {"error": "richiesta non valida"})
             if self.path == "/mcp" and mcp:
-                if not self.bearer(mcp[0]): return self.out(401, {"error": "token non valido"})
+                if not self.bearer(mcp[0]):
+                    mcp[2]("refused")
+                    return self.out(401, {"error": "token non valido"})
                 code, r = mcp[1](body, self.headers)
                 return self.out(code, r) if r is not None else self.out(code, b"")
             u = urlsplit(self.path)

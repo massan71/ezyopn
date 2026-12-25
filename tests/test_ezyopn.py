@@ -641,6 +641,7 @@ class EndToEnd(unittest.TestCase):
                 self.assertEqual(web("POST", path, tok, rpc("tools/list"))[0], 401, path)
             for tok in (M, H): self.assertEqual(web("GET", "/api/devices", tok)[0], 401)
             self.assertEqual(web("POST", "/mcp", M, rpc("tools/list"), Origin="https://altro.it")[0], 403)
+            c = s.claude(mcp.Server(s)); self.assertEqual((c["last"], bool(c["refused"]), c["env"]["EZYOPN_FINGERPRINT"]), (None, True, self.fp)); self.assertNotIn(M, json.dumps(c))
             # client di prima
             st, r = web("POST", "/mcp", M, rpc("initialize", protocolVersion="2025-06-18")); self.assertEqual(r["result"]["protocolVersion"], "2025-06-18")
             self.assertEqual(web("POST", "/mcp", M, {"jsonrpc": "2.0", "method": "notifications/initialized"}), (202, None))
@@ -664,6 +665,7 @@ class EndToEnd(unittest.TestCase):
             self.assertIn("certificato", bridge(rpc("tools/list"), EZYOPN_FINGERPRINT="0" * 64)[0]["error"]["message"])
             for t in ("leggi_stato", "leggi_allarmi", "leggi_regole", "leggi_sicurezza", "leggi_linea", "leggi_proposte"): self.assertFalse(web("POST", "/mcp", M, call(t))[1]["result"]["isError"], t)
             self.assertFalse(web("POST", "/mcp", M, call("leggi_dispositivo", dispositivo=tv))[1]["result"]["isError"])
+            self.assertTrue(s.claude(mcp.Server(s))["last"])
             # le proposte non toccano OPNsense finche' la persona non approva
             n = len(self.posts)
             for x in (call("proponi_pausa", dispositivo=tv, azione="pausa", minuti=30, motivo="compiti"), call("proponi_regola", azione="blocca", dispositivi=[tv], verso="internet", dalle="22:00", alle="07:00", motivo="notte")):

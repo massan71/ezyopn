@@ -1,4 +1,4 @@
-import argparse, getpass, json, logging, os, queue, signal, socket, sys, threading, time, tomllib
+import argparse, getpass, hashlib, json, logging, os, queue, signal, socket, ssl, sys, threading, time, tomllib
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from . import api, auth, control, dns, ettore, events, filterlog, household, inventory, line, mcp, notify, rules, traffic, watch
@@ -63,7 +63,9 @@ class Service:
         a, x = cfg.get("api", {}), cfg.get("access", {})
         self.exposed = a.get("bind", "127.0.0.1") != "127.0.0.1"
         ha = (secret("EZYOPN_HA_TOKEN"), self.ha_read, self.ha_write) if cfg.get("ha", {}).get("enabled") else None
-        tools = (secret("EZYOPN_MCP_TOKEN"), mcp.Server(self).handle) if cfg.get("mcp", {}).get("enabled") else None
+        m = mcp.Server(self)
+        tools = (secret("EZYOPN_MCP_TOKEN"), m.handle, m.seen) if cfg.get("mcp", {}).get("enabled") else None
+        reads["/api/claude"] = lambda q: self.claude(m)
         self.web = [api.make(a.get("bind", "127.0.0.1"), a.get("port", 8787), token, self.login, reads, writes, guarded=guard, ha=ha, mcp=tools,
                              tls=(a["cert_file"], a["key_file"]) if a.get("cert_file") else None)]
         if x.get("enabled"):  # senza configurazione completa il servizio non parte: mai un tunnel senza controllo
@@ -216,6 +218,17 @@ class Service:
         return self.vpn(None)
 
     # --- proposte arrivate da Claude
+    def claude(self, server):
+        a = self.cfg.get("api", {})
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect((self.fw_ip, 9))
+            env = {"EZYOPN_URL": f"http{'s' if a.get('cert_file') else ''}://{s.getsockname()[0]}:{self.web[0].server_port}", "EZYOPN_TOKEN": "IL-TUO-TOKEN"}
+        if a.get("cert_file"):
+            with open(a["cert_file"]) as f: pem = f.read()
+            env["EZYOPN_FINGERPRINT"] = hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem.split("-----END CERTIFICATE-----")[0] + "-----END CERTIFICATE-----\n")).hexdigest()
+        return {"enabled": bool(self.cfg.get("mcp", {}).get("enabled")), "last": self.store.meta("mcp_last"), "refused": self.store.meta("mcp_refused"), "env": env,
+                "tools": [{"name": k, "about": v[1], "reads": k.startswith("leggi_")} for k, v in server.tools.items()]}
+
     def proposals(self, q):
         self.store.write("UPDATE proposals SET state='scaduta' WHERE state='in attesa' AND ts<?", (time.time() - 86400,))
         self.store.write("DELETE FROM proposals WHERE ts<?", (time.time() - 30 * 86400,))
