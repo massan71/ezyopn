@@ -145,14 +145,14 @@ Object.assign(pages, {
   async claude() {
     const [c] = await Promise.all([api("/api/claude"), getCaps()]);
     if (!c.enabled) return [back("Home", "#home"), el("h1", {}, "Claude"), el("div", { class: "card" }, "Claude può leggere lo stato della rete e preparare proposte, che approvi tu qui. I dati che legge vengono inviati a Claude."), off("--enable-mcp")];
-    const conf = JSON.stringify({ ezyopn: { command: "python3", args: ["/percorso/ezyopn-mcp.py"], env: c.env } }, null, 2), late = c.refused && c.refused > (c.last || 0);
+    const conf = '"ezyopn": ' + JSON.stringify({ command: "python3", args: ["/percorso/ezyopn-mcp.py"], env: c.env }, null, 2), late = c.refused && c.refused > (c.last || 0);
     return [back("Home", "#home"), el("h1", {}, "Claude"),
       late ? el("div", { class: "warn" }, `Un collegamento con un token sbagliato, ${when(c.refused)}. Copia di nuovo il token nella configurazione.`) : null,
       el("div", { class: "card list" }, info("Server MCP", c.env.EZYOPN_URL, "Attivo"), info("Ultimo collegamento", c.last ? "" : "Claude non è ancora riuscito a collegarsi", c.last ? when(c.last) : "Mai"),
         el("a", { class: "row", href: "#proposals" }, el("div", {}, el("b", {}, "Proposte"), el("small", {}, "Le applichi solo tu")), el("div", { class: "num" }, caps.proposals ? caps.proposals + " in attesa" : "›"))),
       el("details", { class: "card", open: !c.last }, el("summary", {}, el("b", {}, "Come collegarlo")), el("ol", {},
         el("li", {}, "Sul computer con Claude scarica il ponte:", el("pre", {}, "cd ~ && curl -fsSLO https://raw.githubusercontent.com/massan71/ezyopn/main/tools/ezyopn-mcp.py")),
-        el("li", {}, "In Claude, Impostazioni, Sviluppatore, Modifica configurazione. Dentro «mcpServers» aggiungi:", el("pre", {}, conf)),
+        el("li", {}, "In Claude, Impostazioni, Sviluppatore, Modifica configurazione. Dentro «mcpServers» aggiungi, separato da una virgola dagli altri:", el("pre", {}, conf)),
         el("li", {}, "Correggi il percorso e metti il token. Per rivederlo, nella shell di Proxmox:", el("pre", {}, "pct exec ID -- /usr/local/sbin/ezyopn --enable-mcp")),
         el("li", {}, "Sul Mac consenti a Claude l'accesso in Impostazioni di Sistema, Privacy e sicurezza, Rete locale."), el("li", {}, "Chiudi del tutto Claude e riaprilo."))),
       el("details", { class: "card" }, el("summary", {}, el("b", {}, "Cosa può fare")), el("ul", {}, ...c.tools.map(t => el("li", {}, t.about))))];
