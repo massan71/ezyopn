@@ -79,13 +79,13 @@ class Habits:
         if s["dns"]:
             for mac, dst in asked: self.tell("dns", mac, f"Usa un DNS esterno ({dst}): può aggirare i filtri", days=30)
 
-    def tell(self, sub, mac, text, days=1, kind="strange"):
+    def tell(self, sub, mac, text, days=1, kind="strange", about=None):
         """Un avviso per dispositivo e per tipo, con una pausa prima del successivo. Rispetta «Non avvisarmi più»."""
         key = f"{sub}:{mac or ''}"
         last = self.store.meta("told", {})
         if last.get(key, 0) > time.time() - days * 86400 or key in self.svc.house.settings()["mute"]: return False
         self.store.set_meta("told", {**{k: t for k, t in last.items() if t > time.time() - 40 * 86400}, key: time.time()})
-        self.svc.alarm(kind, mac, text, mute=key)
+        self.svc.alarm(kind, mac, text, mute=key, about=about)
         return True
 
     def _known(self, mac, now):

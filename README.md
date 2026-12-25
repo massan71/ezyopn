@@ -27,6 +27,7 @@ Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsen
 - **Dispositivi e traffico:** chi è in rete, quanti dati scambia ogni ora e verso dove, con i grafici della velocità in uso e del traffico per dispositivo.
 - **Statistiche:** richieste DNS e quante ne fermano i filtri, blocchi del firewall per motivo, dispositivo e porta ([schermata](docs/statistiche.png)).
 - **Siti visitati:** quali siti chiede ogni dispositivo, con «Blocca» e «Consenti» accanto; spento finché non lo accendi ([schermata](docs/siti.png)).
+- **Avvisi sui siti:** ti avvisa se un dispositivo chiede siti per adulti, scommesse, pirateria o altri elenchi, anche tuoi. Dall'avviso blocchi il sito o l'intero elenco ([schermata](docs/avvisi-siti.png)).
 - **Allarmi:** dispositivi nuovi, una telecamera che invia molto più del solito, posti mai visti, orari insoliti, contatti a intervalli regolari, collegamenti aperti per ore, DNS esterni, porte aperte, limite dati, interruzioni ([schermata](docs/allarmi.png)).
 - **Linea Internet:** ritardo, perdite, storico delle interruzioni e prova di velocità ([schermata](docs/linea.png)).
 - **Sicurezza:** porte aperte da Internet, dispositivi esposti, aggiornamenti di OPNsense ([schermata](docs/sicurezza.png)).
@@ -146,6 +147,8 @@ OPNsense non ha permessi di sola lettura per queste pagine: ognuno dà anche la 
 **Filtri.** Usano gli elenchi di Unbound e valgono solo per chi usa il DNS di OPNsense. Giochi e video sono elenchi brevi di EzyOpn. I filtri di un gruppo seguono gli indirizzi IPv4 dei suoi dispositivi: chi chiede il DNS in IPv6 riceve solo quelli di tutta la casa.
 
 **Siti visitati.** Il registro legge le statistiche di Unbound: si accendono in OPNsense, Reporting, Unbound DNS. È spento all'inizio, dura tre giorni (o uno, o sette) e si cancella quando lo spegni. Non va a Ettore, a Claude o al SIEM; i siti che scegli di bloccare o consentire compaiono invece nella cronologia delle modifiche. OPNsense conserva per conto suo le richieste per sette giorni. Mostra i nomi chiesti al DNS, non le pagine lette. Avvisa chi vive in casa prima di accenderlo.
+
+**Avvisi sui siti.** Spenti all'inizio: si accendono da Allarmi, Scegli, Siti da controllare. EzyOpn scarica gli elenchi di [HaGeZi](https://github.com/hagezi/dns-blocklists) (GPL-3.0) e fa il confronto da sé; servono le statistiche di Unbound, non il registro dei siti. Puoi aggiungere fino a 20 elenchi, da un indirizzo https o scritti a mano. Un avviso al giorno per dispositivo e per elenco, conservato sette giorni. Il nome del sito e il dispositivo non vanno a ntfy, webhook, SIEM, Ettore o Claude. Avvisa chi vive in casa prima di accenderli.
 
 **CrowdSec.** Facoltativo, con un account gratuito. L'alias `crowdsec`, con le credenziali, lo crei tu in OPNsense: i passi sono in Protezione. EzyOpn controlla solo che esista e non legge le credenziali.
 

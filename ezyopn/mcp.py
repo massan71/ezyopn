@@ -145,7 +145,7 @@ class Server:
 
     def alarms(self, a):
         by, w = {m: i for i, m in self._ids().items()}, self.svc.world()
-        return [{"quando": self._when(x["ts"]), "testo": x["message"], "dispositivo": by.get(x["mac"]), "nome": w.name(x["mac"]) if x["mac"] in w.devices else None, "visto": bool(x["handled"])} for x in self.svc.alarms(None)[:30]]
+        return [{"quando": self._when(x["ts"]), "testo": x["message"], "dispositivo": by.get(x["mac"]), "nome": w.name(x["mac"]) if x["mac"] in w.devices else None, "visto": bool(x["handled"])} for x in self.svc.alarms(None) if x["kind"] != "site"][:30]
 
     def rules(self, a):
         p = self.svc.rules_page(None)

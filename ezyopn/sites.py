@@ -56,10 +56,10 @@ class Sites(threading.Thread):
     def poll(self):
         """Legge le ultime richieste e somma solo quelle nuove."""
         s = self.settings()
-        if not s["on"]: return
+        if not (s["on"] or self.svc.lookout.active()): return
         self.off = not self.fw.dns_stats()
         if self.off: return
-        rows, now = [], time.time()
+        rows, now, seen = [], time.time(), []
         for r in self.fw.dns_queries():
             host = str(r.get("domain", "")).rstrip(".").lower()
             if r.get("type") in ("A", "AAAA", "HTTPS", "CNAME") and isinstance(r.get("time"), (int, float)) and now - 86400 < r["time"] < now + 300:
@@ -78,10 +78,12 @@ class Sites(threading.Thread):
             self.blind = bool(new) and all(c in ("127.0.0.1", "::1", "localhost") for _, c, *_ in new)
             for (mac, h, t, b), (why, pol) in once.items():  # A, AAAA e HTTPS insieme contano una volta
                 if mac in s["free"]: continue
+                seen.append((mac, h, b))
+                if not s["on"]: continue  # solo avvisi: qui non si conserva niente
                 x = count.setdefault((t // 360, mac, h, int(b)), [0, 0, "", ""])
                 x[0], x[1], x[2], x[3] = x[0] + 1, max(x[1], t * 10), why, pol
             with self.store.lock, self.store.db:
-                if not self.settings()["on"]: return  # spento mentre leggeva
+                if s["on"] and not self.settings()["on"]: return  # spento mentre leggeva
                 room = {(r["hour"], r["mac"]): r["n"] for r in self.store.db.execute("SELECT hour, mac, COUNT(*) n FROM sites WHERE hour>=? GROUP BY hour, mac", (int(now // 3600) - 1,))}
                 for (hour, mac, h, b), (n, ts, why, pol) in count.items():
                     k = (hour, mac)
@@ -90,6 +92,7 @@ class Sites(threading.Thread):
                         room[k] = room.get(k, 0) + 1
                 self.store.db.execute("DELETE FROM sites WHERE hour<?", (int(now // 3600) - 24 * s["days"],))
             if rows: self.store.set_meta("sites_last", max(r[0] for r in rows))
+        self.svc.lookout.look(seen)
 
     def run(self):
         while not self.svc.stop.is_set():
@@ -100,7 +103,7 @@ class Sites(threading.Thread):
                 except Exception as e:
                     if str(e) != self.error: log.warning("registro dei siti: %s", e)
                     self.error = str(e)
-            self.wake.wait(self.wait if self.settings()["on"] else 3600)
+            self.wake.wait(self.wait if self.settings()["on"] or self.svc.lookout.active() else 3600)
             self.wake.clear()
 
     # --- app

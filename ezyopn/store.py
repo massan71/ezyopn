@@ -41,7 +41,7 @@ class Store:
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(SCHEMA)
-        for table, col, kind in (("alarms", "handled", "INTEGER DEFAULT 0"), ("alarms", "mute", "TEXT DEFAULT ''"), ("devices", "custom_name", "TEXT DEFAULT ''"), ("devices", "guess", "TEXT DEFAULT ''"), ("devices", "guess_kind", "TEXT DEFAULT ''"), ("devices", "guess_score", "INTEGER DEFAULT 0"), ("devices", "guess_from", "TEXT DEFAULT ''"), ("sessions", "fresh", "REAL DEFAULT 0"),
+        for table, col, kind in (("alarms", "handled", "INTEGER DEFAULT 0"), ("alarms", "mute", "TEXT DEFAULT ''"), ("alarms", "about", "TEXT DEFAULT ''"), ("devices", "custom_name", "TEXT DEFAULT ''"), ("devices", "guess", "TEXT DEFAULT ''"), ("devices", "guess_kind", "TEXT DEFAULT ''"), ("devices", "guess_score", "INTEGER DEFAULT 0"), ("devices", "guess_from", "TEXT DEFAULT ''"), ("sessions", "fresh", "REAL DEFAULT 0"),
                                  ("devices", "quarantine", "INTEGER DEFAULT 0"), ("rules", "last_hit", "REAL"), ("geo", "country", "TEXT DEFAULT ''")):
             if col not in {r[1] for r in self.db.execute(f"PRAGMA table_info({table})")}:  # aggiorna i dati della 0.1
                 self.db.execute(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")

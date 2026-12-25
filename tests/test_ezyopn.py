@@ -2,7 +2,7 @@ import base64, hashlib, http.client, io, json, os, re, shutil, socket, sqlite3, 
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from datetime import datetime
-from ezyopn import apps, auth, control, dhcp, dns, fingerbank, doctor, ettore, habits, household, line, mcp, notify, protect, rules, scanner, setup, sites, speed, update, events, filterlog, inventory, traffic, watch
+from ezyopn import apps, auth, control, dhcp, dns, fingerbank, doctor, ettore, habits, household, line, lookout, mcp, notify, protect, rules, scanner, setup, sites, speed, update, events, filterlog, inventory, traffic, watch
 from ezyopn.__main__ import Service
 from ezyopn.store import Store
 from ezyopn.opnsense import Opnsense, OpnError
@@ -728,6 +728,42 @@ class EndToEnd(unittest.TestCase):
             # escluso, e poi tutto spento: non resta niente
             S.save({"free": [self.TV]}); self.assertEqual({r["mac"] for r in s.store.rows("SELECT mac FROM sites")}, {""}); S.save({"on": False}); self.assertEqual(s.store.rows("SELECT * FROM sites"), [])
             self.assertNotIn("esempio.it", json.dumps(mcp.Server(s).status({})))
+        finally:
+            s.stop.set(); th.join(20)
+
+    def test_lookout(self):
+        s, th = self.controlled(notify={"enabled": True, "webhook": "https://127.0.0.1:1/x"}); L, S, F = s.lookout, s.sites, s.filters; web = {"nsfw": "# titolo\nvideo-hot.example\ncdn-hot.example\n", "mio": "0.0.0.0 cattivo.example # nota\n*.jolly.example\n<b>\n||no.example^\n"}; asked = []
+        def fetch(url):
+            asked.append(url); k = next((k for k in web if k in url), None)
+            if not k: raise OSError("404")
+            return iter(web[k].splitlines(True))
+        L.fetch = fetch; S.wake.wait = lambda t=None: s.stop.wait(t); al = lambda: [(a["mac"], a["message"], a["about"]["blocked"]) for a in reversed(s.alarms(None)) if a["kind"] == "site"]
+        try:
+            tv, cam = (s.store.one("SELECT ip FROM devices WHERE mac=?", (m,))["ip"] for m in (self.TV, self.CAM)); n0 = int(time.time())
+            row = lambda t, c, d, a="Pass": {"time": n0 + t, "client": c, "domain": d + ".", "type": "A", "action": a, "blocklist": "", "policy": ""}
+            self.assertFalse(L.active()); self.assertEqual(asked, []); sent = []; s.notify.push = lambda *a, **k: sent.append(a)
+            self.queries = [row(-100, tv, "www.video-hot.example")]; L.save({"on": ["adult", "boh"]}); self.assertEqual(L.settings()["on"], ["adult"]); self.assertTrue(wait(lambda: "adult" in L.data)); S.poll(); self.assertEqual(al(), [])  # l'ora passata non conta
+            self.queries = [row(5, tv, "www.video-hot.example"), row(5, tv, "x.cdn-hot.example"), row(5, tv, "esempio.it"), row(6, cam, "it.video-hot.example", "Block")]; S.poll(); S.poll()
+            self.assertEqual(sorted(al()), sorted([(self.TV, "Adulti: ha chiesto video-hot.example", False), (self.CAM, "Adulti: ha chiesto video-hot.example. Un filtro lo ha fermato", True)]))
+            self.assertEqual(s.store.rows("SELECT * FROM sites"), [])  # registro spento: non resta niente
+            # il sito resta in casa: ne' SIEM, ne' telefono, ne' Claude, ne' Ettore
+            out = json.dumps([sent, s.store.rows("SELECT * FROM queue"), mcp.Server(s).alarms({}), self.got, ettore.snapshot(s, s.world(), datetime.now(s.tz))]); self.assertNotIn("hot.example", out); self.assertEqual(len([x for x in sent if x[0] == "site"]), 2)
+            self.queries = [row(9, tv, "video-hot.example")]; S.poll(); self.assertEqual(len(al()), 2)  # una volta al giorno
+            # elenchi tuoi: da un indirizzo e scritti a mano
+            i = L.list_save({"name": "Miei", "url": "https://elenchi.example/mio.txt"})["id"]; j = L.list_save({"name": "Scritti", "domains": "https://Gioco.example/x\naltro.example"})["id"]; self.assertTrue(wait(lambda: s.store.meta("lists", {}).get(i, {}).get("n") == 2))
+            L.save({"on": ["adult", i, j]}); self.assertTrue(wait(lambda: i in L.data)); self.queries = [row(20, tv, "a.jolly.example"), row(20, tv, "a.gioco.example"), row(20, cam, "altro.example")]; S.poll()
+            self.assertEqual({m for _, m, _ in al()[2:]}, {"Miei: ha chiesto jolly.example", "Scritti: ha chiesto gioco.example", "Scritti: ha chiesto altro.example"})
+            F.save({"scope": "all", "on": [i, j, "adult"]}); self.assertTrue(wait(lambda: any(x.get("lists") for x in self.dnsbl.values()) and not F.busy)); x = next(iter(self.dnsbl.values())); self.assertEqual((x["type"], x["lists"], x["wildcards"]), ("oisd2", "https://elenchi.example/mio.txt", "gioco.example,altro.example"))
+            v = {l["key"]: l for l in L.view()["lists"]}; self.assertEqual((v[i]["block"], v[i]["n"], v[j]["n"], v["adult"]["warn"], v["social"]["warn"]), (True, 2, 2, True, False))
+            # solo alcuni dispositivi, siti consentiti, avviso silenziato
+            s.store.set_meta("told", {}); L.save({"macs": [self.CAM]}); F.choose({"domain": "altro.example", "what": "allow"}); k = len(al()); L.look([(self.TV, "video-hot.example", 0), (self.CAM, "altro.example", 0)]); self.assertEqual(len(al()), k)
+            s.mute({"id": next(a["id"] for a in s.alarms(None) if a["mute"] == f"site-adult:{self.CAM}")}); L.look([(self.CAM, "video-hot.example", 0)]); self.assertEqual(len(al()), k)
+            # eliminare un elenco toglie anche avvisi e blocchi
+            L.list_delete({"id": i}); self.assertNotIn(i, L.settings()["on"]); self.assertTrue(wait(lambda: not F.busy and next(iter(self.dnsbl.values()))["lists"] == "")); self.assertFalse(os.path.exists(L._path(i)))
+            for b in ({"name": "", "domains": "a.it"}, {"name": "X"}, {"name": "Adulti", "domains": "a.it"}, {"name": "X", "domains": "co.uk"}, *({"name": "X", "url": u} for u in ("http://a.it/x", "https://a.it/x,y", "https://u:p@a.it/x", "https://nas/x", "https://a.it:8443/x", "file:///etc/passwd"))): self.assertRaises(rules.RuleError, L.list_save, b)
+            self.assertRaises(rules.RuleError, L.list_delete, {"id": "adult"}); self.assertRaises(rules.RuleError, lookout.public, "https://127.0.0.1/x")
+            i = L.list_save({"name": "Rotto", "url": "https://elenchi.example/niente"})["id"]; self.assertTrue(wait(lambda: s.store.meta("lists", {}).get(i, {}).get("error")))
+            s.store.write("UPDATE alarms SET ts=0 WHERE kind='site'"); L.tick(); self.assertEqual(al(), []); L.save({"on": []}); self.assertFalse(L.active())
         finally:
             s.stop.set(); th.join(20)
 

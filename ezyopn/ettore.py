@@ -134,7 +134,7 @@ def snapshot(svc, w, now):
             "piu_bloccati_24h": [{"dispositivo": w.name(r["mac"]) if r["mac"] in w.devices else "esterno", "verso": r["dst"], "porta": r["port"], "volte": r["n"]} for r in svc.store.rows(
                 "SELECT mac, dst, port, SUM(n) n FROM blocks WHERE hour>? AND dst<>'' GROUP BY mac, dst, port ORDER BY n DESC LIMIT 25", (h,))],
             "allarmi_aperti": [{"quando": datetime.fromtimestamp(a["ts"], now.tzinfo).strftime("%d/%m %H:%M"), "testo": a["message"]} for a in svc.store.rows(
-                "SELECT * FROM alarms WHERE handled=0 ORDER BY id DESC LIMIT 10")],
+                "SELECT * FROM alarms WHERE handled=0 AND kind<>'site' ORDER BY id DESC LIMIT 10")],
             "gruppi": [{"nome": g["name"], "dispositivi": [w.name(m) for m in g["macs"] if m in w.devices], "in_pausa": g["paused"], "minuti_usati_oggi": g["used"], "limite_minuti": g["daily"]} for g in svc.house.groups()],
             "linea_internet": {"funziona": not line.get("down"), "ritardo_ms": line.get("ms"), "perdite_percento": line.get("loss"), "interruzioni": [
                 {"inizio": datetime.fromtimestamp(o["start"], now.tzinfo).strftime("%d/%m %H:%M"), "minuti": round(((o["stop"] or now.timestamp()) - o["start"]) / 60)} for o in line["outages"][:5]]} if line else "non misurata",

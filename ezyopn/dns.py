@@ -19,8 +19,14 @@ CATEGORIES = {
     "video": ("Video", "YouTube, Netflix e altri, elenco di EzyOpn", [], VIDEO),
     "adult": ("Adulti", "Siti per adulti", ["oisd2"], []),
     "gambling": ("Scommesse", "Gioco d'azzardo", ["hgz021"], []),
+    "piracy": ("Pirateria", "Streaming, download e torrent illegali", ["hgz018"], []),
     "bypass": ("Aggiramento", "DNS cifrati, VPN e proxy usati per evitare i filtri", ["hgz014"], []),
 }
+
+
+def categories(lists):
+    """Le categorie pronte e gli elenchi aggiunti da te: nome, spiegazione, elenchi di OPNsense, domini, indirizzo."""
+    return {**{k: (*v, None) for k, v in CATEGORIES.items()}, **{x["id"]: (x["name"], "Elenco tuo", [], x.get("domains") or [], x.get("url")) for x in lists}}
 
 
 class Filters(threading.Thread):
@@ -33,17 +39,18 @@ class Filters(threading.Thread):
     def wanted(self):
         """Un elenco per la casa e uno per ogni gruppo, con gli indirizzi attuali dei suoi dispositivi."""
         s, out = self.home.settings(), {}
+        C = categories(s["lists"])
         f, d = {"all": [], **s["filters"]}, s["domains"]
         free = ",".join(rf"(.*\.)?{re.escape(x)}$" for x in d["allow"])  # OPNsense confronta dall'inizio del nome
         ip = {d["mac"]: d["ip"] for d in self.store.rows("SELECT mac, ip FROM devices")}
         groups = {str(g["id"]): g for g in self.home.groups()}
         for scope, cats in f.items():
-            cats = [c for c in CATEGORIES if c in cats]
+            cats = [c for c in C if c in cats]
             mine = d["block"] if scope == "all" else []
             if not (cats or mine) or (scope != "all" and scope not in groups): continue
             nets = [] if scope == "all" else sorted({ip[m] for m in groups[scope]["macs"] if ip.get(m) and ":" not in ip[m]})
             if scope != "all" and not nets: continue  # vuoto vorrebbe dire "tutti"
-            out[scope] = {"enabled": "1", "type": ",".join(x for c in cats for x in CATEGORIES[c][2]), "wildcards": ",".join(dict.fromkeys([x for c in cats for x in CATEGORIES[c][3]] + mine)), "allowlists": free,
+            out[scope] = {"enabled": "1", "type": ",".join(x for c in cats for x in C[c][2]), "lists": ",".join(C[c][4] for c in cats if C[c][4]), "wildcards": ",".join(dict.fromkeys([x for c in cats for x in C[c][3]] + mine)), "allowlists": free,
                           "source_nets": ",".join(nets), "description": "EzyOpn: " + ("tutta la casa" if scope == "all" else groups[scope]["name"])}
         return out
 
@@ -67,11 +74,12 @@ class Filters(threading.Thread):
             finally: self.busy = False
 
     def save(self, b):
-        scope, cats = str(b["scope"]), [c for c in CATEGORIES if c in b["on"]]
+        C = categories(self.home.settings()["lists"])
+        scope, cats = str(b["scope"]), [c for c in C if c in b["on"]]
         if scope != "all": self.home.group(int(scope))
         self.home.change(filters={**self.home.settings()["filters"], scope: cats})
         g = "tutta la casa" if scope == "all" else self.home.group(int(scope))["name"]
-        self.audit(f"Filtri per {g}: " + (", ".join(CATEGORIES[c][0] for c in cats) or "nessuno"), "app")
+        self.audit(f"Filtri per {g}: " + (", ".join(C[c][0] for c in cats) or "nessuno"), "app")
         self.busy = True
         self.wake.set()
         return self.view()
@@ -92,8 +100,9 @@ class Filters(threading.Thread):
         return {"ok": True}
 
     def view(self):
-        f = self.home.settings()["filters"]
-        return {"categories": [{"key": k, "name": v[0], "about": v[1]} for k, v in CATEGORIES.items()], "busy": self.busy, "error": self.error, "chosen": self.chosen(),
+        s = self.home.settings()
+        f = s["filters"]
+        return {"categories": [{"key": k, "name": v[0], "about": v[1]} for k, v in categories(s["lists"]).items()], "busy": self.busy, "error": self.error, "chosen": self.chosen(),
                 "scopes": [{"scope": "all", "name": "Tutta la casa", "on": f.get("all", [])}] + [{"scope": str(g["id"]), "name": g["name"], "on": f.get(str(g["id"]), [])} for g in self.home.groups()]}
 
     def run(self):
