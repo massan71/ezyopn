@@ -111,6 +111,23 @@ function chosen(c, busy) {
       el("div", { class: "mute" }, busy ? "OPNsense sta applicando le scelte: servono un paio di minuti." : "Valgono per tutta la casa, sottodomini compresi. Un filtro creato da te in OPNsense può comunque bloccare un sito consentito qui.")));
 }
 
+let side = "home", dnsData = null, dnsError = null, asking = false;
+function dnsPage(top, list, pc) {
+  const d = dnsData, retry = act("Riprova", "", async () => { dnsData = dnsError = null; await show(); });
+  if (dnsError && !asking) return [...top, el("div", { class: "warn" }, /403/.test(dnsError) ? "Manca un permesso: in OPNsense aggiungi all'utente ezyopn «Services: Unbound»." : dnsError), retry];
+  if (!d) return [...top, el("div", { class: "card mute", role: "status" }, "Chiedo i numeri a OPNsense: servono alcuni secondi…")];
+  if (d.off) return [...top, el("div", { class: "card" }, el("b", {}, "Le statistiche DNS sono spente"), el("div", {}, "In OPNsense apri Reporting, Unbound DNS, scheda delle impostazioni. Metti la spunta su Enabled e premi Apply."), el("div", { class: "mute" }, "Usano un po' di memoria. OPNsense conserva le richieste per sette giorni."), retry)];
+  const sum = a => a.reduce((x, y) => x + y, 0), stopped = sum(d.blocked), failed = sum(d.failed), since = d.since ? "dal " + when(d.since) : "";
+  const tile = (n, t) => el("div", { class: "tile" }, el("strong", {}, n), t);
+  return [...top, el("div", { class: "tiles" }, tile(num(d.total), "richieste, 24 ore"), tile(pc(stopped, d.total), "bloccate"), tile(pc(d.cached, d.total), "già in memoria")),
+    el("div", { class: "card" }, el("b", {}, "Richieste, ora per ora"), d.total ? plot({ kind: "stack", xs: d.times, series: [{ name: "Risposte", cls: "c1", values: d.ok }, { name: "Bloccate", cls: "c2", values: d.blocked }, ...(failed ? [{ name: "Senza risposta", cls: "cx", values: d.failed }] : [])], show: num, label: "Richieste DNS per ora" }) : el("div", { class: "mute" }, "Ancora nessuna richiesta. Le prime arrivano entro un paio di minuti.")),
+    el("div", { class: "card list" }, info("Tempo di risposta medio", "Quando deve chiedere fuori, dall'ultimo avvio", d.ms == null ? "n.d." : dec(d.ms) + " ms"), info("Nomi negli elenchi di blocco", "", num(d.list_size)), info("In tutto", since, num(d.all)), info("Bloccate in tutto", since, `${num(d.all_blocked)}, ${pc(d.all_blocked, d.all)}`)),
+    ...list("Più bloccati", d.top_blocked.map(x => [x.site, x.list, x.n]), "Nessun sito bloccato."), ...list("Più richiesti", d.top.map(x => [x.site, "", x.n]), "Ancora nessuno."),
+    ...(d.devices.length ? list("Dispositivi più attivi, 24 ore", d.devices.map(x => [distinct(x), x.ip, x.n, x.mac && "#device/" + encodeURIComponent(x.mac)])) : []),
+    el("a", { class: "card row1", href: "#sites" }, el("div", {}, el("b", {}, "Siti visitati"), el("div", { class: "mute" }, "Per sbloccare un sito o vedere chi lo chiede")), "›"),
+    el("div", { class: "mute" }, "I numeri vengono da Unbound e si aggiornano al massimo ogni due minuti. Un sito può generare più richieste.")];
+}
+
 Object.assign(pages, {
   async sites(mac) {
     await getCaps();
@@ -145,6 +162,28 @@ Object.assign(pages, {
         act("Cancella tutto adesso", "", async () => { if (!confirm("Cancellare il registro raccolto finora?")) return show(); await api("/api/sites", { clear: true }); await show(); }, say),
         act("Spegni e cancella", "stop", async () => { if (!confirm("Spegnere il registro e cancellare tutto?")) return show(); await api("/api/sites", { on: false }); await show(); }, say))),
       el("div", { class: "mute" }, "Mostra i nomi chiesti al DNS, non le pagine lette. Anche le app in sottofondo chiedono siti che nessuno ha aperto. Chi usa un DNS diverso qui non compare.")];
+  },
+  async stats(tab) {
+    const fw = tab === "firewall", say = saying(), bar = (n, max) => el("progress", { max, value: n, "aria-hidden": "true" }), pc = (a, b) => b ? dec(100 * a / b) + "%" : "0%";
+    const top = [back("Home", "#home"), el("h1", {}, "Statistiche"), el("div", { class: "opts" }, ...[["dns", "DNS"], ["firewall", "Firewall"]].map(([k, t]) => el("button", { type: "button", "aria-pressed": String((k === "firewall") === fw), onclick: () => location.hash = "stats/" + k }, t))), say];
+    const list = (title, rows, none) => [el("h2", {}, title), rows.length ? el("div", { class: "card list" }, ...rows.map(([a, b, n, href]) => el(href ? "a" : "div", { class: "row", href }, el("div", { class: "grow" }, el("b", {}, a), b ? el("small", {}, b) : null, bar(n, Math.max(...rows.map(r => r[2])))), el("div", { class: "num" }, num(n))))) : el("div", { class: "card" }, none)];
+    if (fw) {
+      const week = span === "week", b = await api("/api/stats/blocks?side=" + side + (week ? "&range=week" : "")), net = side === "net", tot = net ? b.net : b.home, five = b.devices.filter(d => d.values), slot = slots(five.map(d => d.mac));
+      const series = net ? five.map(d => ({ name: "Da fuori", cls: "c1", values: d.values })) : five.map(d => ({ name: distinct(d), cls: "c" + slot.get(d.mac), values: d.values })).concat(b.rest.some(Boolean) ? [{ name: "Altri", cls: "cx", values: b.rest }] : []);
+      const day = t => new Date(t * 1000).toLocaleDateString("it-IT", { weekday: "short", hour: "2-digit" }), all = b.reasons.reduce((a, r) => a + r.n, 0);
+      return [...top, el("div", { class: "card" }, el("div", { class: "row1" }, el("b", {}, "Collegamenti bloccati"), el("div", { class: "big" }, num(tot))),
+          opts([["home", "Dai dispositivi"], ["net", "Da fuori"]], side, v => side = v), opts([["day", "24 ore"], ["week", "7 giorni"]], span, v => span = v),
+          tot ? plot({ kind: "stack", xs: b.times, step: b.step, stamp: week ? day : hour, total: week ? "Totale 7 giorni" : "Totale 24 ore", series, show: num, label: "Collegamenti bloccati dal firewall" }) : el("div", { class: "mute" }, "Nessuno in questo periodo."),
+          el("div", { class: "mute" }, net ? "Tentativi arrivati da Internet, o da apparecchi che EzyOpn non riconosce. È normale che siano tanti: scansioni automatiche provano ogni indirizzo." : "Collegamenti che i tuoi dispositivi hanno provato ad aprire.")),
+        ...(b.reasons.length ? list("Perché, in tutto", b.reasons.map(r => [r.name, pc(r.n, all), r.n])) : []),
+        ...(net ? [] : list("Quali dispositivi", b.devices.map(d => [distinct(d), d.ip, d.n, "#device/" + encodeURIComponent(d.mac)]), "Nessuno.")),
+        ...(b.ports.length ? list("Porte più cercate", b.ports.map(p => ["Porta " + p.port, p.name, p.n])) : []), ...(b.top.length ? list("Verso", b.top.map(x => [site(x), x.name && x.dst, x.n])) : []),
+        el("div", { class: "mute" }, "Conta i blocchi che OPNsense registra e invia a EzyOpn. Motivi e porte cercate da fuori si contano dalla versione 0.10.")];
+    }
+    if (!dnsError && (!dnsData || Date.now() - dnsData.at > 125000)) { // la lettura può durare qualche secondo: intanto la pagina si vede
+      if (!asking) { asking = true; api("/api/stats/dns").then(d => { dnsData = { ...d, at: Date.now() }; dnsError = null; }, x => { if (x instanceof NeedLogin) return fail(x); dnsError = x.message; }).finally(() => { asking = false; if (!nav.hidden && /^#stats(\/dns)?$/.test(location.hash)) show(); }); }
+    }
+    return dnsPage(top, list, pc);
   },
   async people() {
     const [p] = await Promise.all([api("/api/people"), getCaps()]);

@@ -1,7 +1,7 @@
 import argparse, getpass, hashlib, json, logging, os, queue, signal, socket, ssl, sys, threading, time, tomllib
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from . import api, auth, control, dns, ettore, events, filterlog, habits, household, inventory, line, mcp, notify, protect, rules, sites, speed, traffic, update, watch
+from . import api, auth, control, dns, ettore, events, filterlog, habits, household, inventory, line, mcp, notify, protect, rules, sites, speed, stats, traffic, update, watch
 from .opnsense import Opnsense, OpnError
 from .siem import Sender
 from .store import Store
@@ -42,14 +42,14 @@ class Service:
         self.traffic = traffic.Traffic(self) if cfg.get("traffic", {}).get("enabled", True) else None
         self.updates = update.Updates()
         self.protect, self.habits = protect.Protect(self), habits.Habits(self)
-        self.sites = sites.Sites(self)
+        self.sites, self.stats = sites.Sites(self), stats.Stats(self)
         self.watch, self.speed = watch.Watch(self), speed.Speed(self.store, self.stop)
         reads = {"/api/status": lambda q: self.status(), "/api/home": self.home, "/api/devices": self.devices,
                  "/api/device": self.device, "/api/alarms": self.alarms}
         writes = {"/api/alarm": self.handle_alarm, "/api/device": self.rename, "/api/rule/preview": self.preview, "/api/ask": self.ask}
         reads |= {"/api/caps": self.caps, "/api/rules": self.rules_page, "/api/people": self.people, "/api/settings": self.settings, "/api/filters": lambda q: self.filters.view() if self.filters else self.need(),
                   "/api/traffic": lambda q: self.traffic.day(q.get("mac")) if self.traffic else None, "/api/line": lambda q: {**(self.line.view() if self.line else {"off": True}), "test": self.speed.view()},
-                  "/api/security": lambda q: self.watch.security(), "/api/vpn": self.vpn, "/api/countries": self.countries, "/api/habits": lambda q: self.habits.view(), "/api/sites": self.sites.view, "/api/protection": lambda q: self.need() and self.protect.view(), "/api/update": lambda q: self.updates.view(q.get("now") == "1"), "/api/proposals": self.proposals}
+                  "/api/security": lambda q: self.watch.security(), "/api/vpn": self.vpn, "/api/countries": self.countries, "/api/habits": lambda q: self.habits.view(), "/api/sites": self.sites.view, "/api/stats/dns": lambda q: self.stats.dns(), "/api/stats/blocks": self.stats.blocks, "/api/protection": lambda q: self.need() and self.protect.view(), "/api/update": lambda q: self.updates.view(q.get("now") == "1"), "/api/proposals": self.proposals}
         guard = {"/api/hold": lambda b: self.need().hold(str(b["mac"]), b["mode"], int(b["minutes"]) if b.get("minutes") else None),
                  "/api/rule/add": lambda b: self.need().add(b["spec"]), "/api/rule/confirm": lambda b: self.need().confirm(b["id"]),
                  "/api/rule/toggle": lambda b: self.need().toggle(b["id"], b["on"] is True), "/api/rule/delete": lambda b: self.need().delete(b["id"])}
@@ -427,9 +427,10 @@ class Service:
             while len(batch) < 500:
                 try: batch.append(self.inbox.get_nowait())
                 except queue.Empty: break
-            out, hits, geo, bad = [], [], [], []
+            out, hits, geo, bad, why = [], [], [], [], {}
             feeds = self.control.feed_codes(protect.NAMES) if self.control else {}
             codes = self.control.geo_codes() if self.control else {}
+            causes = self.control.reason_codes() if self.control else {}
             for raw in batch:
                 e = filterlog.parse(raw.decode("utf-8", "replace"))
                 if not e: continue
@@ -439,6 +440,8 @@ class Service:
                     dev = self.by_ip.get(e["src"]) or self.by_ip.get(e["dst"]) or {"mac": ""}
                     hits.append((dev["mac"], e["dst"], e.get("dport", 0)))
                     if s := self.by_ip.get(e["src"]): self.protect.guard.see(s["mac"], e["dst"], e.get("dport", 0))
+                    k = causes.get(e["tracker"], "other")
+                    why[k] = why.get(k, 0) + 1
                     if e["tracker"] in feeds: bad.append((dev["mac"], e["dst"], feeds[e["tracker"]]))
                     if e["tracker"] in codes: geo.append((dev["mac"], e["dst"], codes[e["tracker"]]))
                 if self.siem_on and (denied or self.passes): out.append(events.firewall(e, self.by_ip, self.name))
@@ -446,6 +449,7 @@ class Service:
                 try:
                     self.store.push(out)
                     self.store.count_blocks(hits)
+                    if why: self.stats.count_reasons(why)
                     if geo: self.store.count_geo(geo)
                     self.protect.blocked(bad)
                 except Exception: self.lost += len(out); log.exception("coda non scrivibile")

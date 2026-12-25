@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS rate(ts INTEGER PRIMARY KEY, down INTEGER, up INTEGER
 CREATE TABLE IF NOT EXISTS geo(hour INTEGER, mac TEXT, dst TEXT, n INTEGER, PRIMARY KEY(hour, mac, dst)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS threats(hour INTEGER, cat TEXT, mac TEXT, text TEXT, other TEXT, detail TEXT, n INTEGER, ts REAL, PRIMARY KEY(hour, cat, mac, text, other, detail)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS sites(hour INTEGER, mac TEXT, host TEXT, blocked INTEGER, n INTEGER, ts REAL, why TEXT, policy TEXT, PRIMARY KEY(hour, mac, host, blocked)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS reasons(hour INTEGER, reason TEXT, n INTEGER, PRIMARY KEY(hour, reason)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS habits(mac TEXT, net TEXT, first REAL, last REAL, PRIMARY KEY(mac, net)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS daily(day TEXT, mac TEXT, down INTEGER, up INTEGER, PRIMARY KEY(day, mac)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS active(day TEXT, who TEXT, secs INTEGER, PRIMARY KEY(day, who)) WITHOUT ROWID;
@@ -118,7 +119,8 @@ class Store:
                 self.db.execute("DELETE FROM blocks WHERE hour<?", (hour - 24 * 7,))
             for mac, dst, port in items:
                 s = self.seen.setdefault(mac, set())
-                if not mac or ((dst, port) not in s and len(s) >= 300): dst, port = "", 0
+                if not mac: dst = ""  # da fuori interessa solo quale porta cercano
+                if (dst, port) not in s and len(s) >= 300: dst, port = "", 0
                 s.add((dst, port))
                 self.db.execute("INSERT INTO blocks VALUES(?,?,?,?,1) ON CONFLICT DO UPDATE SET n=n+1", (hour, mac, dst, port))
 

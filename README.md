@@ -25,6 +25,7 @@ Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsen
 **Vedere**
 
 - **Dispositivi e traffico:** chi è in rete, quanti dati scambia ogni ora e verso dove, con i grafici della velocità in uso e del traffico per dispositivo.
+- **Statistiche:** richieste DNS e quante ne fermano i filtri, blocchi del firewall per motivo, dispositivo e porta ([schermata](docs/statistiche.png)).
 - **Siti visitati:** quali siti chiede ogni dispositivo, con «Blocca» e «Consenti» accanto; spento finché non lo accendi ([schermata](docs/siti.png)).
 - **Allarmi:** dispositivi nuovi, una telecamera che invia molto più del solito, posti mai visti, orari insoliti, contatti a intervalli regolari, collegamenti aperti per ore, DNS esterni, porte aperte, limite dati, interruzioni ([schermata](docs/allarmi.png)).
 - **Linea Internet:** ritardo, perdite, storico delle interruzioni e prova di velocità ([schermata](docs/linea.png)).
@@ -49,7 +50,7 @@ Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsen
 
 Appena installato legge soltanto. Tutto ciò che modifica la rete si attiva a parte. Usa l'API ufficiale e la libreria standard di Python, senza altre dipendenze.
 
-> Versione iniziale. Installazione, app, pausa, regole, lettura di traffico, linea e sicurezza, e collegamento con Claude sono in uso su un sistema vero con OPNsense 26.7. Il resto (Ettore, tunnel Cloudflare, gruppi, modalità, quarantena, filtri, registro dei siti, paesi, protezione, CrowdSec, VPN, notifiche, Home Assistant) è stato provato con sistemi simulati, scritti seguendo il codice di OPNsense. Le segnalazioni sono benvenute.
+> Versione iniziale. Installazione, app, pausa, regole, lettura di traffico, linea e sicurezza, e collegamento con Claude sono in uso su un sistema vero con OPNsense 26.7. Il resto (Ettore, tunnel Cloudflare, gruppi, modalità, quarantena, filtri, statistiche DNS, registro dei siti, paesi, protezione, CrowdSec, VPN, notifiche, Home Assistant) è stato provato con sistemi simulati, scritti seguendo il codice di OPNsense. Le segnalazioni sono benvenute.
 
 EzyOpn è un progetto indipendente, non affiliato a OPNsense o Deciso.
 
@@ -130,7 +131,7 @@ Usano i permessi già dati per le regole, più questi, facoltativi:
 
 | Permesso per l'utente `ezyopn` | A cosa serve |
 | --- | --- |
-| `Services: Unbound` | Filtri e registro dei siti |
+| `Services: Unbound` | Filtri, statistiche DNS e registro dei siti |
 | `Firewall: NAT: Destination NAT` | Vedere le porte inoltrate, in Sicurezza |
 | `Services: Intrusion Detection` | Accendere Suricata e leggerne gli avvisi, in Protezione |
 | `Diagnostics: NDP Table` | Contare anche il traffico IPv6 |

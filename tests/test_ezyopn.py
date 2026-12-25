@@ -75,6 +75,7 @@ class EndToEnd(unittest.TestCase):
         self.dnsbl, self.states, self.stats, self.forbid, self.forwards, self.incoming, self.geo, self.pending = {}, [], {}, (), [], [], 1000, "Click to check for updates."
 
         self.slow, self.fetch, self.queries, self.clients, self.dnson, self.crowd = 0, [], [], {}, "1", False
+        self.hours, self.totals = [], {"total": 0, "top": [], "top_blocked": [], "blocked": {"total": 0}}  # vuoti, come li scrive PHP
         self.ids, self.sets, self.alerts = {"enabled": "0", "mode": "netmap", "interfaces": "wan"}, {f: "0" for f in protect.RULESETS + ["emerging-games.rules"]}, []
         def ids(p, b):  # come IDS/Api: impostazioni, gruppi di regole, servizio
             if p[-1] == "update_rules" and self.fetch: return {"status": self.fetch.pop(0)}
@@ -87,7 +88,7 @@ class EndToEnd(unittest.TestCase):
             def do_GET(s):
                 me.seen.append((s.command, s.headers.get("Authorization")))
                 if any(x in s.path for x in me.forbid): s.send_response(403); s.send_header("Content-Length", "2"); s.end_headers(); s.wfile.write(b"{}"); return
-                data = {"enabled": me.dnson} if "overview/is_enabled" in s.path else {"rows": me.queries[:1000], "total": len(me.queries)} if "search_queries" in s.path else {"1790000000": me.clients} if "overview/rolling" in s.path else ({"uuid": "x"} if me.crowd else []) if "get_alias_u_u" in s.path else [{"mac": "aa:00:00:00:00:51", "ip": "2a00:1:2:3::51", "intf": "igb1", "intf_description": "LAN"}] if "get_ndp" in s.path else \
+                data = {"enabled": me.dnson} if "overview/is_enabled" in s.path else {"rows": me.queries[:1000], "total": len(me.queries)} if "search_queries" in s.path else me.hours if s.path.endswith("rolling/24") else me.totals if "overview/totals" in s.path else {"status": "ok", "data": {"total": {"recursion": {"time": {"avg": "0.0321", "median": "0.01"}}}}} if "unbound/diagnostics" in s.path else {"1790000000": me.clients, "1790000600": me.clients} if "overview/rolling" in s.path else ({"uuid": "x"} if me.crowd else []) if "get_alias_u_u" in s.path else [{"mac": "aa:00:00:00:00:51", "ip": "2a00:1:2:3::51", "intf": "igb1", "intf_description": "LAN"}] if "get_ndp" in s.path else \
                     {"name": "fw", "versions": ["OPNsense 26.7.1-amd64"], "updates": me.pending} if "system_information" in s.path else {"status": "ok", "stats": me.stats} if "rule_stats" in s.path else \
                     {"rule": {"gateway": {"": {"value": "none", "selected": 1}, "WAN_GW": {"value": "WAN_GW - 198.51.100.1", "selected": 0}, "VPN_GW": {"value": "VPN_GW - 10.9.0.1", "selected": 0}}}} if s.path.endswith("filter/get_rule") else \
                     {"alias": {"geoip": {"url": "https://x/?license_key=SEGRETA", "usages": 0, "address_count": me.geo, "timestamp": "2026-12-22T10:00:00"}}} if "get_geo" in s.path else {"ids": {"general": {"enabled": me.ids["enabled"], "mode": {k: {"value": k, "selected": int(k == me.ids["mode"])} for k in ("pcap", "netmap", "divert")}, "interfaces": {k: {"value": k, "selected": int(k in me.ids["interfaces"].split(","))} for k in ("wan", "lan", "opt1")}}}} if "ids/settings/get" in s.path else \
@@ -702,6 +703,29 @@ class EndToEnd(unittest.TestCase):
             # escluso, e poi tutto spento: non resta niente
             S.save({"free": [self.TV]}); self.assertEqual({r["mac"] for r in s.store.rows("SELECT mac FROM sites")}, {""}); S.save({"on": False}); self.assertEqual(s.store.rows("SELECT * FROM sites"), [])
             self.assertNotIn("esempio.it", json.dumps(mcp.Server(s).status({})))
+        finally:
+            s.stop.set(); th.join(20)
+
+    def test_stats(self):
+        s, th = self.controlled(); S = s.stats
+        try:
+            d = S.dns(); self.assertEqual((d["total"], d["top"], d["devices"], d["ms"]), (0, [], [], 32.1)); S.saved = (0, None)
+            self.dnson = "0"; self.assertEqual(S.dns(), {"off": True}); self.dnson = "1"
+            h = int(time.time() // 3600) * 3600; x = lambda t, b, d, c: {"total": t, "passed": t - b - d, "blocked": b, "dropped": d, "resolved": 1, "local": 0, "cached": c}
+            self.hours = {str(h): x(10, 3, 1, 4), str(h - 3600): x(5, 0, 0, 1), str(h - 3000): x(5, 1, 0, 0), str(h - 90000): x(99, 9, 9, 9)}
+            self.totals = {"total": 700, "blocklist_size": 1234, "blocked": {"total": 70, "pcnt": "10.00"}, "start_time": h - 9000, "top": {"www.esempio.it.": {"total": 9, "pcnt": "1"}}, "top_blocked": {"ads.esempio.it": {"total": 5, "blocklist": "Elenco"}}}
+            ip = s.store.one("SELECT ip FROM devices WHERE mac=?", (self.TV,))["ip"]; self.clients = {ip: {"count": 6, "hostname": "tv"}, "192.168.1.250": {"count": 2, "hostname": ""}}
+            d = S.dns(); self.assertEqual((d["total"], d["blocked"][-2:], d["failed"][-1], d["ok"][-2:], d["cached"], d["all"], d["list_size"]), (20, [1, 3], 1, [9, 6], 5, 700, 1234))
+            self.assertEqual((d["top"][0]["site"], d["top_blocked"][0]["list"], [(w["mac"], w["n"]) for w in d["devices"]]), ("www.esempio.it", "Elenco", [(self.TV, 12), (None, 4)]))
+            self.hours = {}; self.assertIs(S.dns(), d)  # non interroga OPNsense a ogni apertura
+            # blocchi del firewall: motivi, porte, dispositivi e chi arriva da fuori
+            s.store.write("DELETE FROM blocks"); s.store.write("DELETE FROM reasons"); u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); send = lambda line: u.sendto((BSD + line).encode(), s.udp.getsockname())
+            for _ in range(3): send(V4)
+            send(V4.replace("1000000103", s.control._id("rule:bad_rp"))); send(V4.replace("1000000103", s.control._id("rule:pause")))
+            for _ in range(2): send(V4.replace("192.168.1.51,203.0.113.9,51000,443", "203.0.113.77,198.51.100.4,51000,23"))
+            u.close(); self.assertTrue(wait(lambda: sum(r["n"] for r in s.store.rows("SELECT n FROM reasons")) == 7))
+            b = S.blocks({}); self.assertEqual((b["home"], b["net"], b["devices"][0]["mac"], b["devices"][0]["values"][-1] + b["devices"][0]["values"][-2]), (5, 2, self.CAM, 5)); self.assertEqual({r["name"]: r["n"] for r in b["reasons"]}, {"Regole di OPNsense": 5, "Indirizzi pericolosi": 1, "Pausa, blocco e quarantena": 1})
+            self.assertEqual((b["ports"], b["top"][0]["dst"]), ([{"port": 443, "n": 5, "name": "web cifrato"}], "203.0.113.9")); w = S.blocks({"side": "net", "range": "week"}); self.assertEqual((w["ports"], w["top"], len(w["times"])), ([{"port": 23, "n": 2, "name": "Telnet"}], [], 28))
         finally:
             s.stop.set(); th.join(20)
 

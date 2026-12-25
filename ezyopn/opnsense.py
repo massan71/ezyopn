@@ -18,10 +18,11 @@ IDS, IDS_SETS, IDS_STATUS = "/api/ids/settings/get", "/api/ids/settings/list_rul
 GEO = "/api/firewall/alias/get_geo_i_p"
 FILTERS = "/api/unbound/settings/search_dnsbl"
 DNS_ON, DNS_LOG, DNS_WHO = "/api/unbound/overview/is_enabled", "/api/unbound/overview/search_queries", "/api/unbound/overview/rolling/1/1"
+DNS_HOURS, DNS_ACTIVE, DNS_TOP, DNS_STATE = "/api/unbound/overview/rolling/24", "/api/unbound/overview/rolling/24/1", "/api/unbound/overview/totals/10", "/api/unbound/diagnostics/stats"
 CROWD = "/api/firewall/alias/get_alias_u_u_i_d/crowdsec"  # dice solo se esiste: le credenziali che contiene non si leggono
 INCOMING = "/api/firewall/filter/search_rule?rowCount=-1&interface="
 STATES = "/api/diagnostics/firewall/query_states"
-ALLOWED = {ARP, TIME, RES, NETS, RULES, NDP, SYSTEM, STATS, TEMPLATE, FORWARDS, FILTERS, GEO, OURS, IDS, IDS_SETS, IDS_STATUS, DNS_ON, DNS_LOG, DNS_WHO, CROWD, *LEASES.values()}
+ALLOWED = {ARP, TIME, RES, NETS, RULES, NDP, SYSTEM, STATS, TEMPLATE, FORWARDS, FILTERS, GEO, OURS, IDS, IDS_SETS, IDS_STATUS, DNS_ON, DNS_LOG, DNS_WHO, DNS_HOURS, DNS_ACTIVE, DNS_TOP, DNS_STATE, CROWD, *LEASES.values()}
 _ID = "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
 WRITES = re.compile(f"/api/(firewall/(alias/(set_item|del_item)/{_ID}|alias/reconfigure|filter/(set_rule|del_rule)/{_ID}"
                     f"|filter/toggle_rule/{_ID}/[01]|filter/apply)|diagnostics/firewall/kill_states"
@@ -131,6 +132,19 @@ class Opnsense:
         """[(indirizzo, nome)] dei dispositivi che hanno usato il DNS nell'ultima ora."""
         r = self.get(DNS_WHO)
         return {(str(ip), str(x.get("hostname") or "")) for part in (r.values() if isinstance(r, dict) else ()) if isinstance(part, dict) for ip, x in part.items() if isinstance(x, dict)}
+
+    def _dict(self, path):
+        r = self.get(path)
+        return r if isinstance(r, dict) else {}
+
+    def dns_hours(self): return self._dict(DNS_HOURS)  # {inizio dei dieci minuti: conteggi}
+    def dns_active(self): return self._dict(DNS_ACTIVE)  # {inizio dei dieci minuti: {indirizzo: ...}}
+    def dns_totals(self): return self._dict(DNS_TOP)
+
+    def dns_speed(self):
+        """Secondi che Unbound impiega in media quando deve chiedere fuori."""
+        try: return self._dict(DNS_STATE)["data"]["total"]["recursion"]["time"]["avg"]
+        except (KeyError, TypeError): return None
 
     def has_crowdsec(self):
         r = self.get(CROWD)

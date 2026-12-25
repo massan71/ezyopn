@@ -421,6 +421,11 @@ class Control:
                 except OpnError as e: log.error("CrowdSec non ripulito: %s", e)
                 raise
 
+    def reason_codes(self):
+        """Regola -> motivo del blocco, per le statistiche."""
+        out = {self._id(f"rule:bad_{k}"): "feeds" for k in ("rp", "drop", "c2", "et", "crowd")} | {k: "geo" for k in self.geo_codes()}
+        return out | {self._id(f"rule:r{r['id']}"): "rule" for r in self.store.rows("SELECT id FROM rules")} | {self._id("rule:block"): "hold", self._id("rule:pause"): "hold", self._id("rule:vpnstop"): "vpn"}
+
     def feed_codes(self, feeds): return {self._id(f"rule:bad_{k}"): k for k in feeds}
 
     def feed_sizes(self, feeds):
