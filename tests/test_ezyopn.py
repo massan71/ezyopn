@@ -1,4 +1,4 @@
-import base64, hashlib, http.client, io, json, os, re, shutil, socket, sqlite3, ssl, subprocess, sys, tarfile, tempfile, threading, time, unittest, urllib.error, urllib.request, unittest.mock
+import base64, hashlib, http.client, io, json, os, re, shutil, socket, sqlite3, ssl, subprocess, sys, tarfile, tempfile, threading, time, unittest, zoneinfo, urllib.error, urllib.request, unittest.mock
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from datetime import datetime
@@ -96,6 +96,7 @@ class EndToEnd(unittest.TestCase):
         self.fp = hashlib.sha256(ssl.PEM_cert_to_DER_cert(open(self.cert).read())).hexdigest()
         self.tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); self.tls.load_cert_chain(self.cert, self.pk)
         self.arp, self.seen, me = list(ARP), [], self
+        self.tail, self.tailnets, self.tailstate = None, {}, {"error": "Unable to determine Tailscale status, is the service running?"}
         self.posts, self.aliases, self.rules, self.refuse, self.deny = [], {}, {}, False, False
         self.dnsbl, self.states, self.stats, self.forbid, self.forwards, self.incoming, self.geo, self.pending = {}, [], {}, (), [], [], 1000, "Click to check for updates."
 
@@ -113,6 +114,9 @@ class EndToEnd(unittest.TestCase):
             def do_GET(s):
                 me.seen.append((s.command, s.headers.get("Authorization")))
                 if any(x in s.path for x in me.forbid): s.send_response(403); s.send_header("Content-Length", "2"); s.end_headers(); s.wfile.write(b"{}"); return
+                if "/api/tailscale/" in s.path:
+                    code = 404 if me.tail is None else 200; raw = json.dumps({"errorMessage": "Endpoint not found"} if code == 404 else {"settings": {**me.tail, "subnets": {"subnet4": me.tailnets or []}}} if "settings" in s.path else me.tailstate).encode()
+                    s.send_response(code); s.send_header("Content-Length", str(len(raw))); s.end_headers(); s.wfile.write(raw); return
                 data = {"enabled": me.dnson} if "overview/is_enabled" in s.path else {"rows": me.queries[:1000], "total": len(me.queries)} if "search_queries" in s.path else me.hours if s.path.endswith("rolling/24") else me.totals if "overview/totals" in s.path else {"status": "ok", "data": {"total": {"recursion": {"time": {"avg": "0.0321", "median": "0.01"}}}}} if "unbound/diagnostics" in s.path else {"1790000000": me.clients, "1790000600": me.clients} if "overview/rolling" in s.path else ({"uuid": "x"} if me.crowd else []) if "get_alias_u_u" in s.path else [{"mac": "aa:00:00:00:00:51", "ip": "2a00:1:2:3::51", "intf": "igb1", "intf_description": "LAN"}] if "get_ndp" in s.path else \
                     {"name": "fw", "versions": ["OPNsense 26.7.1-amd64"], "updates": me.pending} if "system_information" in s.path else {"status": "ok", "stats": me.stats} if "rule_stats" in s.path else \
                     {"rule": {"gateway": {"": {"value": "none", "selected": 1}, "WAN_GW": {"value": "WAN_GW - 198.51.100.1", "selected": 0}, "VPN_GW": {"value": "VPN_GW - 10.9.0.1", "selected": 0}}}} if s.path.endswith("filter/get_rule") else \
@@ -127,6 +131,10 @@ class EndToEnd(unittest.TestCase):
                 if me.deny or any(x in s.path for x in me.forbid): s.send_response(403); s.send_header("Content-Length", "2"); s.end_headers(); s.wfile.write(b"{}"); return
                 if p[-2] in ("set_item", "set_rule") and not re.fullmatch("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", p[-1]): out = {"result": "failed"}  # come Type::isUUID
                 elif "/api/ids/" in s.path: out = ids(p, b)
+                elif p[-1] == "set" and "tailscale" in p: me.tail.update(b["settings"]); out = {"result": "saved"}
+                elif "set_subnet" in p: me.tailnets[p[-1]] = b["subnet4"]; out = {"result": "saved"}
+                elif "del_subnet" in p: out = {"result": "deleted" if me.tailnets.pop(p[-1], None) else "not found"}
+                elif "tailscale" in p: out = {"status": "failed", "status_msg": "Service failed to start"}  # senza accesso all'account
                 elif "set_item" in p and b["alias"]["type"] == "geoip" and not (set(b["alias"]["content"].split("\n")) <= set(household.COUNTRIES) and b["alias"]["proto"] == "IPv4,IPv6"): out = {"result": "failed"}
                 elif "set_item" in p and b["alias"]["type"] == "networkgroup" and not (me.crowd and b["alias"]["content"] == "crowdsec"): out = {"result": "failed"}
                 elif "set_item" in p: me.aliases[p[-1]] = b["alias"]; out = {"result": "saved"}
@@ -764,6 +772,26 @@ class EndToEnd(unittest.TestCase):
             self.assertRaises(rules.RuleError, L.list_delete, {"id": "adult"}); self.assertRaises(rules.RuleError, lookout.public, "https://127.0.0.1/x")
             i = L.list_save({"name": "Rotto", "url": "https://elenchi.example/niente"})["id"]; self.assertTrue(wait(lambda: s.store.meta("lists", {}).get(i, {}).get("error")))
             s.store.write("UPDATE alarms SET ts=0 WHERE kind='site'"); L.tick(); self.assertEqual(al(), []); L.save({"on": []}); self.assertFalse(L.active())
+        finally:
+            s.stop.set(); th.join(20)
+
+    def test_tailscale(self):
+        s, th = self.controlled(); T = s.tail; msgs = lambda: [a["message"] for a in s.alarms(None) if a["kind"] == "vpn"]
+        try:
+            self.assertEqual(T.view(), {"state": "missing"}); self.forbid = ("tailscale",); self.assertEqual(T.view(), {"state": "denied"}); self.forbid = (); T.tick(); self.assertEqual(msgs(), [])
+            self.tail = {"enabled": "0", "acceptDNS": "1", "advertiseExitNode": "0", "enableSSH": "0"}; self.tailnets["utente"] = {"subnet": "192.168.77.0/24"}
+            v = T.view(); self.assertEqual((v["state"], v["nets"]), ("off", ["192.168.77.0/24"])); self.assertIn("192.168.1.0/24", v["suggest"])
+            for bad in ("8.8.8.0/24", "0.0.0.0/0", "10.0.0.0/8", "x", "127.0.0.0/24", "fd00::/64"): self.assertRaises(rules.RuleError, T.save, {"on": True, "nets": [bad]})
+            self.assertEqual(self.tail["enabled"], "0"); T.save({"on": True, "nets": ["192.168.1.5/24", "192.168.1.0/24", "192.168.77.0/24"], "exit": True})
+            self.assertEqual((self.tail["enabled"], self.tail["acceptDNS"], self.tail["advertiseExitNode"], self.tail["enableSSH"], sorted(x["subnet"] for x in self.tailnets.values())), ("1", "0", "1", "0", ["192.168.1.0/24", "192.168.77.0/24"])); self.assertEqual(T.view()["state"], "down")
+            self.tailstate = {"BackendState": "NeedsLogin", "AuthURL": "https://login.tailscale.com/a/abc", "Self": {}, "Peer": None}; v = T.view(); self.assertEqual((v["state"], v["url"]), ("login", "https://login.tailscale.com/a/abc")); self.tailstate["AuthURL"] = "javascript:alert(1)"; self.assertIsNone(T.view()["url"])
+            soon = datetime.fromtimestamp(time.time() + 3 * 86400, zoneinfo.ZoneInfo("UTC")).strftime("%Y-%m-%dT%H:%M:%SZ"); tel = {"ID": "n1", "HostName": "localhost", "DNSName": "telefono.rete.ts.net.", "OS": "iOS", "TailscaleIPs": ["100.64.0.2"], "Online": False, "LastSeen": "2026-12-20T10:00:00.1Z"}
+            self.tailstate = {"BackendState": "Running", "Self": {"DNSName": "fw.rete.ts.net.", "OS": "freebsd", "TailscaleIPs": ["100.64.0.1"], "Online": True, "KeyExpiry": soon, "AllowedIPs": ["100.64.0.1/32", "192.168.77.0/24"], "ExitNodeOption": False}, "Peer": {"nodekey:a": tel, "nodekey:z": {"ID": "n9", "ShareeNode": True}}}
+            v = T.view(); self.assertEqual((v["state"], v["waiting"], v["exit_ok"], v["me"]["name"], [(p["name"], p["online"]) for p in v["peers"]]), ("ready", ["192.168.1.0/24"], False, "fw", [("telefono", False)]))
+            T.tick(); self.assertEqual(len(msgs()), 1); self.assertIn("scade", msgs()[0]); self.tailstate["Peer"]["nodekey:b"] = {"ID": "n2", "HostName": "intruso", "TailscaleIPs": ["100.64.0.3"]}; T.tick(); T.tick(); self.assertEqual(len(msgs()), 2); self.assertIn("intruso", " ".join(msgs()))
+            # spento: tornano le impostazioni di prima, e le reti di altri restano
+            T.save({"on": True, "nets": []}); self.assertEqual(list(self.tailnets), ["utente"]); T.save({"on": False}); self.assertEqual((self.tail["enabled"], self.tail["acceptDNS"], self.tail["advertiseExitNode"], list(self.tailnets)), ("0", "1", "0", ["utente"]))
+            T.save({"on": True, "nets": ["192.168.1.0/24"]}); s.control.remove_all(); self.assertEqual((self.tail["enabled"], list(self.tailnets)), ("0", ["utente"])); self.assertNotIn("authentication", " ".join(p for p, _ in self.posts))
         finally:
             s.stop.set(); th.join(20)
 

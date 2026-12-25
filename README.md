@@ -47,6 +47,7 @@ Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsen
 - **Paesi:** blocca i collegamenti di tutta la casa verso i paesi che scegli, con dispositivi esclusi, due minuti di prova e grafici per paese.
 - **Protezione:** blocca indirizzi pericolosi noti, avvisa se un dispositivo fa scansioni e legge gli avvisi di Suricata su malware e falle note.
 - **Regole:** una procedura guidata in cinque passi. Ogni regola parte in prova e si spegne da sola se non la confermi. EzyOpn segnala quelle inutili o in conflitto.
+- **Entrare da fuori con Tailscale:** accendi, colleghi l'account e scegli le reti dall'app, senza aprire porte. Usa il plugin `os-tailscale` di OPNsense ([schermata](docs/vpn.png)).
 - **VPN per dispositivo:** scegli chi esce dalla VPN già configurata in OPNsense.
 
 **Collegare**
@@ -143,6 +144,7 @@ Usano i permessi già dati per le regole, più questi, facoltativi:
 | `Services: Unbound` | Filtri, statistiche DNS e registro dei siti |
 | `Firewall: NAT: Destination NAT` | Vedere le porte inoltrate, in Sicurezza |
 | `Services: Intrusion Detection` | Accendere Suricata e leggerne gli avvisi, in Protezione |
+| `Tailscale` (compare dopo aver installato `os-tailscale`) | Gestire Tailscale, in VPN |
 | `Diagnostics: NDP Table` | Contare anche il traffico IPv6 |
 
 OPNsense non ha permessi di sola lettura per queste pagine: ognuno dà anche la possibilità di modificarle. Se ne manca uno, l'app lo dice e il resto funziona.
@@ -160,6 +162,8 @@ OPNsense non ha permessi di sola lettura per queste pagine: ognuno dà anche la 
 **Paesi.** Serve l'elenco degli indirizzi, che OPNsense scarica con una chiave gratuita di [MaxMind](https://docs.opnsense.org/manual/how-tos/maxmind_geo_ip.html): si imposta in Firewall, Aliases, GeoIP settings. EzyOpn non legge né mostra la chiave. Conta dove si trova il server, non chi lo gestisce. L'Italia non si può bloccare.
 
 **Protezione.** Gli elenchi ([Red Pill](https://github.com/massan71/breach-monitor), Spamhaus DROP, abuse.ch, Emerging Threats) li scarica OPNsense. Di Red Pill si bloccano solo gli indirizzi con fiducia da 75 in su, senza le uscite di Tor; EzyOpn lo usa anche per dire di che minaccia si tratta, con un confronto fatto in casa. Suricata parte in solo avviso, sul lato di casa, con pochi gruppi di regole; se lo usavi già, EzyOpn legge gli avvisi e non cambia nulla. Il traffico tra dispositivi della stessa rete non si vede, e quello cifrato non si apre.
+
+**Tailscale.** Installa in OPNsense il plugin della comunità `os-tailscale` e dai all'utente `ezyopn` il permesso `Tailscale`. Poi apri VPN nell'app: accendi, accedi al tuo account con il link e approva le reti su login.tailscale.com. Nessuna chiave passa da EzyOpn. Chi entra si presenta alla rete come OPNsense, quindi le regole per dispositivo di EzyOpn non lo riconoscono: gli accessi si limitano da Tailscale. Quando lo spegni, EzyOpn toglie le reti che ha aggiunto e riporta com'erano le impostazioni che ha cambiato.
 
 **VPN.** Prima crea in OPNsense la VPN, il suo gateway e la regola NAT in uscita. Se il gateway cade, OPNsense usa la linea normale; per evitarlo attiva «Skip rules when gateway is down» in Firewall, Settings, Advanced. Una regola «Consenti» creata nell'app viene prima e fa uscire dalla linea normale.
 

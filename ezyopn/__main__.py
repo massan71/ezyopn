@@ -1,7 +1,7 @@
 import argparse, getpass, hashlib, json, logging, os, queue, signal, socket, ssl, sys, threading, time, tomllib
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from . import api, apps, auth, control, dns, ettore, events, filterlog, fingerbank, habits, household, inventory, line, lookout, mcp, notify, nuclei, protect, rules, sites, speed, stats, traffic, update, watch
+from . import api, apps, auth, control, dns, ettore, events, filterlog, fingerbank, habits, household, inventory, line, lookout, mcp, notify, nuclei, protect, rules, sites, speed, stats, tail, traffic, update, watch
 from .opnsense import Opnsense, OpnError
 from .siem import Sender
 from .store import Store
@@ -47,6 +47,7 @@ class Service:
         self.nuclei = nuclei.Nuclei(self, cfg["nuclei"].get("socket") or nuclei.SOCK) if cfg.get("nuclei", {}).get("enabled") else None
         self.finger = fingerbank.Fingerbank(self, secret("EZYOPN_FINGERBANK_KEY"), os.path.dirname(os.path.abspath(cfg.get("database", "/var/lib/ezyopn/ezyopn.db"))), cfg["fingerbank"].get("url") or fingerbank.URL) if cfg.get("fingerbank", {}).get("enabled") else None
         self.lookout = lookout.Lookout(self, os.path.dirname(os.path.abspath(cfg.get("database", "/var/lib/ezyopn/ezyopn.db"))))
+        self.tail = tail.Tailscale(self)
         self.sites, self.stats = sites.Sites(self), stats.Stats(self)
         self.watch, self.speed = watch.Watch(self), speed.Speed(self.store, self.stop)
         reads = {"/api/status": lambda q: self.status(), "/api/home": self.home, "/api/devices": self.devices,
@@ -54,13 +55,13 @@ class Service:
         writes = {"/api/alarm": self.handle_alarm, "/api/device": self.rename, "/api/rule/preview": self.preview, "/api/ask": self.ask}
         reads |= {"/api/caps": self.caps, "/api/rules": self.rules_page, "/api/people": self.people, "/api/settings": self.settings, "/api/filters": lambda q: self.filters.view() if self.filters else self.need(),
                   "/api/traffic": lambda q: self.traffic.day(q.get("mac")) if self.traffic else None, "/api/line": lambda q: {**(self.line.view() if self.line else {"off": True}), "test": self.speed.view()},
-                  "/api/security": lambda q: self.watch.security(), "/api/vpn": self.vpn, "/api/countries": self.countries, "/api/habits": lambda q: self.habits.view(), "/api/sites": self.sites.view, "/api/watch": lambda q: self.need() and self.lookout.view(), "/api/scan": lambda q: self.scanner().view(q), "/api/apps": lambda q: self.ntopng().view(q), "/api/stats/dns": lambda q: self.stats.dns(), "/api/stats/blocks": self.stats.blocks, "/api/protection": lambda q: self.need() and self.protect.view(), "/api/update": lambda q: self.updates.view(q.get("now") == "1"), "/api/proposals": self.proposals}
+                  "/api/security": lambda q: self.watch.security(), "/api/vpn": self.vpn, "/api/tailscale": lambda q: self.need() and self.tail.view(), "/api/countries": self.countries, "/api/habits": lambda q: self.habits.view(), "/api/sites": self.sites.view, "/api/watch": lambda q: self.need() and self.lookout.view(), "/api/scan": lambda q: self.scanner().view(q), "/api/apps": lambda q: self.ntopng().view(q), "/api/stats/dns": lambda q: self.stats.dns(), "/api/stats/blocks": self.stats.blocks, "/api/protection": lambda q: self.need() and self.protect.view(), "/api/update": lambda q: self.updates.view(q.get("now") == "1"), "/api/proposals": self.proposals}
         guard = {"/api/hold": lambda b: self.need().hold(str(b["mac"]), b["mode"], int(b["minutes"]) if b.get("minutes") else None),
                  "/api/rule/add": lambda b: self.need().add(b["spec"]), "/api/rule/confirm": lambda b: self.need().confirm(b["id"]),
                  "/api/rule/toggle": lambda b: self.need().toggle(b["id"], b["on"] is True), "/api/rule/delete": lambda b: self.need().delete(b["id"])}
         guard |= {"/api/group/save": self.group_save, "/api/group/delete": self.group_delete, "/api/group/pause": self.group_pause, "/api/group/extra": self.group_extra,
                   "/api/mode": self.mode_set, "/api/mode/save": self.mode_save, "/api/settings": self.settings_save, "/api/filters": lambda b: self.need() and self.filters.save(b),
-                  "/api/vpn": self.vpn_save, "/api/countries": self.countries_save, "/api/protection": self.protect.save, "/api/protection/block": self.protect.block, "/api/apps": lambda b: self.ntopng().save(b), "/api/apps/update": lambda b: self.ntopng().update(b), "/api/scan": lambda b: self.scanner().start(b), "/api/scan/stop": lambda b: self.scanner().stop(b), "/api/sites": lambda b: self.need() and self.sites.save(b), "/api/site": lambda b: self.need() and self.filters.choose(b), "/api/watch": lambda b: self.need() and self.lookout.save(b), "/api/list/save": lambda b: self.need() and self.lookout.list_save(b), "/api/list/delete": lambda b: self.need() and self.lookout.list_delete(b), "/api/update": self.update_start, "/api/countries/confirm": self.countries_end, "/api/accept": self.accept, "/api/proposal": self.decide}
+                  "/api/vpn": self.vpn_save, "/api/tailscale": lambda b: self.need() and self.tail.save(b), "/api/countries": self.countries_save, "/api/protection": self.protect.save, "/api/protection/block": self.protect.block, "/api/apps": lambda b: self.ntopng().save(b), "/api/apps/update": lambda b: self.ntopng().update(b), "/api/scan": lambda b: self.scanner().start(b), "/api/scan/stop": lambda b: self.scanner().stop(b), "/api/sites": lambda b: self.need() and self.sites.save(b), "/api/site": lambda b: self.need() and self.filters.choose(b), "/api/watch": lambda b: self.need() and self.lookout.save(b), "/api/list/save": lambda b: self.need() and self.lookout.list_save(b), "/api/list/delete": lambda b: self.need() and self.lookout.list_delete(b), "/api/update": self.update_start, "/api/countries/confirm": self.countries_end, "/api/accept": self.accept, "/api/proposal": self.decide}
         writes |= guard | {"/api/notify/test": self.notify_test, "/api/habits": self.habits.save, "/api/mute": self.mute, "/api/speed": lambda b: self.speed.start()}
         c = cfg.get("control", {})
         self.control = control.Control(c, self.fw, self.store, self.world, self.audit, self.house) if c.get("enabled") else None
@@ -116,7 +117,7 @@ class Service:
         d = self.store.one("SELECT * FROM devices WHERE mac=?", (mac,)) if mac else None
         who = d and (d["custom_name"] or d["name"] or d["vendor"] or d["ip"])
         if self.siem_on and kind != "new_device": self.store.push([events.alarm(kind, f"{who}: {text}" if who else text, d and {**d, "name": who}, self.name)])
-        if kind != "line": self.notify.push(kind, {"new_device": "Nuovo dispositivo", "blocks": "Attività insolita", "upload": "Attività insolita", "firewall": "Firewall", "threat": "Protezione", "strange": "Attività insolita", "offline": "Dispositivo", "plan": "Limite dati", "port": "Attenzione al firewall"}.get(kind, "EzyOpn"),
+        if kind != "line": self.notify.push(kind, {"new_device": "Nuovo dispositivo", "blocks": "Attività insolita", "upload": "Attività insolita", "firewall": "Firewall", "threat": "Protezione", "strange": "Attività insolita", "offline": "Dispositivo", "plan": "Limite dati", "port": "Attenzione al firewall", "vpn": "VPN"}.get(kind, "EzyOpn"),
                                             text if kind == "new_device" or not who else f"{who}. {text}", page or "alarms")
 
     def line_changed(self, down, start, stop):
@@ -473,7 +474,7 @@ class Service:
         for t in work: t.start()
         if self.sender: self.sender.start()
         if self.control: threading.Thread(target=self.control.loop, args=(self.stop,), daemon=True).start()
-        for t in (self.traffic, self.line, self.watch, self.filters, self.notify, self.protect, self.sites if self.control else None, self.lookout if self.control else None, self.finger, self.apps):
+        for t in (self.traffic, self.line, self.watch, self.filters, self.notify, self.protect, self.sites if self.control else None, self.lookout if self.control else None, self.tail if self.control else None, self.finger, self.apps):
             if t: t.start()
         for w in self.web: threading.Thread(target=w.serve_forever, daemon=True).start()
         if not self.login.ready(): log.warning("password dell'app non impostata: usa --set-password")

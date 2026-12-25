@@ -247,6 +247,9 @@ class Control:
             if self.store.meta("crowd_made", False):
                 self._geo_drop(["bad_crowd", "bad_crowdin"])
                 self.store.set_meta("crowd_made", False)
+            if self.store.meta("ts_was"):
+                from .tail import turn_off
+                turn_off(self.fw, self.store, self._id)
             if self.store.meta("mine_made", False):
                 self._geo_drop(["bad_mine", "bad_minein"])
                 self.store.set_meta("mine_made", False)

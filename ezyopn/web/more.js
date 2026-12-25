@@ -109,6 +109,35 @@ async function blockList(key, title, on) {
   await api("/api/filters", { scope: "all", on: on ? [...new Set([...all, key])] : all.filter(k => k !== key) });
 }
 const blockIp = (ip, mac) => confirm(`Bloccare ${ip} per tutta la casa?\n\nNessun dispositivo potrà più parlarci. Se è condiviso, si fermano anche altri siti che lo usano. Lo togli quando vuoi dalla pagina Protezione.`) ? api("/api/protection/block", { ip, on: true, mac }).then(() => true) : false;
+// Tailscale: entrare in casa da fuori. L'accesso si fa sul sito di Tailscale, qui non passa nessuna chiave.
+let tailForm = null;
+async function tailCards() {
+  const say = saying(), title = el("h2", {}, "Entrare in casa da fuori");
+  let t;
+  try { t = await api("/api/tailscale"); } catch (x) { if (x instanceof NeedLogin) throw x; return [title, el("div", { class: "warn" }, "Tailscale non leggibile: " + x.message)]; }
+  const again = act("Ricontrolla", "", show, say), out = (text, href) => el("a", { class: "btn main", href, target: "_blank", rel: "noopener noreferrer" }, text);
+  if (t.state === "missing") return [title, el("div", { class: "card" }, el("b", {}, "Tailscale non è ancora installato"), el("div", {}, "Ti fa raggiungere casa ed EzyOpn da telefono e computer, ovunque sei, senza aprire porte. Serve un account Tailscale; per uso personale c'è un piano gratuito."),
+    el("ol", {}, el("li", {}, "In OPNsense apri System, Firmware, Plugins, mostra anche i plugin della comunità e installa os-tailscale."), el("li", {}, "In System, Access, Users aggiungi all'utente ezyopn il permesso «Tailscale»."), el("li", {}, "Torna qui: il resto si fa dall'app.")), again, say)];
+  if (t.state === "denied") return [title, el("div", { class: "warn" }, "Manca un permesso: in OPNsense aggiungi all'utente ezyopn «Tailscale»."), again, say];
+  if (!["ready", "off"].includes(t.state)) setTimeout(() => location.hash === "#vpn" && !document.querySelector("dialog, details[open], button:disabled") && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName) && show(), 5000);
+  tailForm ??= { nets: (t.nets.length ? t.nets : t.suggest).join("\n"), exit: t.exit };
+  const f = tailForm, send = async on => { await api("/api/tailscale", on ? { on, nets: f.nets.split(/[\s,;]+/).filter(Boolean), exit: f.exit } : { on }); tailForm = null; await show(); };
+  const choices = [el("label", { for: "tn" }, "Reti di casa da raggiungere, una per riga"), el("textarea", { id: "tn", rows: 2, placeholder: "192.168.1.0/24", autocapitalize: "none", spellcheck: "false", oninput: e => f.nets = e.target.value }, f.nets),
+    el("div", { class: "row1" }, el("div", {}, el("b", {}, "Internet passando da casa"), el("div", { class: "mute" }, "Utile sulle reti Wi-Fi pubbliche. Si sceglie poi dal telefono, nell'app Tailscale")), el("button", { type: "button", role: "switch", class: "switch", "aria-checked": String(f.exit), "aria-label": "Internet passando da casa", onclick: () => { f.exit = !f.exit; show(); } }))];
+  const note = el("div", { class: "mute" }, "Chi entra da Tailscale si presenta alla rete come OPNsense: pause, filtri per gruppo e blocchi di EzyOpn non lo riconoscono. Chi può entrare si decide su login.tailscale.com.");
+  if (t.state === "off") return [title, el("div", { class: "card" }, el("div", {}, "Raggiungi casa ed EzyOpn da fuori, senza aprire porte."), ...choices, act("Accendi Tailscale", "main", () => send(true), say), say, note)];
+  const words = { login: "Manca l'accesso al tuo account", approve: "In attesa della tua approvazione su Tailscale", stopped: "Fermo", down: "Non risponde: può servire un minuto", starting: "Si sta avviando…" };
+  const off = act("Spegni Tailscale", "stop", async () => { if (!confirm("Spegnere Tailscale?\n\nSe adesso sei collegato da fuori, perdi subito l'accesso a casa e a EzyOpn.")) return show(); await send(false); }, say);
+  if (t.state !== "ready") return [title, el("div", { class: "card" }, el("b", { role: "status" }, words[t.state]),
+    t.state === "login" ? (t.url ? out("Accedi con Tailscale", t.url) : el("div", {}, "Il link non è ancora pronto. Se non compare entro un minuto, crea una chiave su login.tailscale.com e incollala in OPNsense, VPN, Tailscale, Authentication. Non scriverla qui.")) : null,
+    t.state === "login" && t.url ? el("div", { class: "mute" }, "Si apre il sito di Tailscale: accedi e autorizza OPNsense. Poi torna qui.") : null, t.state === "approve" ? out("Apri Tailscale", "https://login.tailscale.com/admin/machines") : null, off, say)];
+  const todo = [...t.waiting.map(n => "la rete " + n), ...(t.exit && !t.exit_ok ? ["l'uscita su Internet da casa"] : [])], days = t.me.expires ? Math.ceil((t.me.expires - Date.now() / 1000) / 86400) : null;
+  return [title, todo.length ? el("div", { class: "card warn" }, el("b", {}, "Manca un'approvazione"), el("div", {}, `Su Tailscale apri il menu di «${t.me.name}», Edit route settings, e approva ${todo.join(" e ")}.`), out("Apri Tailscale", "https://login.tailscale.com/admin/machines")) : null,
+    el("div", { class: "card list" }, info("Tailscale", t.me.name, t.me.online ? "Collegato" : "Non collegato"), info("Indirizzo", "", t.me.ip), t.nets.length ? info("Reti raggiungibili", t.nets.join(", "), t.waiting.length ? "Da approvare" : "Attive") : null,
+      t.exit ? info("Internet da casa", "", t.exit_ok ? "Attivo" : "Da approvare") : null, days == null ? null : info("L'accesso scade", days > 30 ? "Per evitarlo scegli «Disable key expiry» su Tailscale" : "Dopo non potrai più entrare da fuori: scegli «Disable key expiry» su Tailscale", days > 0 ? "tra " + days + (days === 1 ? " giorno" : " giorni") : "scaduto")),
+    t.peers.length ? el("h2", {}, "I tuoi dispositivi su Tailscale") : null, t.peers.length ? el("div", { class: "card list" }, ...t.peers.map(p => info(p.name, [p.os, p.ip, !p.online ? (p.seen ? "visto " + when(p.seen) : "") : p.direct ? "diretto" : ""].filter(Boolean).join(", "), p.online ? "Collegato" : "Spento"))) : el("div", { class: "card" }, "Installa l'app Tailscale sul telefono ed entra con lo stesso account: poi apri EzyOpn con l'indirizzo che usi in casa."),
+    el("details", { class: "card" }, el("summary", {}, el("b", {}, "Impostazioni di Tailscale")), el("div", {}, ...choices, act("Salva", "main", async () => { if (!confirm("Salvare?\n\nTailscale si riavvia: chi è collegato da fuori si stacca per qualche secondo.")) return show(); await send(true); }, say), off, say)), note];
+}
 function threatAlarm(x) {
   const a = x.about, done = async () => { await api("/api/alarm", { id: x.id }); await show(); };
   return el("div", { class: "stack" }, el("div", { class: "mute" }, "Propongo di bloccarlo:"), el("div", { class: "two" },
@@ -413,7 +442,7 @@ Object.assign(pages, {
     const v = await api("/api/vpn"), g = Object.entries(v.gateways), say = saying();
     if (form?.key !== "vpn") form = { key: "vpn", gateway: v.gateway, macs: v.macs };
     const f = form;
-    return [back("Home", "#home"), el("h1", {}, "VPN"), v.error ? el("div", { class: "warn" }, "Non applicata: " + v.error) : null,
+    return [back("Home", "#home"), el("h1", {}, "VPN"), ...await tailCards(), el("h2", {}, "Far uscire i dispositivi da una VPN"), v.error ? el("div", { class: "warn" }, "Non applicata: " + v.error) : null,
       el("div", { class: "card" }, el("b", {}, "Da dove escono"), opts([["", "Nessuna VPN"], ...g.map(([k]) => [k, k])], f.gateway, x => { f.gateway = x; if (!x) f.macs = []; }), el("div", { class: "mute" }, "Scegli il gateway della tua VPN, non quello della linea normale. La VPN e la sua regola NAT in uscita vanno già create in OPNsense.")),
       f.gateway ? el("h2", {}, "Dispositivi") : null, f.gateway ? await devicePicks(f.macs, x => f.macs = x) : null,
       f.gateway ? el("div", { class: "card pale" }, "Se la VPN cade, OPNsense li fa uscire dalla linea normale. Per lasciarli invece senza Internet attiva in Firewall, Settings, Advanced «Skip rules when gateway is down». L'IPv6 di questi dispositivi resta fermo, perché non passerebbe dalla VPN.") : null, say,
@@ -549,7 +578,7 @@ Object.assign(pages, {
   async settings() {
     const [s] = await Promise.all([api("/api/settings"), getCaps()]), say = saying();
     const save = async b => { try { await api("/api/settings", b); show(); } catch (x) { fail(x, say); } };
-    const kinds = { new_device: "Dispositivo nuovo", blocks: "Molti blocchi insoliti", upload: "Invio di dati insolito", line: "Interruzioni di Internet", firewall: "OPNsense non risponde", brief: "Riepilogo del mattino", proposal: "Proposte di Claude", threat: "Protezione: malware, attacchi, scansioni", strange: "Abitudini insolite", offline: "Dispositivi spariti o tornati", plan: "Limite dati del mese", port: "Nuove porte aperte", site: "Avvisi sui siti" };
+    const kinds = { new_device: "Dispositivo nuovo", blocks: "Molti blocchi insoliti", upload: "Invio di dati insolito", line: "Interruzioni di Internet", firewall: "OPNsense non risponde", brief: "Riepilogo del mattino", proposal: "Proposte di Claude", threat: "Protezione: malware, attacchi, scansioni", strange: "Abitudini insolite", offline: "Dispositivi spariti o tornati", plan: "Limite dati del mese", port: "Nuove porte aperte", site: "Avvisi sui siti", vpn: "VPN Tailscale: nuovi dispositivi e scadenza" };
     const sw = (on, label, fn) => el("button", { type: "button", role: "switch", class: "switch", "aria-checked": String(on), "aria-label": label, onclick: fn }), ntfy = s.sinks.ntfy;
     return [back("Home", "#home"), el("h1", {}, "Impostazioni"), say,
       el("div", { class: "card list" }, el("div", { class: "row" }, el("div", {}, el("b", {}, "Quarantena"), el("small", {}, "Un dispositivo nuovo resta senza Internet finché non lo accetti. Può passare qualche decina di secondi prima che sia isolato.")), sw(s.quarantine, "Quarantena", () => save({ quarantine: !s.quarantine })))),

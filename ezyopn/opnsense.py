@@ -20,13 +20,15 @@ FILTERS = "/api/unbound/settings/search_dnsbl"
 DNS_ON, DNS_LOG, DNS_WHO = "/api/unbound/overview/is_enabled", "/api/unbound/overview/search_queries", "/api/unbound/overview/rolling/1/1"
 DNS_HOURS, DNS_ACTIVE, DNS_TOP, DNS_STATE = "/api/unbound/overview/rolling/24", "/api/unbound/overview/rolling/24/1", "/api/unbound/overview/totals/10", "/api/unbound/diagnostics/stats"
 CROWD = "/api/firewall/alias/get_alias_u_u_i_d/crowdsec"  # dice solo se esiste: le credenziali che contiene non si leggono
+TAIL, TAIL_STATUS = "/api/tailscale/settings/get", "/api/tailscale/status/status"
 INCOMING = "/api/firewall/filter/search_rule?rowCount=-1&interface="
 STATES = "/api/diagnostics/firewall/query_states"
-ALLOWED = {ARP, TIME, RES, NETS, RULES, NDP, SYSTEM, STATS, TEMPLATE, FORWARDS, FILTERS, GEO, OURS, IDS, IDS_SETS, IDS_STATUS, DNS_ON, DNS_LOG, DNS_WHO, DNS_HOURS, DNS_ACTIVE, DNS_TOP, DNS_STATE, CROWD, *LEASES.values()}
+ALLOWED = {ARP, TIME, RES, NETS, RULES, NDP, SYSTEM, STATS, TEMPLATE, FORWARDS, FILTERS, GEO, OURS, IDS, IDS_SETS, IDS_STATUS, DNS_ON, DNS_LOG, DNS_WHO, DNS_HOURS, DNS_ACTIVE, DNS_TOP, DNS_STATE, CROWD, TAIL, TAIL_STATUS, *LEASES.values()}
 _ID = "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
 WRITES = re.compile(f"/api/(firewall/(alias/(set_item|del_item)/{_ID}|alias/reconfigure|filter/(set_rule|del_rule)/{_ID}"
                     f"|filter/toggle_rule/{_ID}/[01]|filter/apply)|diagnostics/firewall/kill_states"
                     f"|unbound/(settings/(set_dnsbl|del_dnsbl)/{_ID}|service/dnsbl)"
+                    f"|tailscale/(settings/(set|set_subnet/{_ID}|del_subnet/{_ID})|service/reconfigure)"
                     r"|ids/(settings/(set|toggle_ruleset/[\w.,-]+/[01])|service/(update_rules|reconfigure)))")
 MAX_BODY = 20_000_000
 
@@ -149,6 +151,16 @@ class Opnsense:
     def has_crowdsec(self):
         r = self.get(CROWD)
         return isinstance(r, dict) and bool(r.get("uuid"))
+
+    def tail_settings(self):
+        """Impostazioni del plugin Tailscale. La chiave di accesso sta in un'altra pagina, che EzyOpn non legge."""
+        try: s = self.get(TAIL)["settings"]
+        except (KeyError, TypeError): raise OpnError("impostazioni di Tailscale non leggibili") from None
+        nets = (s.get("subnets") or {}).get("subnet4") if isinstance(s.get("subnets"), dict) else None
+        return {"on": str(s.get("enabled")) == "1", "dns": str(s.get("acceptDNS") or "0"), "exit": str(s.get("advertiseExitNode")) == "1",
+                "nets": {k: str(v.get("subnet")) for k, v in nets.items()} if isinstance(nets, dict) else {}}
+
+    def tail_status(self): return self.get(TAIL_STATUS)
 
     def rule_stats(self):
         r = self.get(STATS)
