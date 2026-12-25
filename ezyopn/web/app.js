@@ -110,8 +110,7 @@ const pages = {
     const all = await api("/api/devices"), groups = ["Tutti", "Collegati", ...new Set(all.map(d => d.interface).filter(Boolean))];
     if (!groups.includes(filter)) filter = "Tutti";
     const list = all.filter(d => filter === "Tutti" || (filter === "Collegati" ? d.online : d.interface === filter));
-    const blank = all.filter(d => !d.custom_name).length;
-    return [el("div", { class: "head" }, el("h1", {}, "Dispositivi"), blank ? el("a", { class: "btn main", href: "#names" }, "Dai i nomi") : null),
+    return [el("h1", {}, "Dispositivi"),
       el("div", { class: "chips" }, ...groups.map(g => el("button", { "aria-pressed": String(g === filter), onclick: () => { filter = g; show(); } }, g))),
       list.length ? el("div", { class: "card list" }, ...list.map(d => el("a", { class: "row", href: "#device/" + encodeURIComponent(d.mac) },
         el("div", {}, el("b", {}, name(d)), el("small", {}, [d.interface, d.ip].filter(Boolean).join(", "))),
@@ -314,12 +313,12 @@ async function show(jump) {
     if (mine !== run) return;
     view.replaceChildren(...kids.filter(Boolean));
     nav.hidden = false;
-    const here = "#" + (page === "device" || page === "names" ? "devices" : page === "rule" ? "rules" : ["devices", "rules", "alarms", "ettore"].includes(page) ? page : "home");
+    const here = "#" + (page === "device" ? "devices" : page === "rule" ? "rules" : ["devices", "rules", "alarms", "ettore"].includes(page) ? page : "home");
     for (const a of nav.children) a.hash === here ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
     if (jump) scrollTo(0, 0);
   } catch (x) { if (mine === run) fail(x); }
 }
 addEventListener("hashchange", () => show(true));
-const refresh = () => { if (!document.hidden && !nav.hidden && !/^#(rule$|ettore|group|mode\/|vpn|names)/.test(location.hash) && !document.querySelector("dialog, button:disabled, details[open]") && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName)) show(); };
+const refresh = () => { if (!document.hidden && !nav.hidden && !/^#(rule$|ettore|group|mode\/|vpn)/.test(location.hash) && !document.querySelector("dialog, button:disabled, details[open]") && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName)) show(); };
 setInterval(refresh, 30000);
 document.addEventListener("visibilitychange", refresh);

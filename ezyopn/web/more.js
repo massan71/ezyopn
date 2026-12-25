@@ -144,17 +144,6 @@ Object.assign(pages, {
         el("button", { type: "button", role: "switch", class: "switch", "aria-checked": String(on), "aria-label": c.name, onclick: async e => { e.currentTarget.disabled = true; try { await api("/api/filters", { scope: cur.scope, on: on ? cur.on.filter(x => x !== c.key) : [...cur.on, c.key] }); show(); } catch (x) { fail(x, say); } } })); })),
       say, el("div", { class: "mute" }, "Vale per chi usa il DNS di OPNsense (Unbound). «Aggiramento» ferma chi prova a usarne un altro cifrato. App già aperte possono continuare per qualche minuto.")];
   },
-  async names() {
-    const all = (await api("/api/devices")).filter(d => !d.custom_name).sort((a, b) => b.online - a.online), say = saying(), typed = {};
-    const box = el("textarea", { id: "nl", autocapitalize: "none", spellcheck: "false", placeholder: "aa:bb:cc:dd:ee:ff  TV soggiorno" });
-    const send = async b => { const r = await api("/api/names", b); await show(true); fail(new Error(`${r.done} nomi salvati.` + (r.unknown ? ` ${r.unknown} righe ignorate: dispositivi mai visti da EzyOpn.` : ""))); };
-    return [back("Dispositivi", "#devices"), el("div", {}, el("h1", {}, "Dai i nomi"), el("div", { class: "mute" }, all.length ? all.length + " senza un nome scelto da te" : "Tutti hanno un nome")),
-      el("details", { class: "card" }, el("summary", {}, el("b", {}, "Incolla un elenco")), el("div", {}, el("label", { for: "nl" }, "Una riga per dispositivo: MAC e nome"), box, act("Salva elenco", "main", () => send({ text: box.value }), say))), say,
-      all.length ? el("div", { class: "card list" }, ...all.map(d => el("label", { class: "row" }, el("div", { class: "half" }, el("b", {}, d.name || d.vendor || "Sconosciuto"), el("small", {}, [d.ip, d.mac, d.online ? "" : "assente"].filter(Boolean).join(", "))),
-        el("input", { class: "half", maxlength: 40, placeholder: "Nome", autocomplete: "off", oninput: e => typed[d.mac] = e.target.value })))) : null,
-      all.length ? act("Salva nomi", "main", () => send({ names: typed }), say) : null,
-      all.length ? el("div", { class: "mute" }, "Non sai cos'è? Spegnilo o staccalo: dopo un paio di minuti in Dispositivi risulta «Assente».") : null];
-  },
   async traffic() {
     await getCaps();
     if (!caps.traffic) return [back("Home", "#home"), el("h1", {}, "Traffico"), el("div", { class: "card" }, "La misura è spenta nella configurazione.")];

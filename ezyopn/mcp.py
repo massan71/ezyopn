@@ -6,7 +6,6 @@ import base64, json, logging, time
 from datetime import datetime
 from . import rules
 from .events import VERSION
-from .inventory import clean
 from .opnsense import OpnError
 
 log = logging.getLogger("mcp")
@@ -43,8 +42,6 @@ class Server:
                                verso={"type": "string", "enum": ["internet", "rete", "indirizzi"]}, rete_destinazione=S("chiave della rete, se verso = rete"),
                                indirizzi={"type": "array", "items": {"type": "string"}, "description": "IP, reti o nomi di siti, se verso = indirizzi"}, porte=S("all, web, dns, un numero o un intervallo come 5000-5010"),
                                giorni={"type": "array", "items": {"type": "integer"}, "description": "0 lunedì … 6 domenica"}, dalle=S("HH:MM"), alle=S("HH:MM"), motivo=S("perché, in una frase per la persona"))),
-            "proponi_nomi": (self.names, "Propone un nome per uno o più dispositivi", obj(["nomi", "motivo"], nomi={"type": "array", "maxItems": 60, "items": obj(["dispositivo", "nome"], dispositivo=I("id da leggi_dispositivi"), nome=S("al massimo 40 caratteri"))},
-                             motivo=S("da dove vengono i nomi, in una frase per la persona"))),
             "proponi_rimozione_regola": (self.drop, "Propone di eliminare una regola di EzyOpn", obj(["regola", "motivo"], regola=I("id da leggi_regole"), motivo=S("perché, in una frase per la persona"))),
         }
 
@@ -170,12 +167,6 @@ class Server:
         when = {"days": a.get("giorni") or list(range(7)), "from": a["dalle"], "to": a["alle"]} if a.get("dalle") and a.get("alle") else None
         spec = rules.check({"action": {"blocca": "block", "consenti": "pass"}[a["azione"]], "who": who, "what": what, "ports": a.get("porte") or "all", "when": when}, w)
         return self._propose("rule", spec, rules.sentence(spec, w), a["motivo"])
-
-    def names(self, a):
-        w, names = self.svc.world(), {self._mac(x["dispositivo"]): clean(x["nome"], 40) for x in a["nomi"][:60]}
-        if not names or not all(names.values()): raise Fail("Ogni dispositivo deve avere un nome.")
-        text = "; ".join(f"{w.devices[m]['ip'] or w.name(m)}: {n}" for m, n in names.items())
-        return self._propose("names", {"names": names}, f"Dai un nome a {len(names)} dispositiv{'o' if len(names) == 1 else 'i'}. {text}", a["motivo"])
 
     def drop(self, a):
         r = self.store.one("SELECT * FROM rules WHERE id=?", (int(a["regola"]),))
