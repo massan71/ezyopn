@@ -2,14 +2,27 @@
 
 Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsense.org), dal telefono o dal PC.
 
-![Pausa, regole ed Ettore di EzyOpn, con dati di prova](docs/anteprima.png)
+<table>
+<tr>
+<td align="center" valign="top"><img src="docs/home.png" width="220" alt="Home con i collegamenti bloccati ora per ora"><br><b>Home</b></td>
+<td align="center" valign="top"><img src="docs/dispositivi.png" width="220" alt="Elenco dei dispositivi con rete, indirizzo e stato"><br><b>Dispositivi</b></td>
+<td align="center" valign="top"><img src="docs/pausa.png" width="220" alt="Scheda di un dispositivo con Internet in pausa"><br><b>Pausa Internet</b></td>
+</tr>
+<tr>
+<td align="center" valign="top"><img src="docs/ettore.png" width="220" alt="Ettore propone una regola a partire da una frase"><br><b>Ettore</b></td>
+<td align="center" valign="top"><img src="docs/regola-nuova.png" width="220" alt="Riepilogo di una regola prima di applicarla"><br><b>Procedura guidata</b></td>
+<td align="center" valign="top"><img src="docs/regole.png" width="220" alt="Una regola in prova che attende la conferma"><br><b>Regola in prova</b></td>
+</tr>
+</table>
+
+<sub>Schermate con dati inventati.</sub>
 
 - **Home:** collegamenti bloccati ora per ora, stato del firewall e del SIEM.
 - **Dispositivi:** chi è in rete, con nomi scelti da te e ciò che gli è stato bloccato.
 - **Pausa e blocco:** togli Internet a un dispositivo per un'ora, o bloccalo del tutto.
 - **Regole:** una procedura guidata in cinque passi. Ogni regola parte in prova e si spegne da sola se non la confermi.
 - **Ettore:** il copilota, con l'API di Ollama. Risponde sulla rete e prepara le regole; le applichi tu.
-- **Allarmi:** avviso quando compare un dispositivo mai visto.
+- **Allarmi:** avviso quando compare un dispositivo mai visto ([schermata](docs/allarmi.png)).
 - **SIEM (facoltativo):** inoltra blocchi e allarmi in ECS, CEF o syslog, con una coda su disco se il SIEM è spento.
 
 Appena installato legge soltanto. Pausa, regole ed Ettore si attivano a parte. Usa l'API ufficiale e la libreria standard di Python, senza altre dipendenze.
