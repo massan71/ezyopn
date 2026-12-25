@@ -198,6 +198,35 @@ Object.assign(pages, {
       f.gateway ? el("div", { class: "card pale" }, "Se la VPN cade, OPNsense li fa uscire dalla linea normale. Per lasciarli invece senza Internet attiva in Firewall, Settings, Advanced «Skip rules when gateway is down». L'IPv6 di questi dispositivi resta fermo, perché non passerebbe dalla VPN.") : null, say,
       act("Salva", "main", async () => { await api("/api/vpn", { gateway: f.macs.length ? f.gateway : "", macs: f.macs }); form = null; await show(); }, say)];
   },
+  async countries() {
+    await getCaps();
+    if (!caps.control) return [back("Home", "#home"), el("h1", {}, "Paesi"), off("--enable-control")];
+    const c = await api("/api/countries"), say = saying(), label = new Intl.DisplayNames(["it"], { type: "region" }), nome = k => { try { return label.of(k); } catch { return k; } };
+    if (form?.key !== "geo") form = { key: "geo", on: c.on, free: c.free, find: "" };
+    const f = form, usual = ["RU", "BY", "IR", "KP", "CN"], first = [...new Set([...usual, ...c.on])], big = ["US", "IE", "NL", "DE", "FR", "GB", "SE"];
+    const pick = keys => picks(keys.map(k => [k, nome(k), k === "CN" ? "Molti apparecchi smart ne hanno bisogno" : ""]), f.on, v => f.on = v);
+    const rest = c.all.filter(k => k !== c.home && !first.includes(k)).map(k => [k, nome(k)]).sort((a, b) => a[1].localeCompare(b[1], "it"));
+    const list = el("div", {}), draw = () => list.replaceChildren(picks(rest.filter(([, n]) => n.toLowerCase().includes(f.find.toLowerCase())), f.on, v => f.on = v)); draw();
+    return [back("Home", "#home"), el("div", {}, el("h1", {}, "Paesi"), el("div", { class: "mute" }, c.on.length ? "Per tutta la casa sono bloccati: " + c.on.map(nome).join(", ") : "Nessun paese bloccato")),
+      c.error ? el("div", { class: "warn" }, "Non applicato: " + c.error) : null,
+      c.trial_left != null ? trial({ trial_left: c.trial_left }, ok => async () => { await api("/api/countries/confirm", { ok }); form = null; show(); }, "Annulla blocco") : null,
+      !c.data.count ? el("div", { class: "card" }, el("b", {}, "Prima serve l'elenco degli indirizzi"), el("ol", {}, el("li", {}, "Crea un account gratuito su maxmind.com, GeoLite2, e genera una chiave."),
+        el("li", {}, "In OPNsense, Firewall, Aliases, GeoIP settings, incolla questo indirizzo con la tua chiave al posto di CHIAVE:", el("pre", {}, "https://download.maxmind.com/app/geoip_download?edition_id=GeoLite2-Country-CSV&license_key=CHIAVE&suffix=zip")),
+        el("li", {}, "Premi Apply e aspetta un minuto.")), c.data.set ? el("div", { class: "mute" }, "L'indirizzo è impostato, ma OPNsense non ha ancora scaricato nulla: controlla la chiave.") : null, act("Ricontrolla", "", () => show(), say)) : null,
+      ...(c.data.count ? [
+        el("h2", {}, "Blocca"), pick(first),
+        el("details", { class: "card" }, el("summary", {}, el("b", {}, "Altri paesi")), el("input", { "aria-label": "Cerca un paese", placeholder: "Cerca", value: f.find, oninput: e => { f.find = e.target.value; draw(); } }), list),
+        el("details", { class: "card" }, el("summary", {}, el("b", {}, "Dispositivi esclusi" + (f.free.length ? `, ${f.free.length}` : ""))), el("div", { class: "mute" }, "Possono parlare con tutti i paesi."), await devicePicks(f.free, v => f.free = v)), say,
+        act("Applica", "main", async () => {
+          const risky = f.on.filter(k => big.includes(k) && !c.on.includes(k));
+          if (risky.length && !confirm(`Bloccare ${risky.map(nome).join(", ")}?\n\nLì stanno molti dei server che usi ogni giorno: siti e app possono smettere di funzionare.`)) return show();
+          await api("/api/countries", { on: f.on, free: f.free }); form = null; await show(true);
+        }, say)] : []),
+      c.on.length || c.devices.length ? el("h2", {}, "Fermati nelle ultime 24 ore") : null,
+      c.devices.length ? el("div", { class: "card list" }, ...c.devices.map(d => el("a", { class: "row", href: "#device/" + encodeURIComponent(d.mac) }, el("div", {}, el("b", {}, distinct(d)), el("small", {}, d.ip || "")), el("div", { class: "num" }, num(d.n))))) : c.on.length ? el("div", { class: "card" }, "Nessuno, per ora.") : null,
+      c.top.length ? el("h2", {}, "Verso") : null, c.top.length ? el("div", { class: "card list" }, ...c.top.map(x => info(site(x), x.name && x.dst, num(x.n)))) : null,
+      el("div", { class: "mute" }, "Conta dove si trova il server, non chi lo gestisce. Una regola «Consenti» verso un indirizzo preciso vale più del blocco. I collegamenti già aperti finiscono da soli.")];
+  },
   async proposals() {
     const [p] = await Promise.all([api("/api/proposals"), getCaps()]), open = p.filter(x => x.state === "in attesa"), old = p.filter(x => x.state !== "in attesa"), say = saying();
     const go = (x, ok) => async () => { const r = await api("/api/proposal", { id: x.id, ok }); if (ok && r.kind === "rule") location.hash = "rules"; else await show(); };

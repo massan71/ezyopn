@@ -13,7 +13,7 @@ NOBODY = "02:00:00:00:00:00"  # mai usato: tiene viva la tabella quando l'elenco
 class Control:
     def __init__(self, cfg, fw, store, world, audit, home=None):
         self.fw, self.store, self.world, self.audit, self.home = fw, store, world, audit, home
-        self.applied, self.was, self.vpn_error, self.vpn_applied = {"block": None, "pause": None}, None, None, None
+        self.applied, self.was, self.vpn_error, self.vpn_applied, self.geo_error, self.geo_applied = {"block": None, "pause": None}, None, None, None, None, None
         self.wan, self.tz = cfg.get("wan", "wan"), ZoneInfo(cfg.get("timezone", "Europe/Rome"))
         self.lock, self.ready, self.error, self._nets = threading.RLock(), False, None, (0, {})
         ns = store.one("SELECT v FROM meta WHERE k='control_ns'")
@@ -26,9 +26,9 @@ class Control:
         """Sempre lo stesso per lo stesso nome. OPNsense accetta solo la forma della versione 4."""
         return str(uuid.UUID(bytes=uuid.uuid5(self.ns, name).bytes, version=4))
 
-    def _alias(self, name, kind, items, about):
+    def _alias(self, name, kind, items, about, **more):
         self.fw.save(f"/api/firewall/alias/set_item/{self._id('alias:' + name)}",
-                     {"alias": {"enabled": "1", "name": name, "type": kind, "content": "\n".join(items), "description": "EzyOpn: " + about}})
+                     {"alias": {"enabled": "1", "name": name, "type": kind, "content": "\n".join(items), "description": "EzyOpn: " + about, **more}})
 
     def _rule(self, name, body, seq, about, on):
         self.fw.save(f"/api/firewall/filter/set_rule/{self._id('rule:' + name)}",
@@ -237,6 +237,9 @@ class Control:
                 self._drop("vpnstop", [])
                 self._drop("vpn", [self.tag + "_vpn"])
                 self.store.set_meta("vpn_made", False)
+            if self.store.meta("geo_made", False):
+                self._drop("geo", [self.tag + "_geo", self.tag + "_geofree"])
+                self.store.set_meta("geo_made", False)
             self._drop("block", [])
             self._drop("pause", [f"{self.tag}_{x}" for x in ("block", "pause", "local")])
             self._reload()
@@ -263,6 +266,14 @@ class Control:
                     try: self._switch(r, s, run, w)
                     except OpnError as e: failed = e  # una regola tolta da OPNsense non ferma le altre
             try:
+                t = self.home and self.home.settings()["geo_trial"]
+                if t and t <= now: self.geo_undo("mancata conferma")
+                self._geo(w)
+                self.geo_error = None
+            except OpnError as e:
+                if str(e) != self.geo_error: log.warning("paesi: %s", e)
+                self.geo_error = str(e)
+            try:
                 self._vpn(w)
                 self.vpn_error = None
             except OpnError as e:
@@ -278,6 +289,61 @@ class Control:
             before = self.was.get(i, (name, None))[1] if self.was is not None else why
             if bool(why) != bool(before) and "a mano" not in (why, before): self.audit(f"Internet {'in pausa' if why else 'di nuovo attivo'} per {name}", why or before)
         self.was = now
+
+    # --- blocco per paese, per tutta la casa
+    def geo_rule(self): return self._id("rule:geo")
+
+    def _geo(self, w):
+        if not self.home: return
+        g, made = self.home.settings()["geo"], self.store.meta("geo_made", False)
+        on = sorted(set(g["on"]))
+        free = sorted((set(g["free"]) & set(w.devices)) | ({w.my_mac} - {""})) if on else []  # EzyOpn resta fuori: gli servono avvisi e tunnel
+        if self.geo_applied == (on, free) or (not on and not made): return
+        if not on:
+            self._drop("geo", [self.tag + "_geo", self.tag + "_geofree"])
+            self._reload()
+            self.store.set_meta("geo_made", False)
+        else:
+            self.store.set_meta("geo_made", True)
+            self.geo_applied = None
+            self._alias(self.tag + "_geo", "geoip", on, "paesi bloccati", proto="IPv4,IPv6")
+            self._alias(self.tag + "_geofree", "mac", free or [NOBODY], "dispositivi esclusi dal blocco per paese")
+            self.fw.save("/api/firewall/alias/reconfigure", {}, ok=("ok",), timeout=170)  # la prima volta gli elenchi sono lunghi
+            # dopo le regole scelte dalla persona, prima della VPN
+            self._rule("geo", {"action": "block", "quick": "1", "interfacenot": "1", "interface": self.wan, "direction": "in", "ipprotocol": "inet46", "protocol": "any", "log": "1",
+                               "source_net": self.tag + "_geofree", "source_not": "1", "destination_net": self.tag + "_geo", "destination_not": "0"}, 80000, "paesi bloccati", True)
+            self._apply()
+            self.fw.arp()  # OPNsense risponde ancora?
+        self.geo_applied = (on, free)
+
+    def geo_save(self, on, free):
+        with self.lock:
+            self._need()
+            s = self.home.settings()
+            old, trial = s["geo"], s["geo_trial"]
+            stricter = bool(set(on) - set(old["on"]) or (on and set(old["free"]) - set(free)))
+            if stricter and not trial: self.store.set_meta("geo_prev", old)
+            self.home.change(geo={"on": on, "free": free}, geo_trial=time.time() + TRIAL if stricter else trial if on else None)
+            try: self._geo(self.world())
+            except OpnError:
+                self.home.change(geo=old, geo_trial=trial)
+                self.geo_applied = None
+                raise
+            if stricter: self.home.change(geo_trial=time.time() + TRIAL)  # il tempo parte da quando il blocco e' attivo
+            self.audit("Paesi bloccati: " + (", ".join(on) or "nessuno"), "app")
+
+    def geo_confirm(self):
+        with self.lock:
+            if not self.home.settings()["geo_trial"]: raise rules.RuleError("Tempo scaduto: è già tornato tutto come prima.")
+            self.home.change(geo_trial=None)
+            self.audit("Paesi bloccati: confermati", "app")
+
+    def geo_undo(self, who="app"):
+        with self.lock:
+            if not self.home.settings()["geo_trial"]: return
+            self.home.change(geo=self.store.meta("geo_prev", {"on": [], "free": []}), geo_trial=None)
+            self.audit("Paesi bloccati: tornati come prima", who)
+            self._geo(self.world())
 
     # --- VPN per dispositivo
     def _vpn(self, w):

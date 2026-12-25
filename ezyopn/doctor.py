@@ -47,6 +47,7 @@ def run(fw, wan="wan", skip=("WAN",), say=print):
     step("Regole in entrata", lambda: f"{len(fw.table(INCOMING + wan))}, comprese quelle automatiche", "Firewall: Rules")
     step("Traffico", traffic, "Diagnostics: Show States")
     step("Filtri DNS", lambda: f"{len(fw.table(FILTERS))} elenchi presenti", "Services: Unbound")
+    step("Indirizzi per paese", lambda: f"{fw.countries()['count']}" + ("" if fw.countries()["count"] else ", da impostare in OPNsense se vuoi bloccare dei paesi"), "Firewall: Alias: Edit")
     step("Porte inoltrate", lambda: f"{len(fw.table(FORWARDS))}", "Firewall: NAT: Destination NAT")
     step("Indirizzi IPv6", lambda: f"{len(fw.neighbours())}", "Diagnostics: NDP Table")
     return bad

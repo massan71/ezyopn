@@ -46,13 +46,13 @@ class Service:
         writes = {"/api/alarm": self.handle_alarm, "/api/device": self.rename, "/api/rule/preview": self.preview, "/api/ask": self.ask}
         reads |= {"/api/caps": self.caps, "/api/rules": self.rules_page, "/api/people": self.people, "/api/settings": self.settings, "/api/filters": lambda q: self.filters.view() if self.filters else self.need(),
                   "/api/traffic": lambda q: self.traffic.day(q.get("mac")) if self.traffic else None, "/api/line": lambda q: {**(self.line.view() if self.line else {"off": True}), "test": self.speed.view()},
-                  "/api/security": lambda q: self.watch.security(), "/api/vpn": self.vpn, "/api/proposals": self.proposals}
+                  "/api/security": lambda q: self.watch.security(), "/api/vpn": self.vpn, "/api/countries": self.countries, "/api/proposals": self.proposals}
         guard = {"/api/hold": lambda b: self.need().hold(str(b["mac"]), b["mode"], int(b["minutes"]) if b.get("minutes") else None),
                  "/api/rule/add": lambda b: self.need().add(b["spec"]), "/api/rule/confirm": lambda b: self.need().confirm(b["id"]),
                  "/api/rule/toggle": lambda b: self.need().toggle(b["id"], b["on"] is True), "/api/rule/delete": lambda b: self.need().delete(b["id"])}
         guard |= {"/api/group/save": self.group_save, "/api/group/delete": self.group_delete, "/api/group/pause": self.group_pause, "/api/group/extra": self.group_extra,
                   "/api/mode": self.mode_set, "/api/mode/save": self.mode_save, "/api/settings": self.settings_save, "/api/filters": lambda b: self.need() and self.filters.save(b),
-                  "/api/vpn": self.vpn_save, "/api/accept": self.accept, "/api/proposal": self.decide}
+                  "/api/vpn": self.vpn_save, "/api/countries": self.countries_save, "/api/countries/confirm": self.countries_end, "/api/accept": self.accept, "/api/proposal": self.decide}
         writes |= guard | {"/api/notify/test": self.notify_test, "/api/speed": lambda b: self.speed.start()}
         c = cfg.get("control", {})
         self.control = control.Control(c, self.fw, self.store, self.world, self.audit, self.house) if c.get("enabled") else None
@@ -217,6 +217,29 @@ class Service:
         self.audit(f"VPN: {len(macs)} dispositivi tramite {g}" if macs else "VPN: nessun dispositivo", "app")
         return self.vpn(None)
 
+    # --- blocco per paese
+    def countries(self, q):
+        c, s, h = self.need(), self.house.settings(), int(time.time() // 3600) - 24
+        top = self.store.rows("SELECT dst, SUM(n) n FROM geo WHERE hour>? GROUP BY dst ORDER BY SUM(n) DESC LIMIT 8", (h,))
+        names = self.traffic.resolve([t["dst"] for t in top]) if self.traffic else {}
+        return {**s["geo"], "trial_left": max(0, int(s["geo_trial"] - time.time())) if s["geo_trial"] else None, "error": c.geo_error, "all": household.COUNTRIES, "home": household.HOME, "data": self.fw.countries(),
+                "devices": self.store.rows("SELECT g.mac, d.name, d.custom_name, d.vendor, d.ip, SUM(g.n) n FROM geo g LEFT JOIN devices d USING(mac) WHERE hour>? GROUP BY g.mac ORDER BY SUM(g.n) DESC LIMIT 10", (h,)),
+                "top": [{**t, "name": names.get(t["dst"], "")} for t in top]}
+
+    def countries_save(self, b):
+        c, on = self.need(), sorted({str(x).upper() for x in b["on"]})
+        free, known = sorted({str(m).lower() for m in b.get("free", [])}), {r["mac"] for r in self.store.rows("SELECT mac FROM devices")}
+        if household.HOME in on: raise rules.RuleError("L'Italia non si può bloccare.")
+        if not set(on) <= set(household.COUNTRIES): raise rules.RuleError("Paese non valido.")
+        if not set(free) <= known: raise rules.RuleError("Uno dei dispositivi non è conosciuto.")
+        if on and not self.fw.countries()["count"]: raise rules.RuleError("OPNsense non ha ancora l'elenco degli indirizzi per paese.")
+        c.geo_save(on, free)
+        return {"ok": True}
+
+    def countries_end(self, b):
+        self.need().geo_confirm() if b["ok"] is True else self.need().geo_undo()
+        return {"ok": True}
+
     # --- proposte arrivate da Claude
     def claude(self, server):
         a = self.cfg.get("api", {})
@@ -380,7 +403,8 @@ class Service:
             while len(batch) < 500:
                 try: batch.append(self.inbox.get_nowait())
                 except queue.Empty: break
-            out, hits = [], []
+            out, hits, geo = [], [], []
+            stop = self.control.geo_rule() if self.control else None
             for raw in batch:
                 e = filterlog.parse(raw.decode("utf-8", "replace"))
                 if not e: continue
@@ -389,11 +413,13 @@ class Service:
                 if denied:
                     dev = self.by_ip.get(e["src"]) or self.by_ip.get(e["dst"]) or {"mac": ""}
                     hits.append((dev["mac"], e["dst"], e.get("dport", 0)))
+                    if e["tracker"] == stop: geo.append((dev["mac"], e["dst"]))
                 if self.siem_on and (denied or self.passes): out.append(events.firewall(e, self.by_ip, self.name))
             if out or hits:
                 try:
                     self.store.push(out)
                     self.store.count_blocks(hits)
+                    if geo: self.store.count_geo(geo)
                 except Exception: self.lost += len(out); log.exception("coda non scrivibile")
 
     def run(self):

@@ -72,7 +72,7 @@ class EndToEnd(unittest.TestCase):
         self.tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); self.tls.load_cert_chain(self.cert, self.pk)
         self.arp, self.seen, me = list(ARP), [], self
         self.posts, self.aliases, self.rules, self.refuse, self.deny = [], {}, {}, False, False
-        self.dnsbl, self.states, self.stats, self.forbid, self.forwards, self.incoming, self.pending = {}, [], {}, (), [], [], "Click to check for updates."
+        self.dnsbl, self.states, self.stats, self.forbid, self.forwards, self.incoming, self.geo, self.pending = {}, [], {}, (), [], [], 1000, "Click to check for updates."
 
         class H(BaseHTTPRequestHandler):
             def do_GET(s):
@@ -81,7 +81,7 @@ class EndToEnd(unittest.TestCase):
                 data = [{"mac": "aa:00:00:00:00:51", "ip": "2a00:1:2:3::51", "intf": "igb1", "intf_description": "LAN"}] if "get_ndp" in s.path else \
                     {"name": "fw", "versions": ["OPNsense 26.7.1-amd64"], "updates": me.pending} if "system_information" in s.path else {"status": "ok", "stats": me.stats} if "rule_stats" in s.path else \
                     {"rule": {"gateway": {"": {"value": "none", "selected": 1}, "WAN_GW": {"value": "WAN_GW - 198.51.100.1", "selected": 0}, "VPN_GW": {"value": "VPN_GW - 10.9.0.1", "selected": 0}}}} if s.path.endswith("filter/get_rule") else \
-                    {"rows": []} if "search_dnsbl" in s.path else {"rows": me.forwards} if "d_nat" in s.path else {"rows": me.incoming} if "interface=wan" in s.path else {"interfaces": {"items": [{"value": "wan", "label": "WAN"}, {"value": "lan", "label": "LAN"}, {"value": "opt1", "label": "IoT"}]}} if "interface_list" in s.path else \
+                    {"alias": {"geoip": {"url": "https://x/?license_key=SEGRETA", "usages": 0, "address_count": me.geo, "timestamp": "2026-12-22T10:00:00"}}} if "get_geo" in s.path else {"rows": []} if "search_dnsbl" in s.path else {"rows": me.forwards} if "d_nat" in s.path else {"rows": me.incoming} if "interface=wan" in s.path else {"interfaces": {"items": [{"value": "wan", "label": "WAN"}, {"value": "lan", "label": "LAN"}, {"value": "opt1", "label": "IoT"}]}} if "interface_list" in s.path else \
                     {"rows": [{"uuid": k} for k in me.rules]} if "search_rule" in s.path else {"rows": LEASES} if "leases" in s.path else me.arp if "get_arp" in s.path else {"uptime": "1 giorno", "memory": {"total": "100", "used": 40}}
                 b = json.dumps(data).encode()
                 s.send_response(200); s.send_header("Content-Length", str(len(b))); s.end_headers(); s.wfile.write(b)
@@ -89,6 +89,7 @@ class EndToEnd(unittest.TestCase):
                 b = json.loads(s.rfile.read(int(s.headers["Content-Length"]))); p = s.path.split("/"); me.posts.append((s.path, b)); out = {"status": "OK"}
                 if me.deny or any(x in s.path for x in me.forbid): s.send_response(403); s.send_header("Content-Length", "2"); s.end_headers(); s.wfile.write(b"{}"); return
                 if p[-2] in ("set_item", "set_rule") and not re.fullmatch("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", p[-1]): out = {"result": "failed"}  # come Type::isUUID
+                elif "set_item" in p and b["alias"]["type"] == "geoip" and not (set(b["alias"]["content"].split("\n")) <= set(household.COUNTRIES) and b["alias"]["proto"] == "IPv4,IPv6"): out = {"result": "failed"}
                 elif "set_item" in p: me.aliases[p[-1]] = b["alias"]; out = {"result": "saved"}
                 elif "set_rule" in p:
                     names = {a["name"] for a in me.aliases.values()} | {"any", "lan", "opt1"}
@@ -603,6 +604,37 @@ class EndToEnd(unittest.TestCase):
         l = line.Line({}, st, threading.Event(), lambda *a: told.append(a), lambda h: 20.0)  # riavvio durante il guasto
         l.step(now + 90); self.assertEqual(told[1:], [(False, now + 30, now + 90)])
         v = l.view(); self.assertEqual((v["down"], v["ms"], v["loss"], len(v["hours"])), (False, 16.0, 66.7, 24))
+
+    def test_countries(self):
+        s, th = self.controlled()
+        c = s.control; off = lambda: next((r for r in self.rules.values() if r["description"] == "EzyOpn: paesi bloccati"), None)
+        try:
+            self.geo = 0
+            with self.assertRaises(rules.RuleError): s.countries_save({"on": ["RU"]})
+            self.geo = 1000
+            for bad in (["IT", "RU"], ["ZZ"]):
+                with self.assertRaises(rules.RuleError): s.countries_save({"on": bad})
+            self.assertIsNone(off()); self.assertNotIn("SEGRETA", json.dumps(s.countries(None)))  # la chiave di MaxMind non esce
+            s.countries_save({"on": ["ru", "KP"], "free": [self.TV]})
+            r = off(); self.assertEqual((r["action"], r["source_not"], r["direction"], r["interfacenot"], r["ipprotocol"], self.by_name("_geo")["content"], self.by_name("_geofree")["content"]), ("block", "1", "in", "1", "inet46", "KP\nRU", self.TV))
+            self.assertTrue(1100 < int(r["sequence"]) < 90000)
+            s.store.write("UPDATE meta SET v=json_set(v,'$.geo_trial',1) WHERE k='settings'"); c.tick()  # nessuna conferma
+            self.assertEqual((off(), self.by_name("_geo"), s.countries(None)["on"]), (None, None, []))
+            s.countries_save({"on": ["RU"]}); s.countries_end({"ok": True}); self.assertIsNone(s.countries(None)["trial_left"])
+            s.countries_save({"on": ["RU", "CN"]}); s.countries_save({"on": ["RU", "CN", "IR"]}); s.countries_end({"ok": False})
+            self.assertEqual((s.countries(None)["on"], self.by_name("_geo")["content"]), (["RU"], "RU"))  # torna all'ultimo confermato
+            self.refuse = True
+            with self.assertRaises(OpnError): s.countries_save({"on": ["RU", "CN"]})
+            self.refuse = False; self.assertEqual((s.countries(None)["on"], s.countries(None)["trial_left"]), (["RU"], None))
+            c.tick(); self.assertEqual(self.by_name("_geo")["content"], "RU")
+            u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            for line in (V4.replace("1000000103", c.geo_rule()), V4): u.sendto((BSD + line).encode(), s.udp.getsockname())
+            u.close(); self.assertTrue(wait(lambda: s.countries(None)["devices"])); d = s.countries(None)
+            self.assertEqual((d["devices"][0]["mac"], d["devices"][0]["n"], d["top"][0]["dst"]), (self.CAM, 1, "203.0.113.9"))
+            s.countries_save({"on": []}); self.assertEqual((off(), s.countries(None)["trial_left"]), (None, None))
+            s.countries_save({"on": ["RU"]}); c.remove_all(); self.assertEqual((self.rules, self.aliases), ({}, {}))
+        finally:
+            s.stop.set(); th.join(20)
 
     def test_speed(self):
         from http.server import ThreadingHTTPServer

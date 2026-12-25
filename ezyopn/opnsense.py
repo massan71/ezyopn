@@ -13,10 +13,11 @@ SYSTEM = "/api/diagnostics/system/system_information"
 STATS = "/api/firewall/filter_util/rule_stats"
 TEMPLATE = "/api/firewall/filter/get_rule"
 FORWARDS = "/api/firewall/d_nat/search_rule?rowCount=-1"
+GEO = "/api/firewall/alias/get_geo_i_p"
 FILTERS = "/api/unbound/settings/search_dnsbl"
 INCOMING = "/api/firewall/filter/search_rule?rowCount=-1&interface="
 STATES = "/api/diagnostics/firewall/query_states"
-ALLOWED = {ARP, TIME, RES, NETS, RULES, NDP, SYSTEM, STATS, TEMPLATE, FORWARDS, FILTERS, *LEASES.values()}
+ALLOWED = {ARP, TIME, RES, NETS, RULES, NDP, SYSTEM, STATS, TEMPLATE, FORWARDS, FILTERS, GEO, *LEASES.values()}
 _ID = "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
 WRITES = re.compile(f"/api/(firewall/(alias/(set_item|del_item)/{_ID}|alias/reconfigure|filter/(set_rule|del_rule)/{_ID}"
                     f"|filter/toggle_rule/{_ID}/[01]|filter/apply)|diagnostics/firewall/kill_states"
@@ -87,6 +88,12 @@ class Opnsense:
         try: g = self.get(TEMPLATE)["rule"]["gateway"]
         except (KeyError, TypeError): raise OpnError("elenco dei gateway non leggibile") from None
         return {k: str(v.get("value", k)) for k, v in g.items() if k} if isinstance(g, dict) else {}
+
+    def countries(self):
+        """Quanti indirizzi per paese ha OPNsense, e di quando. L'indirizzo di scaricamento contiene la chiave dell'utente: non esce da qui."""
+        try: g = self.get(GEO)["alias"]["geoip"]
+        except (KeyError, TypeError): raise OpnError("dati dei paesi non leggibili") from None
+        return {"count": int(g.get("address_count") or 0), "date": str(g.get("timestamp") or "")[:10], "set": bool(g.get("url"))}
 
     def rule_stats(self):
         r = self.get(STATS)

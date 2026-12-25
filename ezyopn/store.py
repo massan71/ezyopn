@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS rules(id INTEGER PRIMARY KEY AUTOINCREMENT, spec TEXT
 CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, ts REAL, who TEXT, message TEXT);
 CREATE TABLE IF NOT EXISTS usage(hour INTEGER, mac TEXT, dst TEXT, down INTEGER, up INTEGER, PRIMARY KEY(hour, mac, dst)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS rate(ts INTEGER PRIMARY KEY, down INTEGER, up INTEGER);
+CREATE TABLE IF NOT EXISTS geo(hour INTEGER, mac TEXT, dst TEXT, n INTEGER, PRIMARY KEY(hour, mac, dst)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS active(day TEXT, who TEXT, secs INTEGER, PRIMARY KEY(day, who)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS groups(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, daily INTEGER, sched TEXT, pause_until REAL, extra_until REAL);
 CREATE TABLE IF NOT EXISTS members(gid INTEGER, mac TEXT, PRIMARY KEY(gid, mac)) WITHOUT ROWID;
@@ -116,6 +117,13 @@ class Store:
                 if not mac or ((dst, port) not in s and len(s) >= 300): dst, port = "", 0
                 s.add((dst, port))
                 self.db.execute("INSERT INTO blocks VALUES(?,?,?,?,1) ON CONFLICT DO UPDATE SET n=n+1", (hour, mac, dst, port))
+
+    def count_geo(self, items):
+        """Collegamenti fermati dal blocco per paese: (mac, destinazione)."""
+        hour = int(time.time() // 3600)
+        with self.lock, self.db:
+            self.db.execute("DELETE FROM geo WHERE hour<?", (hour - 24 * 7,))
+            for mac, dst in items: self.db.execute("INSERT INTO geo VALUES(?,?,?,1) ON CONFLICT DO UPDATE SET n=n+1", (hour, mac, dst))
 
     def push(self, events):
         with self.lock, self.db:

@@ -99,7 +99,7 @@ const pages = {
         el("a", { class: "tile" + (h.alarms ? " warm" : ""), href: "#alarms" }, el("strong", {}, num(h.alarms)), "da vedere")),
       el("div", { class: "card list" },
         go("Persone e gruppi", "Pausa, orari e tempo al giorno", "people"), go("Modalità", "Notte, Ospiti, Vacanza", "modes"), go("Filtri", "Pubblicità, social, giochi, adulti", "filters"),
-        go("Traffico", "Chi usa Internet, e quanto", "traffic"), l ? go("Linea Internet", l.loss ? `Perdite ${dec(l.loss)}%` : "Ritardo e interruzioni", "line", l.down ? "Giù" : l.ms == null ? "›" : dec(l.ms) + " ms") : null,
+        go("Paesi", "Con quali paesi la casa non deve parlare", "countries"), go("Traffico", "Chi usa Internet, e quanto", "traffic"), l ? go("Linea Internet", l.loss ? `Perdite ${dec(l.loss)}%` : "Ritardo e interruzioni", "line", l.down ? "Giù" : l.ms == null ? "›" : dec(l.ms) + " ms") : null,
         go("Sicurezza", "Porte aperte, aggiornamenti, dispositivi esposti", "security"), go("VPN", "Quali dispositivi escono dalla VPN", "vpn"), go("Claude", caps.mcp ? "Collegamento e proposte" : "Da collegare", "claude"), go("Impostazioni", "Quarantena, riepilogo, notifiche", "settings")),
       el("div", { class: "card list" },
         info("SIEM", !s.enabled ? "Facoltativo" : s.queued || s.dropped ? `${num(s.queued)} in coda, ${num(s.dropped)} persi` : `${num(s.sent)} eventi inviati dall'avvio`, siem),
@@ -187,12 +187,12 @@ function holdCard(d) {
     el("div", { class: "opts" }, act("30 minuti", "", go("pause", 30), say), act("1 ora", "", go("pause", 60), say), act("3 ore", "", go("pause", 180), say), act("Senza scadenza", "", go("pause"), say)),
     act("Blocca del tutto", "stop", async () => { if (!confirm(`Bloccare ${name(d)}?\n\nNon potrà usare Internet né raggiungere le altre reti.`)) return show(); await go("block")(); }, say), say)];
 }
-function trial(r) {
+function trial(r, end_, undo = "Annulla regola") {
   const t = el("div", { class: "mute" }), end = Date.now() + r.trial_left * 1000;
   const tick = () => { const s = Math.max(0, Math.round((end - Date.now()) / 1000)); t.textContent = `Funziona tutto? Senza conferma si spegne tra ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; if (t.isConnected && s) setTimeout(tick, 1000); };
   setTimeout(tick); tick();
-  return el("div", { class: "card pale" }, t, el("div", { class: "two" }, act("Conferma", "main", async () => { await api("/api/rule/confirm", { id: r.id }); show(); }),
-    act("Annulla regola", "", async () => { await api("/api/rule/delete", { id: r.id }); show(); })));
+  return el("div", { class: "card pale" }, t, el("div", { class: "two" }, act("Conferma", "main", end_ ? end_(true) : async () => { await api("/api/rule/confirm", { id: r.id }); show(); }),
+    act(undo, "", end_ ? end_(false) : async () => { await api("/api/rule/delete", { id: r.id }); show(); })));
 }
 
 // --- procedura guidata
@@ -319,6 +319,6 @@ async function show(jump) {
   } catch (x) { if (mine === run) fail(x); }
 }
 addEventListener("hashchange", () => show(true));
-const refresh = () => { if (!document.hidden && !nav.hidden && !/^#(rule$|ettore|group|mode\/|vpn)/.test(location.hash) && !document.querySelector("dialog, button:disabled, details[open]") && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName)) show(); };
+const refresh = () => { if (!document.hidden && !nav.hidden && !/^#(rule$|ettore|group|mode\/|vpn|countries)/.test(location.hash) && !document.querySelector("dialog, button:disabled, details[open]") && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName)) show(); };
 setInterval(refresh, 30000);
 document.addEventListener("visibilitychange", refresh);
