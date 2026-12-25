@@ -46,7 +46,7 @@ Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsen
 
 Appena installato legge soltanto. Tutto ciò che modifica la rete si attiva a parte. Usa l'API ufficiale e la libreria standard di Python, senza altre dipendenze.
 
-> Versione iniziale. Installazione, app, pausa e regole sono in uso su un sistema vero. Ettore, il tunnel Cloudflare e le novità della 0.5 (gruppi, modalità, quarantena, filtri, VPN, traffico, linea, sicurezza, notifiche, Home Assistant, MCP) sono stati provati con sistemi simulati, scritti seguendo il codice di OPNsense 26.7. Le segnalazioni sono benvenute.
+> Versione iniziale. Installazione, app, pausa, regole, lettura di traffico, linea e sicurezza, e collegamento con Claude sono in uso su un sistema vero con OPNsense 26.7. Il resto (Ettore, tunnel Cloudflare, gruppi, modalità, quarantena, filtri, VPN, notifiche, Home Assistant) è stato provato con sistemi simulati, scritti seguendo il codice di OPNsense. Le segnalazioni sono benvenute.
 
 EzyOpn è un progetto indipendente, non affiliato a OPNsense o Deciso.
 
