@@ -33,7 +33,7 @@ class Store:
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(SCHEMA)
         for table, col, kind in (("alarms", "handled", "INTEGER DEFAULT 0"), ("devices", "custom_name", "TEXT DEFAULT ''"), ("sessions", "fresh", "REAL DEFAULT 0"),
-                                 ("devices", "quarantine", "INTEGER DEFAULT 0"), ("rules", "last_hit", "REAL")):
+                                 ("devices", "quarantine", "INTEGER DEFAULT 0"), ("rules", "last_hit", "REAL"), ("geo", "country", "TEXT DEFAULT ''")):
             if col not in {r[1] for r in self.db.execute(f"PRAGMA table_info({table})")}:  # aggiorna i dati della 0.1
                 self.db.execute(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
         self.db.commit()
@@ -119,11 +119,11 @@ class Store:
                 self.db.execute("INSERT INTO blocks VALUES(?,?,?,?,1) ON CONFLICT DO UPDATE SET n=n+1", (hour, mac, dst, port))
 
     def count_geo(self, items):
-        """Collegamenti fermati dal blocco per paese: (mac, destinazione)."""
+        """Collegamenti fermati dal blocco per paese: (mac, destinazione, paese)."""
         hour = int(time.time() // 3600)
         with self.lock, self.db:
             self.db.execute("DELETE FROM geo WHERE hour<?", (hour - 24 * 7,))
-            for mac, dst in items: self.db.execute("INSERT INTO geo VALUES(?,?,?,1) ON CONFLICT DO UPDATE SET n=n+1", (hour, mac, dst))
+            for mac, dst, country in items: self.db.execute("INSERT INTO geo(hour,mac,dst,country,n) VALUES(?,?,?,?,1) ON CONFLICT DO UPDATE SET n=n+1", (hour, mac, dst, country))
 
     def push(self, events):
         with self.lock, self.db:

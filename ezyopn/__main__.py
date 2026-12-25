@@ -225,10 +225,18 @@ class Service:
 
     # --- blocco per paese
     def countries(self, q):
-        c, s, h = self.need(), self.house.settings(), int(time.time() // 3600) - 24
-        top = self.store.rows("SELECT dst, SUM(n) n FROM geo WHERE hour>? GROUP BY dst ORDER BY SUM(n) DESC LIMIT 8", (h,))
+        week = q.get("range") == "week"
+        c, s, now = self.need(), self.house.settings(), int(time.time() // 3600)
+        # 24 ore, oppure 7 giorni in blocchi di sei ore
+        step, n = (6, 28) if week else (1, 24)
+        last = now // step
+        h, by = (last - n + 1) * step - 1, {}
+        for r in self.store.rows("SELECT hour, country, SUM(n) n FROM geo WHERE hour>? GROUP BY hour, country", (h,)):
+            if 0 <= (i := r["hour"] // step - last + n - 1) < n: by.setdefault(r["country"], [0] * n)[i] += r["n"]
+        top = self.store.rows("SELECT dst, country, SUM(n) n FROM geo WHERE hour>? GROUP BY dst, country ORDER BY SUM(n) DESC LIMIT 8", (h,))
         names = self.traffic.resolve([t["dst"] for t in top]) if self.traffic else {}
         return {**s["geo"], "trial_left": max(0, int(s["geo_trial"] - time.time())) if s["geo_trial"] else None, "error": c.geo_error, "all": household.COUNTRIES, "home": household.HOME, "data": self.fw.countries(),
+                "times": [(last - n + 1 + i) * step * 3600 for i in range(n)], "step": step * 3600, "by_country": by,
                 "devices": self.store.rows("SELECT g.mac, d.name, d.custom_name, d.vendor, d.ip, SUM(g.n) n FROM geo g LEFT JOIN devices d USING(mac) WHERE hour>? GROUP BY g.mac ORDER BY SUM(g.n) DESC LIMIT 10", (h,)),
                 "top": [{**t, "name": names.get(t["dst"], "")} for t in top]}
 
@@ -410,7 +418,7 @@ class Service:
                 try: batch.append(self.inbox.get_nowait())
                 except queue.Empty: break
             out, hits, geo = [], [], []
-            stop = self.control.geo_rule() if self.control else None
+            codes = self.control.geo_codes() if self.control else {}
             for raw in batch:
                 e = filterlog.parse(raw.decode("utf-8", "replace"))
                 if not e: continue
@@ -419,7 +427,7 @@ class Service:
                 if denied:
                     dev = self.by_ip.get(e["src"]) or self.by_ip.get(e["dst"]) or {"mac": ""}
                     hits.append((dev["mac"], e["dst"], e.get("dport", 0)))
-                    if e["tracker"] == stop: geo.append((dev["mac"], e["dst"]))
+                    if e["tracker"] in codes: geo.append((dev["mac"], e["dst"], codes[e["tracker"]]))
                 if self.siem_on and (denied or self.passes): out.append(events.firewall(e, self.by_ip, self.name))
             if out or hits:
                 try:

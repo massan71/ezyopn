@@ -607,31 +607,37 @@ class EndToEnd(unittest.TestCase):
 
     def test_countries(self):
         s, th = self.controlled()
-        c = s.control; off = lambda: next((r for r in self.rules.values() if r["description"] == "EzyOpn: paesi bloccati"), None)
+        c = s.control; off = lambda: next((r for r in self.rules.values() if r["description"].startswith("EzyOpn: paesi bloccati")), None)
         try:
             self.geo = 0
             with self.assertRaises(rules.RuleError): s.countries_save({"on": ["RU"]})
             self.geo = 1000
             for bad in (["IT", "RU"], ["ZZ"]):
                 with self.assertRaises(rules.RuleError): s.countries_save({"on": bad})
-            self.assertIsNone(off()); self.assertNotIn("SEGRETA", json.dumps(s.countries(None)))  # la chiave di MaxMind non esce
+            self.assertIsNone(off()); self.assertNotIn("SEGRETA", json.dumps(s.countries({})))  # la chiave di MaxMind non esce
             s.countries_save({"on": ["ru", "KP"], "free": [self.TV]})
-            r = off(); self.assertEqual((r["action"], r["source_not"], r["direction"], r["interfacenot"], r["ipprotocol"], self.by_name("_geo")["content"], self.by_name("_geofree")["content"]), ("block", "1", "in", "1", "inet46", "KP\nRU", self.TV))
+            r = off(); self.assertEqual((r["action"], r["source_not"], r["direction"], r["interfacenot"], r["ipprotocol"], self.by_name("_geo_KP")["content"], self.by_name("_geofree")["content"]), ("block", "1", "in", "1", "inet46", "KP", self.TV)); self.assertEqual(self.by_name("_geo_RU")["content"], "RU")
             self.assertTrue(1100 < int(r["sequence"]) < 90000)
             s.store.write("UPDATE meta SET v=json_set(v,'$.geo_trial',1) WHERE k='settings'"); c.tick()  # nessuna conferma
-            self.assertEqual((off(), self.by_name("_geo"), s.countries(None)["on"]), (None, None, []))
-            s.countries_save({"on": ["RU"]}); s.countries_end({"ok": True}); self.assertIsNone(s.countries(None)["trial_left"])
+            self.assertEqual((off(), self.by_name("_geo_RU"), self.by_name("_geofree"), s.countries({})["on"]), (None, None, None, []))
+            s.countries_save({"on": ["RU"]}); s.countries_end({"ok": True}); self.assertIsNone(s.countries({})["trial_left"])
             s.countries_save({"on": ["RU", "CN"]}); s.countries_save({"on": ["RU", "CN", "IR"]}); s.countries_end({"ok": False})
-            self.assertEqual((s.countries(None)["on"], self.by_name("_geo")["content"]), (["RU"], "RU"))  # torna all'ultimo confermato
+            self.assertEqual((s.countries({})["on"], bool(self.by_name("_geo_RU")), self.by_name("_geo_CN")), (["RU"], True, None))  # torna all'ultimo confermato
             self.refuse = True
             with self.assertRaises(OpnError): s.countries_save({"on": ["RU", "CN"]})
-            self.refuse = False; self.assertEqual((s.countries(None)["on"], s.countries(None)["trial_left"]), (["RU"], None))
-            c.tick(); self.assertEqual(self.by_name("_geo")["content"], "RU")
+            self.refuse = False; self.assertEqual((s.countries({})["on"], s.countries({})["trial_left"]), (["RU"], None))
+            c.tick(); self.assertEqual((bool(self.by_name("_geo_RU")), self.by_name("_geo_CN")), (True, None))
             u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            for line in (V4.replace("1000000103", c.geo_rule()), V4): u.sendto((BSD + line).encode(), s.udp.getsockname())
-            u.close(); self.assertTrue(wait(lambda: s.countries(None)["devices"])); d = s.countries(None)
-            self.assertEqual((d["devices"][0]["mac"], d["devices"][0]["n"], d["top"][0]["dst"]), (self.CAM, 1, "203.0.113.9"))
-            s.countries_save({"on": []}); self.assertEqual((off(), s.countries(None)["trial_left"]), (None, None))
+            for line in (V4.replace("1000000103", c._id("rule:geo_RU")), V4): u.sendto((BSD + line).encode(), s.udp.getsockname())
+            u.close(); self.assertTrue(wait(lambda: s.countries({})["devices"])); d = s.countries({})
+            self.assertEqual((d["devices"][0]["mac"], d["devices"][0]["n"], d["top"][0]["dst"]), (self.CAM, 1, "203.0.113.9")); self.assertEqual((d["top"][0]["country"], d["by_country"]["RU"][-1], len(d["times"]), s.countries({"range": "week"})["by_country"]["RU"][-1], len(s.countries({"range": "week"})["times"])), ("RU", 1, 24, 1, 28))
+            s.countries_save({"on": []}); self.assertEqual((off(), s.countries({})["trial_left"]), (None, None))
+            # oltre 24 paesi: gli altri in una regola sola. E la regola unica della versione precedente viene sostituita
+            many = [k for k in household.COUNTRIES if k != "IT"][:30]; s.countries_save({"on": many}); self.assertEqual((len(self.by_name("_geo")["content"].split("\n")), len([1 for x in self.rules.values() if "paesi" in x["description"]])), (6, 25))
+            s.store.set_meta("geo_parts", None); s.store.set_meta("geo_made", True); c.geo_applied = None; s.countries_save({"on": ["AD"]}); self.assertIsNone(self.by_name("_geo"))
+            for x in list(self.aliases): self.aliases.pop(x) if "_geo_" in self.aliases[x]["name"] else None
+            for x in list(self.rules): self.rules.pop(x) if "paesi" in self.rules[x]["description"] else None
+            s.countries_save({"on": []})
             s.countries_save({"on": ["RU"]}); c.remove_all(); self.assertEqual((self.rules, self.aliases), ({}, {}))
         finally:
             s.stop.set(); th.join(20)

@@ -36,7 +36,7 @@ Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsen
 - **Modalità:** Notte, Ospiti e Vacanza, a mano o a orari.
 - **Quarantena:** chi arriva resta isolato finché non lo accetti.
 - **Filtri:** pubblicità, siti pericolosi, social, giochi, video, adulti, scommesse. Per tutta la casa o per gruppo.
-- **Paesi:** blocca i collegamenti di tutta la casa verso i paesi che scegli, con dispositivi esclusi e due minuti di prova.
+- **Paesi:** blocca i collegamenti di tutta la casa verso i paesi che scegli, con dispositivi esclusi, due minuti di prova e grafici per paese.
 - **Regole:** una procedura guidata in cinque passi. Ogni regola parte in prova e si spegne da sola se non la confermi. EzyOpn segnala quelle inutili o in conflitto.
 - **VPN per dispositivo:** scegli chi esce dalla VPN già configurata in OPNsense.
 

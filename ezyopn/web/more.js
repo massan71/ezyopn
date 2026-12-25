@@ -32,16 +32,16 @@ function bars(hours, key, show, label) {
 }
 const axis = hours => el("div", { class: "axis" }, ...[0, 6, 12, 18].map(i => el("span", {}, hour(hours[i].t))), el("span", {}, "ora"));
 
-let range = "hour";
+let range = "hour", span = "day";
 // Senza un nome proprio, due apparecchi della stessa marca si distinguono dalla fine dell'indirizzo.
 const distinct = x => name(x) + (x.custom_name || x.name || !x.vendor || !x.ip ? "" : " ." + x.ip.split(".").pop());
 const speed = b => b >= 1e9 ? dec(b / 1e9) + " Gbit/s" : b >= 1e6 ? dec(b / 1e6) + " Mbit/s" : dec(Math.round(b / 1e3)) + " kbit/s";
 // Ogni dispositivo tiene il suo colore finché la pagina resta aperta, anche se cambia posto in classifica.
-const colours = new Map();
-function slots(macs) {
-  for (const m of [...colours.keys()]) if (!macs.includes(m)) colours.delete(m);
-  for (const m of macs) if (!colours.has(m)) colours.set(m, [1, 2, 3, 4, 5].find(n => ![...colours.values()].includes(n)));
-  return colours;
+const colours = new Map(), flags = new Map();
+function slots(macs, colours_ = colours) {
+  for (const m of [...colours_.keys()]) if (!macs.includes(m)) colours_.delete(m);
+  for (const m of macs) if (!colours_.has(m)) colours_.set(m, [1, 2, 3, 4, 5].find(n => ![...colours_.values()].includes(n)));
+  return colours_;
 }
 // Durante il riavvio l'app non risponde: si riprova finché torna, poi si ricarica con il codice nuovo.
 let following = false;
@@ -62,7 +62,7 @@ async function follow() {
 const nice = v => { const p = 10 ** Math.floor(Math.log10(Math.max(v, 1))); return [1, 1.5, 2, 3, 4, 5, 6, 8, 10].map(k => k * p).find(k => k >= v); };
 
 // Linee o barre impilate. Toccando il grafico, o con le frecce, la riga sopra mostra i valori di quel momento.
-function plot({ kind, xs, series, show: fmt, label, gap }) {
+function plot({ kind, xs, series, show: fmt, label, gap, step = 3600, stamp = hour, total = "Totale 24 ore" }) {
   const NS = "http://www.w3.org/2000/svg", W = 320, H = 130, n = xs.length, stack = kind === "stack", sum = i => series.reduce((a, s) => a + s.values[i], 0);
   const top = nice(Math.max(1, ...(stack ? xs.map((_, i) => sum(i)) : series.flatMap(s => s.values)))), y = v => H - H * v / top;
   const x = i => stack ? (i + .5) * W / n : W * (xs[i] - xs[0]) / Math.max(1, xs[n - 1] - xs[0]);
@@ -81,7 +81,7 @@ function plot({ kind, xs, series, show: fmt, label, gap }) {
   const pick = i => {
     at = i; mark.setAttribute("visibility", i < 0 || stack ? "hidden" : "visible");
     svg.querySelectorAll(".seg").forEach(r => r.classList.toggle("dim", i >= 0 && r.dataset.i !== String(i)));
-    if (stack) return say.replaceChildren(el("div", { class: "mute" }, i < 0 ? "Totale 24 ore. Tocca una barra per l'ora" : `Dalle ${hour(xs[i])} alle ${hour(xs[i] + 3600)}`),
+    if (stack) return say.replaceChildren(el("div", { class: "mute" }, i < 0 ? total + ". Tocca una barra per il dettaglio" : `Da ${stamp(xs[i])} a ${stamp(xs[i] + step)}`),
       ...series.map(s => el("div", { class: "row1" }, el("span", { class: "key" }, el("i", { class: s.cls }), s.name), el("b", {}, fmt(i < 0 ? s.values.reduce((a, v) => a + v, 0) : s.values[i])))));
     if (i < 0) return say.replaceChildren(el("span", { class: "mute" }, "Tocca il grafico per i valori"));
     mark.setAttribute("x1", x(i)); mark.setAttribute("x2", x(i));
@@ -91,10 +91,10 @@ function plot({ kind, xs, series, show: fmt, label, gap }) {
   svg.addEventListener("pointermove", move); svg.addEventListener("pointerdown", move); svg.addEventListener("pointerleave", e => { if (e.pointerType === "mouse") pick(-1); });
   svg.addEventListener("keydown", e => { const s = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (s) { e.preventDefault(); pick(Math.max(0, Math.min(n - 1, (at < 0 ? n : at) + s))); } });
   pick(-1);
-  const ticks = [0, 1, 2, 3].map(k => stack ? hour(xs[Math.round(k * (n - 1) / 3)]) : hour(xs[0] + k * (xs[n - 1] - xs[0]) / 3));
+  const ticks = [0, 1, 2, 3].map(k => stack ? stamp(xs[Math.round(k * (n - 1) / 3)]) : hour(xs[0] + k * (xs[n - 1] - xs[0]) / 3));
   return el("div", { class: "fig" }, say, el("div", { class: "scale" }, fmt(top)), svg, el("div", { class: "axis" }, ...ticks.map(t => el("span", {}, t))),
     el("details", {}, el("summary", { class: "mute" }, "Vedi i numeri"), el("div", { class: "scroll" }, el("table", {}, el("thead", {}, el("tr", {}, el("th", {}, "Ora"), ...series.map(s => el("th", {}, s.name)))),
-      el("tbody", {}, ...xs.map((t, i) => el("tr", {}, el("td", {}, hour(t)), ...series.map(s => el("td", {}, fmt(s.values[i])))))))))) ;
+      el("tbody", {}, ...xs.map((t, i) => el("tr", {}, el("td", {}, stamp(t)), ...series.map(s => el("td", {}, fmt(s.values[i])))))))))) ;
 }
 
 Object.assign(pages, {
@@ -217,11 +217,21 @@ Object.assign(pages, {
   async countries() {
     await getCaps();
     if (!caps.control) return [back("Home", "#home"), el("h1", {}, "Paesi"), off("--enable-control")];
-    const c = await api("/api/countries"), say = saying(), label = new Intl.DisplayNames(["it"], { type: "region" }), nome = k => { try { return label.of(k); } catch { return k; } };
+    const c = await api("/api/countries" + (span === "week" ? "?range=week" : "")), say = saying(), label = new Intl.DisplayNames(["it"], { type: "region" }), nome = k => { try { return label.of(k); } catch { return k; } };
     if (form?.key !== "geo") form = { key: "geo", on: c.on, free: c.free, find: "" };
     const f = form, usual = ["RU", "BY", "IR", "KP", "CN"], first = [...new Set([...usual, ...c.on])], big = ["US", "IE", "NL", "DE", "FR", "GB", "SE"];
     const pick = keys => picks(keys.map(k => [k, nome(k), k === "CN" ? "Molti apparecchi smart ne hanno bisogno" : ""]), f.on, v => f.on = v);
     const rest = c.all.filter(k => k !== c.home && !first.includes(k)).map(k => [k, nome(k)]).sort((a, b) => a[1].localeCompare(b[1], "it"));
+    const totals = Object.entries(c.by_country).map(([k, v]) => [k, v.reduce((a, b) => a + b, 0)]).sort((a, b) => b[1] - a[1]), all = totals.reduce((a, t) => a + t[1], 0);
+    const five = totals.filter(([k]) => k).slice(0, 5).map(t => t[0]), slot = slots(five, flags), more = totals.filter(([k]) => !five.includes(k));
+    const series = five.map(k => ({ name: nome(k), cls: "c" + slot.get(k), values: c.by_country[k] })).concat(more.length ? [{ name: "Altri", cls: "cx", values: c.times.map((_, i) => more.reduce((a, [k]) => a + c.by_country[k][i], 0)) }] : []);
+    const day = t => new Date(t * 1000).toLocaleDateString("it-IT", { weekday: "short", hour: "2-digit" }), when_ = span === "week" ? "7 giorni" : "24 ore";
+    const bar = (n, max) => el("progress", { max, value: n, "aria-hidden": "true" });
+    const charts = !c.on.length && !all ? [] : [
+      el("div", { class: "card" }, el("div", { class: "row1" }, el("b", {}, "Collegamenti fermati"), el("div", { class: "big" }, num(all))),
+        opts([["day", "24 ore"], ["week", "7 giorni"]], span, v => span = v),
+        all ? plot({ kind: "stack", xs: c.times, step: c.step, stamp: span === "week" ? day : hour, total: "Totale " + when_, series, show: num, label: "Collegamenti fermati per paese" }) : el("div", { class: "mute" }, "Nessuno, per ora.")),
+      totals.length > 1 ? el("div", { class: "card list" }, ...totals.slice(0, 12).map(([k, v]) => el("div", { class: "row" }, el("div", { class: "grow" }, el("b", { class: "key" }, el("i", { class: five.includes(k) ? "c" + slot.get(k) : "cx" }), k ? nome(k) : "Altri paesi"), bar(v, totals[0][1])), el("div", { class: "num" }, num(v), el("small", {}, dec(100 * v / all) + "%"))))) : null];
     const list = el("div", {}), draw = () => list.replaceChildren(picks(rest.filter(([, n]) => n.toLowerCase().includes(f.find.toLowerCase())), f.on, v => f.on = v)); draw();
     return [back("Home", "#home"), el("div", {}, el("h1", {}, "Paesi"), el("div", { class: "mute" }, c.on.length ? "Per tutta la casa sono bloccati: " + c.on.map(nome).join(", ") : "Nessun paese bloccato")),
       c.error ? el("div", { class: "warn" }, "Non applicato: " + c.error) : null,
@@ -229,6 +239,7 @@ Object.assign(pages, {
       !c.data.count ? el("div", { class: "card" }, el("b", {}, "Prima serve l'elenco degli indirizzi"), el("ol", {}, el("li", {}, "Crea un account gratuito su maxmind.com, GeoLite2, e genera una chiave."),
         el("li", {}, "In OPNsense, Firewall, Aliases, GeoIP settings, incolla questo indirizzo con la tua chiave al posto di CHIAVE:", el("pre", {}, "https://download.maxmind.com/app/geoip_download?edition_id=GeoLite2-Country-CSV&license_key=CHIAVE&suffix=zip")),
         el("li", {}, "Premi Apply e aspetta un minuto.")), c.data.set ? el("div", { class: "mute" }, "L'indirizzo è impostato, ma OPNsense non ha ancora scaricato nulla: controlla la chiave.") : null, act("Ricontrolla", "", () => show(), say)) : null,
+      ...charts,
       ...(c.data.count ? [
         el("h2", {}, "Blocca"), pick(first),
         el("details", { class: "card" }, el("summary", {}, el("b", {}, "Altri paesi")), el("input", { "aria-label": "Cerca un paese", placeholder: "Cerca", value: f.find, oninput: e => { f.find = e.target.value; draw(); } }), list),
@@ -238,9 +249,9 @@ Object.assign(pages, {
           if (risky.length && !confirm(`Bloccare ${risky.map(nome).join(", ")}?\n\nLì stanno molti dei server che usi ogni giorno: siti e app possono smettere di funzionare.`)) return show();
           await api("/api/countries", { on: f.on, free: f.free }); form = null; await show(true);
         }, say)] : []),
-      c.on.length || c.devices.length ? el("h2", {}, "Fermati nelle ultime 24 ore") : null,
-      c.devices.length ? el("div", { class: "card list" }, ...c.devices.map(d => el("a", { class: "row", href: "#device/" + encodeURIComponent(d.mac) }, el("div", {}, el("b", {}, distinct(d)), el("small", {}, d.ip || "")), el("div", { class: "num" }, num(d.n))))) : c.on.length ? el("div", { class: "card" }, "Nessuno, per ora.") : null,
-      c.top.length ? el("h2", {}, "Verso") : null, c.top.length ? el("div", { class: "card list" }, ...c.top.map(x => info(site(x), x.name && x.dst, num(x.n)))) : null,
+      c.devices.length ? el("h2", {}, "Quali dispositivi, " + when_) : null,
+      c.devices.length ? el("div", { class: "card list" }, ...c.devices.map(d => el("a", { class: "row", href: "#device/" + encodeURIComponent(d.mac) }, el("div", { class: "grow" }, el("b", {}, distinct(d)), el("small", {}, d.ip || ""), bar(d.n, c.devices[0].n)), el("div", { class: "num" }, num(d.n))))) : null,
+      c.top.length ? el("h2", {}, "Verso") : null, c.top.length ? el("div", { class: "card list" }, ...c.top.map(x => info(site(x), [x.name && x.dst, x.country && nome(x.country)].filter(Boolean).join(", "), num(x.n)))) : null,
       el("div", { class: "mute" }, "Conta dove si trova il server, non chi lo gestisce. Una regola «Consenti» verso un indirizzo preciso vale più del blocco. I collegamenti già aperti finiscono da soli.")];
   },
   async proposals() {

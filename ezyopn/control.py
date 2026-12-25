@@ -3,15 +3,18 @@ import json, logging, secrets, threading, time, uuid
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from . import rules
+from .household import COUNTRIES
 from .opnsense import OpnError
 
 log = logging.getLogger("control")
+SINGLE = 24  # paesi con una regola ciascuno
 TRIAL = 120  # secondi per confermare una regola nuova
 NOBODY = "02:00:00:00:00:00"  # mai usato: tiene viva la tabella quando l'elenco e' vuoto
 
 
 class Control:
     def __init__(self, cfg, fw, store, world, audit, home=None):
+        self._codes = {}
         self.fw, self.store, self.world, self.audit, self.home = fw, store, world, audit, home
         self.applied, self.was, self.vpn_error, self.vpn_applied, self.geo_error, self.geo_applied = {"block": None, "pause": None}, None, None, None, None, None
         self.wan, self.tz = cfg.get("wan", "wan"), ZoneInfo(cfg.get("timezone", "Europe/Rome"))
@@ -237,8 +240,9 @@ class Control:
                 self._drop("vpnstop", [])
                 self._drop("vpn", [self.tag + "_vpn"])
                 self.store.set_meta("vpn_made", False)
-            if self.store.meta("geo_made", False):
-                self._drop("geo", [self.tag + "_geo", self.tag + "_geofree"])
+            if parts := self._geo_parts():
+                self._geo_drop([*parts, "geofree"])
+                self.store.set_meta("geo_parts", [])
                 self.store.set_meta("geo_made", False)
             self._drop("block", [])
             self._drop("pause", [f"{self.tag}_{x}" for x in ("block", "pause", "local")])
@@ -291,29 +295,42 @@ class Control:
         self.was = now
 
     # --- blocco per paese, per tutta la casa
-    def geo_rule(self): return self._id("rule:geo")
+    def geo_codes(self):
+        """{identificativo della regola: paese}, per riconoscere i blocchi nei log. Oltre i primi 24 i paesi stanno in una regola sola, e il paese e' vuoto."""
+        if not self._codes: self._codes = {self._id("rule:geo"): "", **{self._id("rule:geo_" + c): c for c in COUNTRIES}}
+        return self._codes
+
+    def _geo_drop(self, parts):
+        for p in parts: self.fw.save(f"/api/firewall/filter/del_rule/{self._id('rule:' + p)}", {}, ok=("deleted", "not found"))
+        self._apply()
+        for p in parts: self.fw.save(f"/api/firewall/alias/del_item/{self._id('alias:' + self.tag + '_' + p)}", {}, ok=("deleted", "not found"))
+
+    def _geo_parts(self): return self.store.meta("geo_parts") or (["geo"] if self.store.meta("geo_made", False) else [])  # nella 0.6 la regola era una sola
 
     def _geo(self, w):
         if not self.home: return
-        g, made = self.home.settings()["geo"], self.store.meta("geo_made", False)
+        g, have = self.home.settings()["geo"], self._geo_parts()
         on = sorted(set(g["on"]))
         free = sorted((set(g["free"]) & set(w.devices)) | ({w.my_mac} - {""})) if on else []  # EzyOpn resta fuori: gli servono avvisi e tunnel
-        if self.geo_applied == (on, free) or (not on and not made): return
-        if not on:
-            self._drop("geo", [self.tag + "_geo", self.tag + "_geofree"])
-            self._reload()
-            self.store.set_meta("geo_made", False)
-        else:
-            self.store.set_meta("geo_made", True)
-            self.geo_applied = None
-            self._alias(self.tag + "_geo", "geoip", on, "paesi bloccati", proto="IPv4,IPv6")
+        if self.geo_applied == (on, free) or (not on and not have): return
+        want = {"geo_" + c: [c] for c in on[:SINGLE]} | ({"geo": on[SINGLE:]} if on[SINGLE:] else {})
+        self.geo_applied = None
+        self.store.set_meta("geo_parts", sorted(set(have) | set(want)))
+        if on:
+            for p, cs in want.items(): self._alias(f"{self.tag}_{p}", "geoip", cs, "paesi bloccati " + ", ".join(cs), proto="IPv4,IPv6")
             self._alias(self.tag + "_geofree", "mac", free or [NOBODY], "dispositivi esclusi dal blocco per paese")
             self.fw.save("/api/firewall/alias/reconfigure", {}, ok=("ok",), timeout=170)  # la prima volta gli elenchi sono lunghi
-            # dopo le regole scelte dalla persona, prima della VPN
-            self._rule("geo", {"action": "block", "quick": "1", "interfacenot": "1", "interface": self.wan, "direction": "in", "ipprotocol": "inet46", "protocol": "any", "log": "1",
-                               "source_net": self.tag + "_geofree", "source_not": "1", "destination_net": self.tag + "_geo", "destination_not": "0"}, 80000, "paesi bloccati", True)
+            for n, (p, cs) in enumerate(want.items()):  # dopo le regole scelte dalla persona, prima della VPN
+                self._rule(p, {"action": "block", "quick": "1", "interfacenot": "1", "interface": self.wan, "direction": "in", "ipprotocol": "inet46", "protocol": "any", "log": "1",
+                               "source_net": self.tag + "_geofree", "source_not": "1", "destination_net": f"{self.tag}_{p}", "destination_not": "0"}, 80000 + n, "paesi bloccati " + ", ".join(cs), True)
             self._apply()
             self.fw.arp()  # OPNsense risponde ancora?
+        if old := sorted(set(have) - set(want)):
+            self._geo_drop(old)
+            if not on: self.fw.save(f"/api/firewall/alias/del_item/{self._id('alias:' + self.tag + '_geofree')}", {}, ok=("deleted", "not found"))
+            self._reload()
+        self.store.set_meta("geo_parts", sorted(want))
+        self.store.set_meta("geo_made", False)
         self.geo_applied = (on, free)
 
     def geo_save(self, on, free):
