@@ -64,7 +64,9 @@ def run(config):
     d = os.path.dirname(os.path.abspath(config))
     print("\nConfigurazione di EzyOpn. Ctrl+C per uscire: si riprende con «ezyopn --setup».\n")
     while True:
-        a = ask("Indirizzo di OPNsense", "192.168.1.1")
+        a = ask("Indirizzo di OPNsense, oppure «dopo» se non è ancora pronto", "192.168.1.1")
+        if a.lower() == "dopo":
+            return print("\nVa bene. EzyOpn è installato ma resta spento: quando OPNsense è pronto esegui «ezyopn --setup».")
         u = urlsplit(a if "://" in a else "https://" + a)
         try:
             host, port = u.hostname, u.port or 443

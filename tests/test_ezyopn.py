@@ -270,6 +270,12 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(os.stat(d + "/secrets.env").st_mode & 0o777, 0o600)
         with self.assertRaises(ValueError): setup.set_secrets("", {"K": "a" * 20 + "'; rm"})
 
+    def test_setup_later(self):
+        from unittest import mock
+        with mock.patch("builtins.input", lambda q: "dopo"), mock.patch("builtins.print"), mock.patch("subprocess.run") as run:
+            setup.run(self.d + "/non-esiste.toml")
+        run.assert_not_called()
+
     def test_https_without_siem(self):
         auth.write_password(self.d + "/pw", "password-di-prova")
         s, th = self.service(siem={"enabled": False}, api={"port": 0, "cert_file": self.cert, "key_file": self.pk})
