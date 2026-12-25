@@ -79,9 +79,8 @@ const pages = {
     const [h] = await Promise.all([api("/api/home"), getCaps()]), f = h.status.firewall, s = h.status.siem, t = h.traffic, tot = h.hours.reduce((a, x) => a + x.n, 0);
     const siem = !s.enabled ? "Non configurato" : s.error ? "Non raggiungibile" : s.last_ok ? "Collegato" : "In attesa del primo evento", l = h.line;
     const hours = t ? t.hours.map(x => ({ t: x.t, n: x.down + x.up })) : h.hours;
-    const go = (a, b, page, c) => el("a", { class: "row", href: "#" + page }, el("div", {}, el("b", {}, a), el("small", {}, b)), el("div", { class: "num" }, c || "›"));
     return [
-      el("div", { class: "head" }, el("div", {}, el("div", { class: "brand" }, "EzyOpn"), el("h1", {}, f.name),
+      el("div", { class: "head" }, el("div", {}, el("h1", {}, f.name),
         el("div", { class: "mute" }, f.connected ? "OPNsense, collegato" : "OPNsense, non collegato")),
         el("button", { onclick: logout }, "Esci")),
       !f.connected && el("div", { class: "warn", role: "status" }, f.last_sync ? `OPNsense non risponde. Dati fermi a ${when(f.last_sync)}.` : "OPNsense non ha ancora risposto. Controlla indirizzo, impronta e chiave."),
@@ -98,10 +97,6 @@ const pages = {
         el("a", { class: "tile", href: "#devices" }, el("strong", {}, num(h.devices.online)), "collegati"),
         el("a", { class: "tile", href: "#stats/firewall" }, el("strong", {}, num(tot)), "blocchi"),
         el("a", { class: "tile" + (h.alarms ? " warm" : ""), href: "#alarms" }, el("strong", {}, num(h.alarms)), "da vedere")),
-      el("div", { class: "card list" },
-        go("Persone e gruppi", "Pausa, orari e tempo al giorno", "people"), go("Modalità", "Notte, Ospiti, Vacanza", "modes"), go("Filtri", "Pubblicità, social, giochi, adulti", "filters"),
-        go("Siti visitati", "Cosa chiede ogni dispositivo", "sites"), go("Paesi", "Con quali paesi la casa non deve parlare", "countries"), go("Statistiche", "Richieste DNS e blocchi", "stats"), caps.apps ? go("App usate", "Quali app, da chi e per quanto", "apps") : null, go("Traffico", "Chi usa Internet, e quanto", "traffic"), l ? go("Linea Internet", l.loss ? `Perdite ${dec(l.loss)}%` : "Ritardo e interruzioni", "line", l.down ? "Giù" : l.ms == null ? "›" : dec(l.ms) + " ms") : null,
-        go("Protezione", "Malware, attacchi, scansioni", "protection"), go("Sicurezza", "Porte aperte, aggiornamenti, dispositivi esposti", "security"), go("VPN", "Quali dispositivi escono dalla VPN", "vpn"), go("Claude", caps.mcp ? "Collegamento e proposte" : "Da collegare", "claude"), go("Impostazioni", "Quarantena, riepilogo, notifiche", "settings")),
       el("div", { class: "card list" },
         info("SIEM", !s.enabled ? "Facoltativo" : s.queued || s.dropped ? `${num(s.queued)} in coda, ${num(s.dropped)} persi` : `${num(s.sent)} eventi inviati dall'avvio`, siem),
         info("Memoria del firewall", f.loadavg ? "Carico " + f.loadavg : "", f.mem_usage == null ? "n.d." : num(f.mem_usage) + "%"),
@@ -297,7 +292,7 @@ function login(set) {
   nav.hidden = true;
   const pw = el("input", { id: "pw", type: "password", autocomplete: "current-password", required: true }), say = el("div", { class: "mute", role: "alert" });
   const go = el("button", { class: "main" }, "Entra");
-  view.replaceChildren(el("div", { class: "head" }, el("div", {}, el("div", { class: "brand" }, "EzyOpn"), el("h1", {}, "Accedi"))),
+  view.replaceChildren(el("div", { class: "head" }, el("div", {}, el("div", { class: "brand" }, el("img", { src: "/icon.svg", alt: "", width: 64, height: 64 }), "EzyOpn"), el("h1", {}, "Accedi"))),
     set ? el("form", { class: "card", onsubmit: async e => {
       e.preventDefault(); go.disabled = true;
       try { await api("/api/login", { password: pw.value }); show(); } catch (x) { say.textContent = x.message; go.disabled = false; pw.select(); }
@@ -311,15 +306,21 @@ function fail(x, where) {
   view.querySelector(".warn.net")?.remove();
   view.prepend(el("div", { class: "warn net", role: "alert" }, x.message));
 }
+// Pagine senza una voce propria nel menu, e la voce sotto cui stanno.
+const UNDER = { device: "devices", scan: "devices", rule: "rules", habits: "alarms", watch: "alarms", list: "alarms", group: "people", mode: "modes", proposals: "claude", update: "settings" };
 async function show(jump) {
   const mine = ++run, [page, arg] = (location.hash.slice(1) || "home").split("/"), draw = pages[page] || pages.home;
   try {
     const kids = await draw(arg && decodeURIComponent(arg));
     if (mine !== run) return;
     view.replaceChildren(...kids.filter(Boolean));
+    const first = nav.hidden;
     nav.hidden = false;
-    const here = "#" + (page === "device" ? "devices" : page === "rule" ? "rules" : ["habits", "watch", "list"].includes(page) ? "alarms" : ["devices", "rules", "alarms", "ettore"].includes(page) ? page : "home");
-    for (const a of nav.children) a.hash === here ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
+    if (!caps) await getCaps().catch(() => {});
+    if (mine !== run) return;
+    for (const k of ["apps", "line"]) nav.querySelector(`[href="#${k}"]`).hidden = !caps?.[k];
+    for (const a of nav.querySelectorAll("a")) a.hash === "#" + (UNDER[page] || page) ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
+    if (jump || first) nav.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
     if (jump) scrollTo(0, 0);
   } catch (x) { if (mine === run) fail(x); }
 }

@@ -7,7 +7,7 @@
 <title>EzyOpn</title>
 <link rel="stylesheet" href="/app.css">
 <link rel="manifest" href="/manifest.json" crossorigin="use-credentials">
-<link rel="icon" href="/icon-180.png">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/icon-180.png">
 <script src="/app.js" defer></script>
 <script src="/more.js" defer></script>
@@ -15,11 +15,34 @@
 <body>
 <main id="view" aria-live="off"></main>
 <nav id="nav" aria-label="Sezioni" hidden>
-<a href="#home"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9H4z"/></svg>Home</a>
-<a href="#devices"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h13v10H3zM7 19h6M18 9h4v11h-4z"/></svg>Dispositivi</a>
-<a href="#rules"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z"/></svg>Regole</a>
-<a href="#alarms"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 17V11a6 6 0 0112 0v6l2 1H4zM10 21h4"/></svg>Allarmi</a>
-<a href="#ettore"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16v11H11l-5 4v-4H4zM8.5 10.5h.01M12 10.5h.01M15.5 10.5h.01"/></svg>Ettore</a>
+<div class="logo"><img src="/icon.svg" alt="" width="40" height="40"><b>EzyOpn</b></div>
+<div>
+<a href="#home"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9H4z"/></svg><span>Home</span></a>
+<a href="#devices"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h13v10H3zM7 19h6M18 9h4v11h-4z"/></svg><span>Dispositivi</span></a>
+<a href="#alarms"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 17V11a6 6 0 0112 0v6l2 1H4zM10 21h4"/></svg><span>Allarmi</span></a>
+<a href="#rules"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z"/></svg><span>Regole</span></a>
+<a href="#ettore"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16v11H11l-5 4v-4H4zM8.5 10.5h.01M12 10.5h.01M15.5 10.5h.01"/></svg><span>Ettore</span></a>
+</div>
+<div>
+<a href="#people"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 11a3.5 3.5 0 100-7 3.5 3.5 0 000 7zM2.5 20c0-4 3-6 6.5-6s6.5 2 6.5 6M16 4.5a3.5 3.5 0 010 6.3M18 14.5c2.3.8 3.5 2.7 3.5 5.5"/></svg><span>Persone</span></a>
+<a href="#modes"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 119.5 4a7 7 0 0010.5 10.5z"/></svg><span>Modalità</span></a>
+<a href="#filters"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h18l-7 8.5V20l-4-2v-4.5z"/></svg><span>Filtri</span></a>
+<a href="#sites"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3a9 9 0 100 18 9 9 0 000-18zM3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18"/></svg><span>Siti</span></a>
+<a href="#countries"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 21V4M5 4h14l-3 4.5 3 4.5H5"/></svg><span>Paesi</span></a>
+</div>
+<div>
+<a href="#traffic"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 4v16M4 8l4-4 4 4M16 20V4M12 16l4 4 4-4"/></svg><span>Traffico</span></a>
+<a href="#apps" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/></svg><span>App usate</span></a>
+<a href="#stats"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 20h16M7 16v-5M12 16V5M17 16V9"/></svg><span>Statistiche</span></a>
+<a href="#line" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2.5 9a14 14 0 0119 0M6 13a9 9 0 0112 0M9.5 16.7a4 4 0 015 0M12 20h.01"/></svg><span>Linea</span></a>
+</div>
+<div>
+<a href="#protection"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6zM8.5 12l2.5 2.5 4.5-5"/></svg><span>Protezione</span></a>
+<a href="#security"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 017 0v3M12 15v1.5"/></svg><span>Sicurezza</span></a>
+<a href="#vpn"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 15a4 4 0 110-8 4 4 0 010 8zM12 11h9M18 11v4"/></svg><span>VPN</span></a>
+<a href="#claude"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 3v5M15 3v5M6 8h12v4a6 6 0 01-12 0zM12 18v3"/></svg><span>Claude</span></a>
+<a href="#settings"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4"/></svg><span>Impostazioni</span></a>
+</div>
 </nav>
 <noscript>EzyOpn ha bisogno di JavaScript.</noscript>
 </body>

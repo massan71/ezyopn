@@ -1,6 +1,10 @@
+<img src="ezyopn/web/icon-180.png" width="90" alt="Icona di EzyOpn">
+
 # EzyOpn
 
 Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsense.org), dal telefono o dal PC.
+
+<p align="center"><img src="docs/computer.png" width="680" alt="EzyOpn sul computer, con il menu verticale a sinistra"></p>
 
 <table>
 <tr>
