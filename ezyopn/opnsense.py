@@ -9,7 +9,7 @@ RES = "/api/diagnostics/system/system_resources"
 NETS = "/api/firewall/filter/get_interface_list"
 RULES = "/api/firewall/filter/search_rule?rowCount=-1&searchPhrase=EzyOpn"
 ALLOWED = {ARP, TIME, RES, NETS, RULES, *LEASES.values()}
-_ID = "[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+_ID = "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
 WRITES = re.compile(f"/api/(firewall/(alias/(set_item|del_item)/{_ID}|alias/reconfigure|filter/(set_rule|del_rule)/{_ID}"
                     f"|filter/toggle_rule/{_ID}/[01]|filter/apply)|diagnostics/firewall/kill_states)")
 MAX_BODY = 20_000_000
@@ -50,7 +50,8 @@ class Opnsense:
         if ok is None and got not in ("failed", "error"): return r
         if not ok or got not in ok:
             why = r.get("validations") if isinstance(r, dict) else None
-            raise OpnError("; ".join(f"{k}: {v}" for k, v in why.items()) if isinstance(why, dict) and why else f"modifica rifiutata ({got})")
+            step = "/".join(path.split("/")[3:5])
+            raise OpnError(f"{step}: " + ("; ".join(f"{k}: {v}" for k, v in why.items()) if isinstance(why, dict) and why else f"modifica rifiutata ({got})"))
         return r
 
     def networks(self):
@@ -76,7 +77,9 @@ class Opnsense:
             data = r.read(MAX_BODY)
             if r.status != 200:
                 hint = {401: "chiave API non valida", 403: "permesso mancante per l'utente"}.get(r.status, "")
-                try: hint = hint or json.loads(data).get("errorMessage", "")
+                try:
+                    j = json.loads(data)
+                    hint = hint or str(j.get("errorMessage") or j.get("message") or "")[:300]
                 except (ValueError, AttributeError): pass
                 raise OpnError(f"HTTP {r.status} su {path.split('?')[0]} {hint}".strip())
             return json.loads(data)

@@ -1,4 +1,4 @@
-import base64, hashlib, http.client, json, os, socket, sqlite3, ssl, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.request
+import base64, hashlib, http.client, json, os, re, socket, sqlite3, ssl, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from datetime import datetime
@@ -80,7 +80,8 @@ class EndToEnd(unittest.TestCase):
             def do_POST(s):
                 b = json.loads(s.rfile.read(int(s.headers["Content-Length"]))); p = s.path.split("/"); me.posts.append((s.path, b)); out = {"status": "OK"}
                 if me.deny: s.send_response(403); s.send_header("Content-Length", "2"); s.end_headers(); s.wfile.write(b"{}"); return
-                if "set_item" in p: me.aliases[p[-1]] = b["alias"]; out = {"result": "saved"}
+                if p[-2] in ("set_item", "set_rule") and not re.fullmatch("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", p[-1]): out = {"result": "failed"}  # come Type::isUUID
+                elif "set_item" in p: me.aliases[p[-1]] = b["alias"]; out = {"result": "saved"}
                 elif "set_rule" in p:
                     names = {a["name"] for a in me.aliases.values()} | {"any", "lan", "opt1"}
                     bad = [b["rule"][k] for k in ("source_net", "destination_net") if b["rule"][k] not in names]

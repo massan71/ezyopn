@@ -21,7 +21,9 @@ class Control:
         self.tag = "ezyopn_" + self.ns.hex[:4]
 
     # --- oggetti in OPNsense, con identificativi decisi da noi
-    def _id(self, name): return str(uuid.uuid5(self.ns, name))
+    def _id(self, name):
+        """Sempre lo stesso per lo stesso nome. OPNsense accetta solo la forma della versione 4."""
+        return str(uuid.UUID(bytes=uuid.uuid5(self.ns, name).bytes, version=4))
 
     def _alias(self, name, kind, items, about):
         self.fw.save(f"/api/firewall/alias/set_item/{self._id('alias:' + name)}",
@@ -29,7 +31,7 @@ class Control:
 
     def _rule(self, name, body, seq, about, on):
         self.fw.save(f"/api/firewall/filter/set_rule/{self._id('rule:' + name)}",
-                     {"rule": {**body, "enabled": "1" if on else "0", "sequence": str(seq), "description": ("EzyOpn: " + about)[:200]}})
+                     {"rule": {**body, "enabled": "1" if on else "0", "sequence": str(seq), "description": ("EzyOpn: " + about).encode()[:240].decode("utf-8", "ignore")}})
 
     def _drop(self, name, aliases):
         self.fw.save(f"/api/firewall/filter/del_rule/{self._id('rule:' + name)}", {}, ok=("deleted", "not found"))
