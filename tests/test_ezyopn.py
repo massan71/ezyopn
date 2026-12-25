@@ -2,7 +2,7 @@ import base64, hashlib, http.client, io, json, os, re, shutil, socket, sqlite3, 
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from datetime import datetime
-from ezyopn import apps, auth, control, dhcp, dns, fingerbank, doctor, ettore, habits, household, line, lookout, mcp, notify, protect, rules, scanner, setup, sites, speed, update, events, filterlog, inventory, traffic, watch
+from ezyopn import apps, auth, control, dhcp, dns, fingerbank, doctor, ettore, habits, household, line, lookout, mcp, notify, protect, rules, scanner, setup, signs, sites, speed, update, events, filterlog, inventory, traffic, watch
 from ezyopn.__main__ import Service
 from ezyopn.store import Store
 from ezyopn.opnsense import Opnsense, OpnError
@@ -864,6 +864,26 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual([a["message"] for a in s.alarms(None) if "Tor" in a["message"]], ["Sta usando Tor"])
             hosts[tv] = {"YouTube": (100, 200)}; A.poll(t + 120); self.assertEqual(A.view({"who": self.TV})["apps"][0]["down"], 1_000_200)  # ntopng ha ricominciato da zero
             self.assertNotIn("YouTube", json.dumps(mcp.Server(s).status({}))); A.save({"free": [self.TV]}); self.assertEqual(A.view({"who": self.TV})["apps"], [])
+            # segnali seri di ntopng, dal suo archivio vero e proprio fino al blocco in OPNsense
+            os.makedirs(d + "/data/3/alerts"); db = sqlite3.connect(d + "/data/3/alerts/alert_store_v11.db"); db.execute("CREATE TABLE flow_alerts(rowid INTEGER PRIMARY KEY AUTOINCREMENT, cli_ip, srv_ip, srv_port, srv_name, info, json)")
+            def add(cli, srv, port, info, *keys): db.execute("INSERT INTO flow_alerts(cli_ip,srv_ip,srv_port,srv_name,info,json) VALUES(?,?,?,'',?,?)", (cli, srv, port, info, json.dumps({"alerts": {str(i): {"alert_generation": {"script_key": k}} for i, k in enumerate(keys)}}))); db.commit()
+            th_ = lambda: {(x["mac"], x["other"], x["text"]) for x in s.store.rows("SELECT * FROM threats")}; T = signs.TEXTS; P_ = s.protect
+            add(cam, "203.0.113.1", 443, "vecchio.example", "blacklisted"); A.poll(t + 130); self.assertIsNone(s.store.meta("signs_last")); P_.save({"signs": True}); A.poll(t + 131); self.assertEqual((th_(), s.store.meta("signs_last")), (set(), 1))  # quello di prima non conta
+            add(cam, "93.184.216.34", 443, "cattivo.example", "blacklisted_server_contact", "ndpi_numeric_ip_host"); add(tv, "93.184.216.40", 80, "/pagina?segreto=1", "ndpi_numeric_ip_host"); add("93.184.216.41", tv, 80, "/x?id=1", "ndpi_url_possible_sql_injection"); add(tv, "8.8.8.8", 53, "ok.example", "ndpi_suspicious_dga_domain")
+            for i in range(12): add(cam, "192.168.1.1", 53, f"d{i}x9q.fuga.example", "ndpi_dns_suspicious_traffic")
+            self.assertNotIn("segreto", json.dumps(apps.Plugin(cfg, "n" * 32).alerts(0))); A.poll(t + 132); self.assertIsNone(A.signs_error)
+            self.assertEqual(th_(), {(self.CAM, "93.184.216.34", T["bad"]), (self.TV, "93.184.216.41", T["hit"]), (self.CAM, "", T["tunnel"])}); al = {a["message"].split(":")[0]: a["about"] for a in s.alarms(None) if a["kind"] == "threat"}
+            self.assertEqual((al[T["bad"]], al[T["tunnel"]], al[T["hit"] + ", 93.184.216.41"]), ({"ip": "93.184.216.34", "site": "cattivo.example"}, {"site": "fuga.example"}, {"ip": "93.184.216.41"}))
+            for x in ("qxzv.example", "wkjh.test-a.example", "zzpq.org", "kkjx.net"): add(tv, "192.168.1.1", 53, x, "ndpi_suspicious_dga_domain")
+            A.poll(t + 133); self.assertIn((self.TV, "", T["random"]), th_()); n = len(s.alarms(None)); add(cam, "93.184.216.34", 443, "cattivo.example", "blacklisted"); A.poll(t + 134); self.assertEqual(len(s.alarms(None)), n)
+            P_.record("malware", self.TV, "93.184.216.50", "Traffico tipico di un malware", "ET"); add(tv, "93.184.216.50", 443, "z.example", "blacklisted"); A.poll(t + 135); self.assertNotIn((self.TV, "93.184.216.50", T["bad"]), th_()); self.assertTrue(A.signs.twin(self.CAM, "93.184.216.34", True))  # visto anche da Suricata: una volta sola
+            # il blocco: un elenco, due regole, collegamenti chiusi; rifiutato torna come prima; tolto l'ultimo sparisce tutto
+            P_.block({"ip": "93.184.216.34", "on": True, "mac": self.CAM}); self.assertEqual(self.by_name("_bad_mine")["content"], "93.184.216.34"); mine = [r for r in self.rules.values() if r["sequence"] in ("70060", "70061")]; self.assertEqual(sorted((r["action"], r["source_net"].endswith("_bad_mine"), r["destination_net"].endswith("_bad_mine")) for r in mine), [("block", False, True), ("block", True, False)]); self.assertIn(("/api/diagnostics/firewall/kill_states", {"filter": cam}), self.posts)
+            P_.block({"ip": "93.184.216.35", "on": True}); self.assertEqual(len([r for r in self.rules.values() if r["sequence"] == "70060"]), 1); real = s.fw.arp; s.fw.arp = unittest.mock.Mock(side_effect=OpnError("muto")); self.assertRaises(OpnError, P_.block, {"ip": "93.184.216.36", "on": True}); s.fw.arp = real; self.assertEqual(self.by_name("_bad_mine")["content"], "93.184.216.34\n93.184.216.35"); self.assertEqual([x["ip"] for x in P_.settings()["blocked"]], ["93.184.216.34", "93.184.216.35"])
+            for bad in ("192.168.1.1", "8.8.8.8", "93.184.216.0/24", "x", "127.0.0.1", "093.184.216.34"): self.assertRaises(rules.RuleError, P_.block, {"ip": bad, "on": True})
+            for x in ("93.184.216.34", "93.184.216.35"): P_.block({"ip": x, "on": False})
+            self.assertIsNone(self.by_name("_bad_mine")); self.assertEqual([r for r in self.rules.values() if r["sequence"] in ("70060", "70061")], [])
+            db.close(); shutil.rmtree(d + "/data/3"); P_.save({"signs": False})
             # indirizzo cambiato: lo ritrova dal MAC. Copia che non arriva: lo dice
             A.plugin.name, A.plugin.mac, A.plugin.locate = "192.0.2.1", "aa", lambda m: "127.0.0.1"
             with unittest.mock.patch.object(A.plugin, "_call", side_effect=lambda h, *a, real=A.plugin._call: real(h, *a) if h == "127.0.0.1" else (_ for _ in ()).throw(OSError("perso"))): A.plugin.status()

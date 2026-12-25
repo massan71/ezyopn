@@ -67,7 +67,7 @@ class Notifier:
     def _ntfy(self, i):
         quiet = self.c.get("private", False)
         b = {"topic": self.c["topic"], "title": "EzyOpn" if quiet else i["title"], "message": QUIET.get(i["kind"], "Apri l'app") if quiet else i["text"] or i["title"], "priority": 4 if i["kind"] in HIGH else 3}
-        if link := self._link(i): b |= {"click": link, "actions": [{"action": "view", "label": "Apri per decidere" if i["kind"] in ("new_device", "proposal", "upload") else "Apri", "url": link}]}
+        if link := self._link(i): b |= {"click": link, "actions": [{"action": "view", "label": "Apri per decidere" if i["kind"] in ("new_device", "proposal", "upload", "threat") else "Apri", "url": link}]}
         post(self.c.get("url") or "https://ntfy.sh", b, {"Authorization": "Bearer " + self.token} if self.token else {})
 
     def push(self, kind, title, text="", page="alarms", only=None, force=False):

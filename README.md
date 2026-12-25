@@ -32,6 +32,7 @@ Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsen
 - **Statistiche:** richieste DNS e quante ne fermano i filtri, blocchi del firewall per motivo, dispositivo e porta ([schermata](docs/statistiche.png)).
 - **Siti visitati:** quali siti chiede ogni dispositivo, con «Blocca» e «Consenti» accanto; spento finché non lo accendi ([schermata](docs/siti.png)).
 - **Avvisi sui siti:** ti avvisa se un dispositivo chiede siti per adulti, scommesse, pirateria o altri elenchi, anche tuoi. Dall'avviso blocchi il sito o l'intero elenco ([schermata](docs/avvisi-siti.png)).
+- **Segnali di ntopng:** con il plugin facoltativo, avvisa di malware noti, dati nascosti nel DNS, siti dai nomi casuali e traffico mascherato, e propone di bloccare il sito o l'indirizzo.
 - **Allarmi:** dispositivi nuovi, una telecamera che invia molto più del solito, posti mai visti, orari insoliti, contatti a intervalli regolari, collegamenti aperti per ore, DNS esterni, porte aperte, limite dati, interruzioni ([schermata](docs/allarmi.png)).
 - **Linea Internet:** ritardo, perdite, storico delle interruzioni e prova di velocità ([schermata](docs/linea.png)).
 - **Sicurezza:** porte aperte da Internet, dispositivi esposti, aggiornamenti di OPNsense ([schermata](docs/sicurezza.png)).

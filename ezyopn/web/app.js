@@ -142,7 +142,7 @@ const pages = {
       ...(a.length ? a.map(x => el("div", { class: "card" + (x.handled ? " done" : "") },
         el("div", {}, el("div", { class: "mute" }, when(x.ts)), x.mac ? el("a", { class: "name", href: "#device/" + encodeURIComponent(x.mac) }, name(x)) : null,
           el("div", { class: x.mac ? "mute" : "name" }, x.kind === "new_device" ? (x.quarantine ? "Nuovo dispositivo, in quarantena" : "Nuovo dispositivo in rete") + (x.ip ? ", " + x.ip : "") + (x.random_mac ? ", MAC casuale" : "") + (x.guess ? ". Sembra: " + x.guess : "") : x.message)),
-        x.handled ? null : x.kind === "site" ? siteAlarm(x) : x.quarantine ? el("div", { class: "two" }, act("Accetta", "main", async () => { await api("/api/accept", { mac: x.mac }); show(); }), act("Lascia isolato", "", async () => { await api("/api/alarm", { id: x.id }); show(); }))
+        x.handled ? null : x.kind === "site" ? siteAlarm(x) : x.kind === "threat" && x.about && caps.control ? threatAlarm(x) : x.quarantine ? el("div", { class: "two" }, act("Accetta", "main", async () => { await api("/api/accept", { mac: x.mac }); show(); }), act("Lascia isolato", "", async () => { await api("/api/alarm", { id: x.id }); show(); }))
           : !x.mac ? act("Segna come visto", "", async () => { await api("/api/alarm", { id: x.id }); show(); }) : el("div", { class: caps.control && !x.hold ? "two" : "" },
           caps.control && !x.hold ? act("Blocca", "stop", async () => { await hold(x.mac, "block"); await api("/api/alarm", { id: x.id }); show(); }) : null,
           act(caps.control && !x.hold ? "È normale" : "Segna come visto", "", async () => { await api("/api/alarm", { id: x.id }); show(); })),

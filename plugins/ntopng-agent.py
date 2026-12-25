@@ -3,12 +3,12 @@
 
 ntopng ascolta solo su 127.0.0.1. Spegnere il plugin ferma ntopng, stacca la scheda che riceve la copia del traffico e cancella cio' che ha raccolto.
 """
-import hmac, http.client, ipaddress, json, os, shutil, ssl, subprocess, sys, threading, time, urllib.request
+import glob, hmac, http.client, ipaddress, json, os, re, shutil, sqlite3, ssl, subprocess, sys, threading, time, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlencode
 
-PROTO, PORT, NIC, HERE = 1, 3001, "copia", "/etc/ezyopn-plugin"
+PROTO, PORT, NIC, HERE = 2, 3001, "copia", "/etc/ezyopn-plugin"
 DATA, SELF = "/var/lib/ntopng", "/usr/local/lib/ezyopn-plugin/agent.py"
 SOURCE = "https://raw.githubusercontent.com/massan71/ezyopn/main/plugins/ntopng-agent.py"
 work, state = threading.Lock(), {"busy": "", "error": ""}
@@ -45,6 +45,30 @@ def apps(ips):
             a[1] += int(r["bytes_rcvd"])
         return ip, out
     with ThreadPoolExecutor(4) as pool: return {ip: a for ip, a in pool.map(one, ips) if a}
+
+
+# gli avvisi di ntopng che interessano a EzyOpn: tutti gli altri restano qui
+SERIOUS = {"blacklisted", "blacklisted_server_contact", "blacklisted_client_contact", "ndpi_malware_host_contacted", "ndpi_malicious_fingerprint", "ndpi_malicious_sha1_certificate", "web_mining",
+           "ndpi_possible_exploit", "ndpi_url_possible_rce_injection", "ndpi_url_possible_sql_injection", "ndpi_suspicious_dga_domain", "ndpi_dns_suspicious_traffic", "ndpi_dns_large_packet",
+           "ndpi_suspicious_entropy", "ndpi_invalid_characters", "ndpi_obfuscated_traffic", "ndpi_clear_text_credentials"}
+
+
+def alerts(after):
+    """Gli avvisi nuovi dopo il numero dato. Senza numero dice solo a che punto si e'. Degli indirizzi web passa il nome del sito, mai la pagina."""
+    found = [p for p in glob.glob(DATA + "/*/alerts/alert_store_v*.db") if "/-" not in p]
+    if not found: return {"last": 0, "rows": []}
+    db = sqlite3.connect(f"file:{max(found, key=os.path.getmtime)}?mode=ro", uri=True, timeout=10)
+    try:
+        last = db.execute("SELECT MAX(rowid) FROM flow_alerts").fetchone()[0] or 0
+        if after is None: return {"last": last, "rows": []}
+        if after > last: after = 0  # ntopng ha ricominciato da capo
+        out = []
+        for n, cli, srv, port, host, info, more in db.execute("SELECT rowid, cli_ip, srv_ip, srv_port, srv_name, info, json FROM flow_alerts WHERE rowid>? ORDER BY rowid LIMIT 5000", (after,)):
+            after = n
+            keys = sorted(set(re.findall(r'"script_key": ?"(\w+)"', more or "")) & SERIOUS)
+            if keys: out.append({"cli": cli, "srv": srv, "port": port, "name": next((x[:253] for x in (info, host) if x and "/" not in x and "." in x), ""), "keys": keys})
+        return {"last": after, "rows": out}
+    finally: db.close()
 
 
 def packets():
@@ -130,11 +154,12 @@ def handler(token):
                 b = json.loads(self.rfile.read(n) or b"{}")
                 if self.path == "/status": return self.out(200, status())
                 if self.path == "/apps": return self.out(200, apps([str(ipaddress.ip_address(i)) for i in b["ips"]][:500]))
+                if self.path == "/alerts": return self.out(200, alerts(None if b.get("after") is None else int(b["after"])))
                 if self.path == "/power": return self.out(200, {"ok": background("Avvio" if b["on"] is True else "Spengo e cancello", power, b["on"] is True)})
                 if self.path == "/update": return self.out(200, {"ok": background("Aggiorno il plugin", update)})
                 self.out(404, {"error": "richiesta sconosciuta"})
             except (ValueError, KeyError, TypeError, AttributeError) as e: self.out(422, {"error": str(e)[:200]})
-            except (OSError, http.client.HTTPException) as e: self.out(503, {"error": f"ntopng non risponde ({e})"[:200]})
+            except (OSError, http.client.HTTPException, sqlite3.Error) as e: self.out(503, {"error": f"ntopng non risponde ({e})"[:200]})
 
         def do_GET(self):
             self.close_connection = True

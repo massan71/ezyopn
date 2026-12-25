@@ -108,6 +108,14 @@ async function blockList(key, title, on) {
   const all = (await api("/api/filters")).scopes[0].on;
   await api("/api/filters", { scope: "all", on: on ? [...new Set([...all, key])] : all.filter(k => k !== key) });
 }
+const blockIp = (ip, mac) => confirm(`Bloccare ${ip} per tutta la casa?\n\nNessun dispositivo potrà più parlarci. Se è condiviso, si fermano anche altri siti che lo usano. Lo togli quando vuoi dalla pagina Protezione.`) ? api("/api/protection/block", { ip, on: true, mac }).then(() => true) : false;
+function threatAlarm(x) {
+  const a = x.about, done = async () => { await api("/api/alarm", { id: x.id }); await show(); };
+  return el("div", { class: "stack" }, el("div", { class: "mute" }, "Propongo di bloccarlo:"), el("div", { class: "two" },
+      a.site ? act("Blocca il sito", "stop", async () => { if (!askBlock(a.site)) return show(); await api("/api/site", { domain: a.site, what: "block" }); await done(); }) : null,
+      a.ip ? act("Blocca l'indirizzo", "stop", async () => { if (!await blockIp(a.ip, x.mac)) return show(); await done(); }) : null),
+    el("div", { class: "two" }, x.mac && !x.hold ? act("Isola il dispositivo", "", async () => { if (!confirm(`Togliere la rete a ${name(x)}?`)) return show(); await hold(x.mac, "block"); await done(); }) : null, act("È normale", "", done)));
+}
 function siteAlarm(x) {
   const done = async () => { await api("/api/alarm", { id: x.id }); await show(); }, a = x.about || {};
   return el("div", { class: "stack" }, caps.control && a.site && !a.blocked ? el("div", { class: "two" },
@@ -187,7 +195,7 @@ Object.assign(pages, {
     const card = el("details", { class: "card" }, el("summary", {}, el("b", {}, "Plugin"), el("small", { class: "mute" }, " " + (busy ? busy + "…" : a.error ? "non raggiungibile" : !i ? "in attesa" : i.on ? "acceso" : "spento"))), el("div", {},
       i ? el("div", {}, info("ntopng", "", i.version || "n.d."), i.on ? info("Memoria usata", "", num(i.memory) + " MB") : null, info("Disco occupato", "", num(i.disk) + "%")) : null, i?.error ? el("div", { class: "warn" }, i.error) : null,
       act("Aggiorna il plugin", "", async () => { await api("/api/apps/update", { ok: true }); await show(); }, say), el("div", { class: "mute" }, "Per toglierlo, nella shell di Proxmox:"), el("pre", {}, 'bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins/ntopng.sh)" -- remove')));
-    if (!a.on) return [...home, el("div", { class: "card" }, el("div", {}, busy ? busy + "…" : "Il plugin è spento: non riceve e non conserva nulla."),
+    if (!a.on) return [...home, el("div", { class: "card" }, el("div", {}, busy ? busy + "…" : a.signs ? "Il plugin lavora solo per i segnali della pagina Protezione: le app non vengono registrate. Per cancellare anche ciò che ha raccolto ntopng spegni i segnali." : "Il plugin è spento: non riceve e non conserva nulla."),
       el("div", { class: "mute" }, "Mostra quali app usa ogni persona di casa: avvisa prima di accenderlo. Lo vede chiunque abbia la password di EzyOpn. Resta qui: non va a Ettore, a Claude o al SIEM. Dura tre giorni. Quando lo spegni si ferma tutto e si cancella anche ciò che ha raccolto ntopng."),
       act("Accendi", "main", async () => { await api("/api/apps", { on: true }); await show(); }, say), say), card];
     const time = s => s < 60 ? "" : mins(Math.round(s / 60)), pe = a.people.find(p => p.who === who), dv = a.devices.find(d => d.who === who), five = a.apps.filter(x => x.app !== "Altro traffico").slice(0, 5), rest = a.apps.filter(x => !five.includes(x));
@@ -461,7 +469,7 @@ Object.assign(pages, {
     const part = (k, title, about, extra, ask) => el("div", { class: "card" }, el("div", { class: "row1" }, el("div", {}, el("b", {}, title), el("div", { class: "mute" }, about)), sw(k, title, ask)),
       p.errors[k] ? el("div", { class: "warn" }, /403/.test(p.errors[k]) ? "Manca un permesso: in OPNsense aggiungi all'utente ezyopn «Services: Intrusion Detection»." : "Non riuscito: " + p.errors[k]) : null, p.errors[k] && p[k] ? act("Riprova", "", async () => { await api("/api/protection", { [k]: true }); await show(); }) : null, ...extra);
     const day = t => new Date(t * 1000).toLocaleDateString("it-IT", { weekday: "short", hour: "2-digit" });
-    const series = Object.keys(p.cats).filter(k => p.by_cat[k]).map(k => ({ name: p.cats[k], cls: cls[k], values: p.by_cat[k] })), any = p.lists || p.crowd || p.behave || p.ids;
+    const series = Object.keys(p.cats).filter(k => p.by_cat[k]).map(k => ({ name: p.cats[k], cls: cls[k], values: p.by_cat[k] })), any = p.lists || p.crowd || p.behave || p.ids || p.signs;
     return [back("Home", "#home"), el("div", {}, el("h1", {}, "Protezione"), el("div", { class: "mute" }, any ? "Ultimi 7 giorni" : "Tutto spento: scegli cosa accendere")), say,
       any || all ? el("div", { class: "card" }, el("div", { class: "row1" }, el("b", {}, "Eventi"), el("div", { class: "big" }, num(all))),
         all ? plot({ kind: "stack", xs: p.times, step: p.step, stamp: day, total: "Totale 7 giorni", series, show: num, label: "Eventi di protezione per tipo" }) : el("div", { class: "mute" }, "Nessuno, ed è una buona notizia.")) : null,
@@ -478,6 +486,10 @@ Object.assign(pages, {
         p.ids && p.ids_ready && !p.busy ? el("div", { class: "mute" }, "Attivo.") : null,
         p.ids && p.ids_own ? el("div", { class: "mute" }, "Era già acceso: EzyOpn legge gli avvisi e non cambia le tue impostazioni.") : null, p.errors.alerts ? el("div", { class: "mute" }, "Avvisi non leggibili: " + p.errors.alerts) : null],
         "Accendere Suricata in OPNsense?\n\nUsa parecchia memoria, in media tra mezzo e un gigabyte, e un po' di processore. Controlla la Home dopo qualche minuto."),
+      p.plugin ? part("signs", "Segnali di ntopng", "Malware noti, dati nascosti nel DNS, siti dai nomi casuali, traffico mascherato. Avvisa e propone il blocco", [p.signs && p.signs_error ? el("div", { class: "warn" }, "Non disponibili: " + p.signs_error) : null, p.signs ? el("div", { class: "mute" }, "Quello che segnala anche Suricata compare una volta sola. Alcuni antivirus usano il DNS in modo simile a chi nasconde dati.") : null],
+        "Accendere i segnali di ntopng?\n\nIl plugin analizza la copia del traffico di casa. Le app usate restano spente, se lo sono.")
+        : el("a", { class: "card row1", href: "#apps" }, el("div", {}, el("b", {}, "Segnali di ntopng"), el("div", { class: "mute" }, "Facoltativi: servono i dati del plugin")), "›"),
+      p.blocked.length ? el("details", { class: "card" }, el("summary", {}, el("b", {}, `Indirizzi bloccati da te, ${p.blocked.length}`)), el("div", {}, ...p.blocked.slice().reverse().map(x => el("div", { class: "row" }, el("div", {}, el("b", {}, x.ip), el("small", {}, when(x.ts))), act("Togli", "", async () => { await api("/api/protection/block", { ip: x.ip, on: false }); await show(); }, say))))) : null,
       p.events.length ? el("h2", {}, "Ultimi eventi") : null,
       p.events.length ? el("div", { class: "card list" }, ...p.events.map(e => el(e.mac ? "a" : "div", { class: "row", ...(e.mac && { href: "#device/" + encodeURIComponent(e.mac) }) }, el("div", { class: "grow" }, el("b", { class: "key" }, el("i", { class: cls[e.cat] }), e.mac ? distinct(e) : "Dispositivo non noto"), e.text, el("small", {}, [e.detail, e.other, when(e.ts)].filter(Boolean).join(", "))), el("div", { class: "num" }, num(e.n))))) : null,
       el("details", { class: "card" }, el("summary", {}, el("b", {}, "Dispositivi esclusi" + (p.free.length ? `, ${p.free.length}` : ""))), el("div", { class: "mute" }, "Per esempio un computer con cui fai prove di sicurezza. Gli indirizzi pericolosi restano bloccati anche per loro."), await devicePicks(p.free, v => p.free = v), act("Salva", "", async () => { await api("/api/protection", { free: p.free }); show(); }, say)),

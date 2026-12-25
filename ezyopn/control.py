@@ -247,6 +247,9 @@ class Control:
             if self.store.meta("crowd_made", False):
                 self._geo_drop(["bad_crowd", "bad_crowdin"])
                 self.store.set_meta("crowd_made", False)
+            if self.store.meta("mine_made", False):
+                self._geo_drop(["bad_mine", "bad_minein"])
+                self.store.set_meta("mine_made", False)
             if parts := self._geo_parts():
                 self._geo_drop([*parts, "geofree"])
                 self.store.set_meta("geo_parts", [])
@@ -421,9 +424,40 @@ class Control:
                 except OpnError as e: log.error("CrowdSec non ripulito: %s", e)
                 raise
 
+    def mine(self, ips, before, mac=""):
+        """Indirizzi bloccati a mano. Se OPNsense rifiuta, torna l'elenco di prima."""
+        with self.lock:
+            self._need()
+            parts, name = ["bad_mine", "bad_minein"], f"{self.tag}_bad_mine"
+            def put(items):
+                if not items:
+                    self._geo_drop(parts)
+                    self._reload()
+                    return self.store.set_meta("mine_made", False)
+                made = self.store.meta("mine_made")
+                self.store.set_meta("mine_made", True)
+                self._alias(name, "host", items, "indirizzi bloccati a mano")
+                self._reload()
+                if made: return
+                body = {"action": "block", "quick": "1", "interfacenot": "1", "direction": "in", "ipprotocol": "inet46", "protocol": "any", "source_not": "0", "destination_not": "0"}
+                self._rule("bad_mine", {**body, "interface": self.wan, "log": "1", "source_net": "any", "destination_net": name}, 70060, "indirizzi bloccati a mano", True)
+                self._rule("bad_minein", {**body, "interface": ",".join(self.nets()), "log": "0", "source_net": name, "destination_net": "any"}, 70061, "indirizzi bloccati a mano, in entrata", True)
+                self._apply()
+            try:
+                put(ips)
+                self.fw.arp()
+            except OpnError:
+                if not before: self.store.set_meta("mine_made", False)
+                try: put(before)
+                except OpnError as e: log.error("indirizzi bloccati a mano non ripristinati: %s", e)
+                raise
+            if mac:
+                w = self.world()
+                if mac in w.devices and mac != w.my_mac: self._close([mac], w)
+
     def reason_codes(self):
         """Regola -> motivo del blocco, per le statistiche."""
-        out = {self._id(f"rule:bad_{k}"): "feeds" for k in ("rp", "drop", "c2", "et", "crowd")} | {k: "geo" for k in self.geo_codes()}
+        out = {self._id(f"rule:bad_{k}"): "feeds" for k in ("rp", "drop", "c2", "et", "crowd", "mine")} | {k: "geo" for k in self.geo_codes()}
         return out | {self._id(f"rule:r{r['id']}"): "rule" for r in self.store.rows("SELECT id FROM rules")} | {self._id("rule:block"): "hold", self._id("rule:pause"): "hold", self._id("rule:vpnstop"): "vpn"}
 
     def feed_codes(self, feeds): return {self._id(f"rule:bad_{k}"): k for k in feeds}

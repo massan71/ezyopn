@@ -3,6 +3,7 @@ import hashlib, http.client, json, logging, re, ssl, threading, time
 from urllib.parse import urlsplit
 from .inventory import clean
 from .rules import RuleError
+from .signs import Signs
 
 log = logging.getLogger("apps")
 EVERY, ALIVE, ROOM = 60, 40_000, 80  # secondi tra due letture; byte al minuto perche' un'app conti come in uso; app all'ora per dispositivo
@@ -74,6 +75,8 @@ class Plugin:
     def power(self, on): return self.call("/power", {"on": on}).get("ok")
     def update(self): return self.call("/update").get("ok")
 
+    def alerts(self, after): return self.call("/alerts", {"after": after})
+
     def apps(self, ips):
         """{indirizzo: {app: (inviati, ricevuti)}}"""
         return {str(ip): {str(a): (int(v[0]), int(v[1])) for a, v in x.items()} for ip, x in self.call("/apps", {"ips": ips}).items()}
@@ -83,9 +86,12 @@ class Apps(threading.Thread):
     def __init__(self, svc, plugin):
         super().__init__(daemon=True, name="apps")
         self.svc, self.store, self.plugin, self.info, self.still = svc, svc.store, plugin, None, (0, 0)
+        self.signs, self.signs_error = Signs(svc), None
         self.wake, self.lock, self.last, self.at, self.error, self.ok = threading.Event(), threading.Lock(), None, 0, None, None
 
     def settings(self): return {**DEFAULTS, **self.svc.house.settings()["apps"]}
+
+    def signing(self): return self.svc.protect.settings()["signs"]
 
     def align(self, on, now):
         """Porta il plugin nello stato voluto. Vero se e' acceso e pronto."""
@@ -103,7 +109,11 @@ class Apps(threading.Thread):
 
     def poll(self, now=None):
         now, s = now or time.time(), self.settings()
-        if not self.align(s["on"], now):
+        if not self.align(s["on"] or self.signing(), now):
+            self.last = None
+            return
+        self.signals()
+        if not s["on"]:
             self.last = None
             return
         new, sums, sly = {}, {}, set()
@@ -147,6 +157,17 @@ class Apps(threading.Thread):
         if s["watch"]:
             for mac, app in sly: self.svc.habits.tell("app-" + app.lower(), mac, f"Sta usando {WATCH[app]}", days=7)
 
+    def signals(self):
+        """Avvisi seri di ntopng, per la pagina Protezione. Un errore qui non ferma la misura delle app."""
+        if not self.signing(): return
+        try:
+            r = self.plugin.alerts(self.store.meta("signs_last"))
+            self.store.set_meta("signs_last", int(r["last"]))
+            self.signs.read(r["rows"])
+            self.signs_error = None
+        except (PluginError, KeyError, TypeError, ValueError) as e:
+            self.signs_error = "aggiorna il plugin dalla pagina App usate" if "sconosciuta" in str(e) else str(e)
+
     def run(self):
         while not self.svc.stop.is_set():
             try:
@@ -155,7 +176,7 @@ class Apps(threading.Thread):
             except Exception as e:
                 if str(e) != self.error: log.warning("plugin delle app: %s", e)
                 self.error = str(e)
-            idle = not self.settings()["on"] and self.info and not self.info.get("on") and not self.info.get("busy") and not self.error
+            idle = not self.settings()["on"] and not self.signing() and self.info and not self.info.get("on") and not self.info.get("busy") and not self.error
             self.wake.wait(3600 if idle else 10 if self.info and self.info.get("busy") else EVERY)
             self.wake.clear()
 
@@ -189,7 +210,7 @@ class Apps(threading.Thread):
 
     def view(self, q):
         s, week = self.settings(), q.get("range") == "week"
-        out = {**s, "error": self.error, "seen": self.ok, "plugin": self.info}
+        out = {**s, "error": self.error, "seen": self.ok, "plugin": self.info, "signs": self.signing()}
         if not s["on"]: return out
         names = {r["mac"]: r for r in self.store.rows("SELECT mac, name, custom_name, vendor, ip FROM devices")}
         who = str(q.get("who", ""))
