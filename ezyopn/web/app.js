@@ -74,6 +74,21 @@ function chart(hours, what = "Blocchi", show = num) {
   return s;
 }
 
+// Icone: quelle del menu, più poche altre.
+const PATHS = { down: "M12 4v15M6 13l6 6 6-6", up: "M12 20V5M6 11l6-6 6 6", memory: "M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4", clock: "M12 3a9 9 0 100 18 9 9 0 000-18zM12 7.5V12l3 2", send: "M4 15v5h16v-5M12 4v11M8 8l4-4 4 4", note: "M6 3h9l4 4v14H6zM9.5 11h6M9.5 15h6", stop: "M12 3a9 9 0 100 18 9 9 0 000-18zM5.7 5.7l12.6 12.6", update: "M20 11a8 8 0 00-14.5-4M4 4v4h4M4 13a8 8 0 0014.5 4M20 20v-4h-4" };
+function ico(k, cls = "") {
+  let s = document.querySelector(`nav a[href="#${k}"] svg`)?.cloneNode(true);
+  if (!s) {
+    const NS = "http://www.w3.org/2000/svg", p = document.createElementNS(NS, "path");
+    s = document.createElementNS(NS, "svg"); s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("aria-hidden", "true"); p.setAttribute("d", PATHS[k]); s.append(p);
+  }
+  return el("span", { class: ("ico " + cls).trim() }, s);
+}
+const strip = (icon, text, href, cls) => el("a", { class: cls + " strip", href }, ico(icon, cls.includes("warn") ? "bad" : "solid"), el("b", {}, text), "›");
+const fact = (icon, a, b, x, more) => el("div", { class: "row" }, ico(icon, "off"), el("div", { class: "grow" }, el("b", {}, a), b ? el("small", {}, b) : null, more), el("div", { class: "num" }, x));
+// Riquadro di stato: icona, nome, parola che dice com'è, e i dettagli.
+const lamp = (href, icon, cls, title, state, lines) => el("a", { class: "lamp " + cls, href }, el("div", { class: "row1" }, ico(icon, cls), el("i", { class: "led" })), el("div", { class: "mute" }, title), el("b", {}, state), ...lines.filter(Boolean).map(x => el("small", {}, x)));
+
 const pages = {
   async home() {
     const [h] = await Promise.all([api("/api/home"), getCaps()]), f = h.status.firewall, s = h.status.siem, t = h.traffic, tot = h.hours.reduce((a, x) => a + x.n, 0);
@@ -84,26 +99,26 @@ const pages = {
         el("div", { class: "mute" }, f.connected ? "OPNsense, collegato" : "OPNsense, non collegato")),
         el("button", { onclick: logout }, "Esci")),
       !f.connected && el("div", { class: "warn", role: "status" }, f.last_sync ? `OPNsense non risponde. Dati fermi a ${when(f.last_sync)}.` : "OPNsense non ha ancora risposto. Controlla indirizzo, impronta e chiave."),
-      l?.down ? el("a", { class: "warn", href: "#line" }, "Internet non funziona. Vedi da quando") : null,
-      caps.proposals ? el("a", { class: "card pale row1", href: "#proposals" }, el("b", {}, caps.proposals === 1 ? "Una proposta di Claude da approvare" : `${caps.proposals} proposte di Claude da approvare`), "›") : null,
-      h.broken.length ? el("a", { class: "warn", href: "#status" }, h.broken.length === 1 ? h.broken[0] + ": non funziona. Vedi perché" : `${h.broken.length} funzioni si sono fermate. Vedi quali`) : null,
-      caps.update ? el("a", { class: "card pale row1", href: "#update" }, el("b", {}, "È pronta una nuova versione di EzyOpn"), "›") : null,
-      h.brief ? el("div", { class: "card" }, el("details", {}, el("summary", {}, el("b", {}, "Riepilogo di oggi"), h.brief.text ? el("div", { class: "says" }, h.brief.text) : null), el("ul", {}, ...JSON.parse(h.brief.facts).map(x => el("li", {}, x)))),
+      l?.down ? strip("line", "Internet non funziona. Vedi da quando", "#line", "warn") : null,
+      caps.proposals ? strip("claude", caps.proposals === 1 ? "Una proposta di Claude da approvare" : `${caps.proposals} proposte di Claude da approvare`, "#proposals", "pale") : null,
+      h.broken.length ? strip("status", h.broken.length === 1 ? h.broken[0] + ": non funziona. Vedi perché" : `${h.broken.length} funzioni si sono fermate. Vedi quali`, "#status", "warn") : null,
+      caps.update ? strip("update", "È pronta una nuova versione di EzyOpn", "#update", "pale") : null,
+      h.brief ? el("div", { class: "card" }, el("details", {}, el("summary", { class: "brief" }, ico("note", "solid"), el("b", {}, "Riepilogo di oggi"), h.brief.text ? el("div", { class: "says" }, h.brief.text) : null), el("ul", {}, ...JSON.parse(h.brief.facts).map(x => el("li", {}, x)))),
         el("label", { class: "pick" }, el("input", { type: "checkbox", onchange: async e => { e.target.disabled = true; try { await api("/api/brief/read", { day: h.brief.day }); await show(); } catch (x) { e.target.checked = e.target.disabled = false; e.target.setCustomValidity(x.message); e.target.reportValidity(); } } }), el("span", {}, "Letto, cancellalo"))) : null,
-      el("div", { class: "card dark" }, el("div", { class: "two" },
-        el("div", {}, el("div", { class: "mute" }, t ? "Scaricati, 24 ore" : "Collegamenti bloccati, 24 ore"), el("div", { class: "big" }, t ? size(t.down) : num(tot))),
-        t ? el("div", {}, el("div", { class: "mute" }, "Inviati"), el("div", { class: "big" }, size(t.up))) : null),
+      el("div", { class: h.vpn ? "two" : "stackless" }, lineLamp(h), h.vpn ? vpnLamp(h.vpn) : null),
+      el("a", { class: "card dark", href: t ? "#traffic" : "#stats/firewall" }, el("div", { class: "two" },
+        el("div", {}, el("div", { class: "mute key" }, ico(t ? "down" : "stop", "bare"), t ? "Scaricati, 24 ore" : "Collegamenti bloccati, 24 ore"), el("div", { class: "big" }, t ? size(t.down) : num(tot))),
+        t ? el("div", {}, el("div", { class: "mute key" }, ico("up", "bare"), "Inviati"), el("div", { class: "big" }, size(t.up))) : null),
         chart(hours, t ? "Traffico" : "Blocchi", t ? size : num), el("div", { class: "axis" }, ...[0, 6, 12, 18].map(i => el("span", {}, hour(hours[i].t))), el("span", {}, "ora")),
         t?.error ? el("div", { class: "mute" }, "Misura ferma: " + t.error) : null),
       el("div", { class: "tiles" },
-        el("a", { class: "tile", href: "#devices" }, el("strong", {}, num(h.devices.online)), "collegati"),
-        el("a", { class: "tile", href: "#stats/firewall" }, el("strong", {}, num(tot)), "blocchi"),
-        el("a", { class: "tile" + (h.alarms ? " warm" : ""), href: "#alarms" }, el("strong", {}, num(h.alarms)), "da vedere")),
-      el("div", { class: "card list" }, lineRow(h), h.vpn ? vpnRow(h.vpn) : null),
+        el("a", { class: "tile", href: "#devices" }, ico("devices"), el("strong", {}, num(h.devices.online)), "collegati"),
+        el("a", { class: "tile", href: "#stats/firewall" }, ico("stop"), el("strong", {}, num(tot)), "blocchi"),
+        el("a", { class: "tile" + (h.alarms ? " warm" : ""), href: "#alarms" }, ico("alarms", h.alarms ? "bad" : ""), el("strong", {}, num(h.alarms)), "da vedere")),
       el("div", { class: "card list" },
-        info("SIEM", !s.enabled ? "Facoltativo" : s.queued || s.dropped ? `${num(s.queued)} in coda, ${num(s.dropped)} persi` : `${num(s.sent)} eventi inviati dall'avvio`, siem),
-        info("Memoria del firewall", f.loadavg ? "Carico " + f.loadavg : "", f.mem_usage == null ? "n.d." : num(f.mem_usage) + "%"),
-        info("Acceso da", "", f.uptime || "n.d."))];
+        fact("send", "SIEM", !s.enabled ? "Facoltativo" : s.queued || s.dropped ? `${num(s.queued)} in coda, ${num(s.dropped)} persi` : `${num(s.sent)} eventi inviati dall'avvio`, siem),
+        fact("memory", "Memoria del firewall", f.loadavg ? "Carico " + f.loadavg : "", f.mem_usage == null ? "n.d." : num(f.mem_usage) + "%", f.mem_usage == null ? null : el("progress", { max: 100, value: f.mem_usage, "aria-hidden": "true" })),
+        fact("clock", "Acceso da", "", f.uptime || "n.d."))];
   },
   async devices() {
     const all = await api("/api/devices"), groups = ["Tutti", "Collegati", ...new Set(all.map(d => d.interface).filter(Boolean))];

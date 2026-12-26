@@ -1343,6 +1343,7 @@ class EndToEnd(unittest.TestCase):
         srv = G.server(("127.0.0.1", 0), d); threading.Thread(target=srv.serve_forever, daemon=True).start(); os.environ["EZYOPN_GLUETUN_TOKEN"] = "g" * 32
         PM, NIC, NEW = "bc:24:11:00:00:aa", "bc:24:11:00:00:09", tunnel.NAME
         self.arp.append(arp("192.168.1.61", PM))
+        self.arp.append(arp("192.168.1.50", "aa:bb:cc:00:00:50", "Telefono"))
         s, th = self.controlled(gluetun={"enabled": True, "url": f"https://127.0.0.1:{srv.server_port}", "fingerprint": self.fp, "mac": PM, "nic": NIC.upper()})
         T, by = s.tunnel, lambda t: next((r for r in self.rules.values() if t in r["description"]), None)
         def ready(): T.setup({}); self.assertTrue(wait(lambda: not T.busy.locked())); return T.failed
@@ -1378,6 +1379,16 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual((set(self.by_name("_vpn")["content"].split("\n")), by("Internet tramite VPN")["source_not"], x["target"], x["source"], x["interface"], x["pass"]), ({self.TV, PM}, "1", "172.31.77.2", {"network": tag + "_vpn", "not": "1"}, "lan,opt1", "pass"))
             self.assertEqual(by("DNS solo")["ipprotocol"], "inet6"); T.who({"all": True, "free": [self.TV]}); self.assertEqual((self.nat, by("DNS solo")), ({}, None))
             with self.assertRaises(rules.RuleError): T.who({"macs": []})
+            # mai dalla VPN: vince su «Tutta la casa» e su «Solo alcuni», e resta cambiando scelta
+            two = "aa:bb:cc:00:00:50"
+            vpn = lambda: (set(self.by_name("_vpn")["content"].split("\n")), by("Internet tramite VPN")["source_not"])
+            T.never({"free": [self.TV.upper()]}); self.assertEqual(vpn(), ({self.TV, PM}, "1"))
+            T.never({"free": [two]}); self.assertEqual(vpn(), ({two, PM}, "1"))
+            T.who({"macs": [self.TV, two], "free": [two]}); self.assertEqual((vpn(), T.settings()["macs"]), (({self.TV}, "0"), [self.TV]))
+            for b in ({"free": [self.TV]}, {"free": ["aa:aa:aa:aa:aa:aa"]}):  # nessuno in VPN, sconosciuto: rifiutati, nulla cambia
+                with self.assertRaises(rules.RuleError): T.never(b)
+            s.house.change(vpn={**T.settings(), "macs": [self.TV, two]}); s.control.tick(); self.assertEqual(vpn(), ({self.TV}, "0"))
+            T.who({"all": True, "free": [self.TV]})
             # un riavvio di EzyOpn riscrive le stesse regole; un rifiuto di OPNsense riporta alla scelta di prima
             had = dict(self.rules); s.control.vpn_applied = None; s.control.tick(); self.assertEqual(self.rules, had)
             self.refuse = True

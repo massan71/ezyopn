@@ -209,7 +209,7 @@ class Tunnel(threading.Thread):
         """Per la pagina principale."""
         i, v = self.info or {}, self.settings()
         on = bool(v["on"] and v["gateway"] == NAME)
-        return {"on": on, "up": bool(on and i.get("up") and not self.error), "busy": i.get("busy") or "", "country": i.get("country", ""), "ip": i.get("ip", ""), "all": v["all"], "n": len(v["macs"])}
+        return {"on": on, "up": bool(on and i.get("up") and not self.error), "busy": i.get("busy") or "", "country": i.get("country", ""), "ip": i.get("ip", ""), "all": v["all"], "n": len(v["macs"]), "free": len(v["free"])}
 
     def providers(self, q):
         if not self.known or self.known[0] != (self.info or {}).get("version"): self.known = ((self.info or {}).get("version"), self._ask(self.plugin.providers))
@@ -251,10 +251,21 @@ class Tunnel(threading.Thread):
         known = {r["mac"] for r in self.store.rows("SELECT mac FROM devices")}
         x = {k: sorted({str(m).lower() for m in b.get(k, [])}) for k in ("macs", "free")}
         if not set(x["macs"]) | set(x["free"]) <= known: raise RuleError("Uno dei dispositivi non è conosciuto.")
+        x["macs"] = [m for m in x["macs"] if m not in x["free"]]
         v = {**self.settings(), **x, "all": b.get("all") is True, "dns": b.get("dns") is True, "gateway": NAME}
         if v["on"] and not v["all"] and not v["macs"]: raise RuleError("Scegli almeno un dispositivo, oppure spegni la VPN.")
         self.svc.vpn_apply(v)
         self.svc.audit("VPN: " + ("tutta la casa" + (f", {len(v['free'])} eccezioni" if v["free"] else "") if v["all"] else f"{len(v['macs'])} dispositivi scelti"), "app")
+        return {"ok": True}
+
+    def never(self, b):
+        """Dispositivi che non passano mai dalla VPN, qualunque sia la scelta. Escono dalla linea normale, anche se la VPN cade."""
+        free, v = sorted({str(m).lower() for m in b["free"]}), self.settings()
+        if not set(free) <= {r["mac"] for r in self.store.rows("SELECT mac FROM devices")}: raise RuleError("Uno dei dispositivi non è conosciuto.")
+        macs = [m for m in v["macs"] if m not in free]
+        if v["on"] and v["gateway"] == NAME and not v["all"] and not macs: raise RuleError("Così nessuno userebbe la VPN: spegnila, oppure scegli prima un altro dispositivo.")
+        self.svc.vpn_apply({**v, "free": free, "macs": macs})
+        self.svc.audit(f"VPN: {len(free)} dispositivi sempre dalla linea normale" if len(free) != 1 else "VPN: 1 dispositivo sempre dalla linea normale", "app")
         return {"ok": True}
 
     def power(self, b):

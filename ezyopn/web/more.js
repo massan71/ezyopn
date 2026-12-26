@@ -136,13 +136,13 @@ function radios(items, cur, set, label) {
 }
 // Filtra l'elenco senza ridisegnare la pagina, così non si perde il cursore.
 const finder = (id, label, list) => [el("label", { for: id }, label), el("input", { id, type: "search", autocomplete: "off", oninput: e => { const q = e.target.value.trim().toLowerCase(); for (const r of list.children) r.hidden = !r.dataset.t.includes(q); } }), list];
-const vpnDevices = (all, v, f, key) => picks(all.filter(d => !v.outside.includes(d.mac)).map(d => [d.mac, name(d), [d.interface, d.ip].filter(Boolean).join(", ")]), f[key], x => f[key] = x);
+const vpnDevices = (all, v, f, key) => picks(all.filter(d => !v.outside.includes(d.mac) && (key === "free" || !f.free.includes(d.mac))).map(d => [d.mac, name(d), [d.interface, d.ip].filter(Boolean).join(", ")]), f[key], x => f[key] = x);
 const whoText = v => v.all ? (v.free.length ? "Tutti tranne " + v.free.length : "Tutta la casa") : v.macs.length === 1 ? "1 dispositivo" : v.macs.length + " dispositivi";
 
 async function whoCards(v, f) {
   const all = await api("/api/devices"), sw = el("button", { type: "button", role: "switch", class: "switch", "aria-checked": String(f.dns), "aria-label": "DNS nella VPN", onclick: () => { f.dns = !f.dns; show(); } });
-  return [el("div", { class: "card" }, opts([[false, "Solo alcuni"], [true, "Tutta la casa"]], f.all, x => f.all = x), el("div", { class: "mute" }, f.all ? "Passano tutti, anche i dispositivi nuovi, tranne le eccezioni. Lascia fuori telefoni di casa e allarmi: spesso con una VPN non funzionano." : "Passano solo quelli che scegli qui sotto.")),
-    el("h2", {}, f.all ? "Eccezioni" : "Dispositivi"), vpnDevices(all, v, f, f.all ? "free" : "macs"),
+  return [el("div", { class: "card" }, opts([[false, "Solo alcuni"], [true, "Tutta la casa"]], f.all, x => f.all = x), el("div", { class: "mute" }, f.all ? "Passano tutti, anche i dispositivi nuovi, tranne quelli in «Mai dalla VPN». Lascia fuori telefoni di casa e allarmi: spesso con una VPN non funzionano." : "Passano solo quelli che scegli qui sotto.")),
+    el("h2", {}, f.all ? "Mai dalla VPN" : "Dispositivi"), !f.all && f.free.length ? el("div", { class: "mute" }, (f.free.length === 1 ? "1 dispositivo non compare" : f.free.length + " dispositivi non compaiono") + ": non passano mai dalla VPN.") : null, vpnDevices(all, v, f, f.all ? "free" : "macs"),
     el("div", { class: "card" }, el("div", { class: "row1" }, el("div", {}, el("b", {}, "Anche le richieste DNS"), el("div", { class: "mute" }, f.dns ? "I nomi dei siti passano dalla VPN. Per questi dispositivi non valgono i filtri DNS e la pagina Siti visitati." : "I nomi dei siti si chiedono a OPNsense, dalla linea normale: filtri e siti visitati continuano a funzionare.")), sw)),
     el("div", { class: "card pale" }, el("b", {}, "Se la VPN cade"), el("div", {}, "Questi dispositivi restano senza Internet finché non torna. Non passano dalla linea normale, nemmeno con una regola «Consenti»."))];
 }
@@ -152,6 +152,15 @@ async function vpnWho(v) {
   const f = form, say = saying();
   return [back("VPN", "#vpn"), el("h1", {}, "Chi passa dalla VPN"), ...await whoCards(v, f), say,
     act("Salva", "main", async () => { await api("/api/vpn/who", { all: f.all, macs: f.macs, free: f.free, dns: f.dns }); form = null; location.hash = "vpn"; }, say)];
+}
+
+async function vpnNever(v) {
+  if (form?.key !== "vpnnever") form = { key: "vpnnever", free: v.free };
+  const f = form, say = saying(), all = await api("/api/devices");
+  return [back("VPN", "#vpn"), el("h1", {}, "Mai dalla VPN"), el("div", { class: "card" }, "Questi dispositivi escono sempre dalla linea normale, con il tuo indirizzo di casa. Vale anche con «Tutta la casa» e se la VPN cade: loro continuano a navigare.",
+    el("div", { class: "mute" }, "Mettici telefoni di casa, allarmi e TV con abbonamenti che rifiutano le VPN.")), vpnDevices(all, v, f, "free"),
+    el("div", { class: "mute" }, "Salvando, i collegamenti aperti dei dispositivi che cambiano strada si chiudono e ripartono."), say,
+    act("Salva", "main", async () => { await api("/api/vpn/never", { free: f.free }); form = null; location.hash = "vpn"; }, say)];
 }
 
 async function vpnSetup(v) {
@@ -259,7 +268,7 @@ async function vpnModule(v) {
   if (!c) return [title, broken, el("div", { class: "card" }, el("div", { class: "big2" }, el("b", {}, "Scegli chi esce con un altro indirizzo")), el("div", {}, "Un dispositivo, alcuni o tutta la casa passano dalla VPN del tuo abbonamento. Gli altri restano sulla linea normale."), m.busy ? el("div", { class: "mute", role: "status" }, m.busy + "…") : set, el("div", { class: "mute" }, "Servono pochi minuti e le credenziali del tuo provider.")), tech];
   const on = v.own && v.on, power = x => act(x ? "Accendi la VPN" : "Spegni la VPN", x ? "main" : "stop", async () => { if (!x && !confirm("Spegnere la VPN?\n\nI dispositivi tornano su Internet dalla linea normale, con il tuo indirizzo di casa.")) return show(); await api("/api/vpn/power", { on: x }); await show(); }, say);
   const link = (a, b, x, href, fn) => el("a", { class: "row", href, onclick: fn }, el("div", {}, el("b", {}, a), b ? el("small", {}, b) : null), el("div", { class: "num" }, x + " ›")), jump = n => () => { vpnDraft = null; vpnStart = n; };
-  const rows = el("div", { class: "card list" }, link("Provider", TYPES[c.type], c.name, "#vpn/setup", jump(0)), c.provider === "custom" ? null : link("Uscita", c.city || !c.place ? "" : "Qualsiasi città", [c.city, c.place && land(c.place)].filter(Boolean).join(", ") || "Scegli tu", "#vpn/setup", jump(2)), link("Dalla VPN", v.dns ? "Con le richieste DNS" : "Richieste DNS da OPNsense", whoText(v), "#vpn/who", () => { form = null; }), c.provider === "custom" ? null : link("Rotazione", m.next && on ? "Prossimo cambio: " + (m.next * 1000 <= Date.now() ? "tra poco" : when(m.next)) : "", v.every ? everyText(v.every) : "Spenta", "#vpn/turn", () => { form = null; }), link("Credenziali", "Salvate nel modulo", "Sostituisci", "#vpn/setup", jump(1)));
+  const rows = el("div", { class: "card list" }, link("Provider", TYPES[c.type], c.name, "#vpn/setup", jump(0)), c.provider === "custom" ? null : link("Uscita", c.city || !c.place ? "" : "Qualsiasi città", [c.city, c.place && land(c.place)].filter(Boolean).join(", ") || "Scegli tu", "#vpn/setup", jump(2)), link("Dalla VPN", v.dns ? "Con le richieste DNS" : "Richieste DNS da OPNsense", whoText(v), "#vpn/who", () => { form = null; }), link("Mai dalla VPN", "Sempre dalla linea normale", !v.free.length ? "Nessuno" : v.free.length === 1 ? "1 dispositivo" : v.free.length + " dispositivi", "#vpn/never", () => { form = null; }), c.provider === "custom" ? null : link("Rotazione", m.next && on ? "Prossimo cambio: " + (m.next * 1000 <= Date.now() ? "tra poco" : when(m.next)) : "", v.every ? everyText(v.every) : "Spenta", "#vpn/turn", () => { form = null; }), link("Credenziali", "Salvate nel modulo", "Sostituisci", "#vpn/setup", jump(1)));
   if (!on) return [title, broken, el("div", { class: "card" }, el("b", {}, m.busy ? m.busy + "…" : "La VPN è spenta"), el("div", { class: "mute" }, "Tutti escono dalla linea normale."), m.busy ? null : v.all || v.macs.length ? power(true) : el("a", { class: "btn main center", href: "#vpn/who" }, "Scegli chi passa dalla VPN")), m.last_error ? el("div", { class: "warn" }, m.last_error) : null, say, rows, tech];
   const again = el("div", { class: "two" }, act("Cambia server", "", async () => { await api("/api/vpn/another", { ok: true }); await show(); }, say), el("button", { type: "button", onclick: () => show() }, "Ricontrolla"));
   if (m.up && !m.busy) return [title, broken, vpnPlace(m, el("button", { type: "button", role: "switch", class: "switch", "aria-checked": "true", "aria-label": "VPN accesa", onclick: async e => { if (!confirm("Spegnere la VPN?\n\nI dispositivi tornano su Internet dalla linea normale, con il tuo indirizzo di casa.")) return; e.currentTarget.disabled = true; try { await api("/api/vpn/power", { on: false }); await show(); } catch (x) { fail(x, say); } } })), say, rows, again, tech];
@@ -269,13 +278,14 @@ async function vpnModule(v) {
 }
 let vpnStart = 0; // da quale passo ricominciare quando si cambia una cosa sola
 
-// Pagina principale: linea e VPN in una riga ciascuna.
-const homeRow = (href, a, b, x, sub) => el("a", { class: "row", href }, el("div", {}, el("b", {}, a), b ? el("small", {}, b) : null), el("div", { class: "num" }, x + " ›", sub ? el("small", {}, sub) : null));
-function lineRow(h) {
+// Pagina principale: linea e VPN.
+function lineLamp(h) {
   const l = h.line, x = h.speed, t = x.last[0];
-  return homeRow("#line", "Linea Internet", x.running ? "Misuro la velocità…" : t ? `${speed(t.down)} in arrivo, ${speed(t.up)} in invio, misurati ${when(t.ts)}` : "Velocità non ancora misurata", !l ? "Vedi" : l.down ? "Non funziona" : l.ms == null ? "In attesa" : "Funziona", l && !l.down && l.ms != null ? dec(l.ms) + " ms" : "");
+  return lamp("#line", "line", l?.down ? "bad" : l?.ms != null ? "ok" : "off", "Linea Internet", !l ? "Misura spenta" : l.down ? "Non funziona" : l.ms == null ? "In attesa" : "Funziona",
+    [...(x.running ? ["Misuro la velocità…"] : t ? ["↓ " + speed(t.down), "↑ " + speed(t.up)] : ["Velocità non ancora misurata"]), l && !l.down && l.ms != null ? "Ritardo " + dec(l.ms) + " ms" : null, t && !x.running ? "Misurata " + when(t.ts).replace("oggi, ", "alle ") : null]);
 }
-const vpnRow = v => homeRow("#vpn", "VPN", v.on ? (v.all ? "Tutta la casa" : v.n === 1 ? "1 dispositivo" : v.n + " dispositivi") + (v.up && v.country ? ", esce da " + land(v.country) : "") : "Tutti escono dalla linea normale", !v.on ? "Spenta" : v.up ? "Accesa" : v.busy ? "Si collega…" : "Non risponde", v.up ? v.ip : "");
+const vpnLamp = v => lamp("#vpn", "vpn", !v.on ? "off" : v.up ? "ok" : v.busy ? "wait" : "bad", "VPN", !v.on ? "Spenta" : v.up ? "Accesa" : v.busy ? "Si collega…" : "Non risponde",
+  !v.on ? ["Tutti escono dalla linea normale"] : [v.up && v.country ? land(v.country) : null, v.up ? v.ip : null, v.all ? (v.free ? "Tutti tranne " + v.free : "Tutta la casa") : v.n === 1 ? "1 dispositivo" : v.n + " dispositivi", v.up ? null : "Chi la usa è senza Internet"]);
 
 // Tailscale: entrare in casa da fuori. L'accesso si fa sul sito di Tailscale, qui non passa nessuna chiave.
 let tailForm = null;
@@ -673,6 +683,7 @@ Object.assign(pages, {
     const v = await api("/api/vpn"), g = Object.entries(v.gateways), say = saying();
     if (v.module?.ready && arg === "setup") return vpnSetup(v);
     if (v.module?.ready && arg === "who") return vpnWho(v);
+    if (v.module?.ready && arg === "never") return vpnNever(v);
     if (v.module?.ready && arg === "turn") return vpnTurn(v);
     vpnDraft = null; vpnStart = v.module?.ready ? vpnStart : 0;
     if (form?.key !== "vpn") form = { key: "vpn", gateway: v.own ? "" : v.gateway, macs: v.own ? [] : v.macs };

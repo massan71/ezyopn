@@ -515,7 +515,7 @@ class Control:
         if self.plug_mac: safe.add(self.plug_mac)  # il container del plugin deve uscire dalla linea normale, o il tunnel passerebbe da se stesso
         allow = [r["id"] for r in self.store.rows("SELECT id, spec FROM rules WHERE applied=1 ORDER BY id") if json.loads(r["spec"])["action"] == "pass"]
         if v["all"]: return (NAME, sorted(set(v["free"]) & set(w.devices) | safe), True, v["dns"], plug["if"], allow)
-        macs = sorted(set(v["macs"]) & set(w.devices) - safe)
+        macs = sorted(set(v["macs"]) & set(w.devices) - safe - set(v["free"]))  # «Mai dalla VPN» vince sempre
         return (NAME, macs, False, v["dns"], plug["if"], allow) if macs else None
 
     def _vpn(self, w):
