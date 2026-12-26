@@ -1,5 +1,6 @@
 """Stato di ogni parte di EzyOpn: accesa, spenta o ferma, con il motivo e il rimedio. Avvisa se qualcosa resta ferma."""
 import logging, os, shutil, subprocess, threading, time
+from .tunnel import NAME
 
 log = logging.getLogger("health")
 EVERY, PATIENCE, SLOW = 300, 1800, 3600
@@ -47,7 +48,10 @@ class Health(threading.Thread):
             broken = [n for k, n in L.names().items() if (self.store.meta("lists", {}).get(k) or {}).get("error") and (k in L.settings()["on"] or k.startswith("mio"))]
             if broken: add("watchlists", "Elenchi di siti", "warn", "Non aggiornati: " + ", ".join(broken), "", "watch")
             part("geo", "Blocco dei paesi", h["geo"]["on"], c.geo_error, "countries")
-            part("vpn", "Uscita dalla VPN", h["vpn"]["macs"], c.vpn_error, "vpn")
+            v, T = h["vpn"], s.tunnel
+            own = v["gateway"] == NAME
+            part("vpn", "Uscita dalla VPN", v.get("on") if own else v["macs"], c.vpn_error or own and v.get("on") and T and (T.error or T.told and "La VPN non risponde: chi la usa è senza Internet"), "vpn")
+            if T: add("tunnel_plugin", "Modulo VPN", "bad" if T.error or T.failed else "ok" if T.info else "wait", T.error or T.failed or "", "Sul nodo Proxmox controlla che il container ezyopn-gluetun sia acceso" if T.error else "", "vpn")
         # protezione
         p, P = s.protect.settings(), s.protect
         if c:

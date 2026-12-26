@@ -50,7 +50,7 @@ Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsen
 - **Protezione:** blocca indirizzi pericolosi noti, avvisa se un dispositivo fa scansioni e legge gli avvisi di Suricata su malware e falle note.
 - **Regole:** una procedura guidata in cinque passi. Ogni regola parte in prova e si spegne da sola se non la confermi. EzyOpn segnala quelle inutili o in conflitto.
 - **Entrare da fuori con Tailscale:** accendi, colleghi l'account e scegli le reti dall'app, senza aprire porte. Usa il plugin `os-tailscale` di OPNsense ([schermata](docs/vpn.png)).
-- **VPN per dispositivo:** scegli chi esce dalla VPN già configurata in OPNsense.
+- **Uscire da una VPN:** con il plugin facoltativo scegli provider, paese e dispositivi, o tutta la casa, senza lasciare l'app. Se la VPN cade, nessuno esce dalla linea normale. In alternativa usi una VPN già configurata in OPNsense.
 
 **Collegare**
 
@@ -62,7 +62,7 @@ Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsen
 
 Appena installato legge soltanto. Tutto ciò che modifica la rete si attiva a parte. Usa l'API ufficiale e la libreria standard di Python, senza altre dipendenze.
 
-> In uso su un sistema vero con OPNsense 26.7: installazione, app, pausa, regole, traffico, linea, filtri DNS, siti visitati, blocco dei paesi, elenchi di indirizzi pericolosi, Suricata, plugin ntopng, Fingerbank, notifiche, Ettore, Tailscale e collegamento con Claude. Provati per ora solo con un OPNsense simulato: gruppi, modalità, quarantena, VPN per dispositivo, CrowdSec, controllo dei dispositivi con Nuclei, indagini con Claude, copia di sicurezza, Home Assistant e tunnel Cloudflare. Se qualcosa non va, apri una segnalazione.
+> In uso su un sistema vero con OPNsense 26.7: installazione, app, pausa, regole, traffico, linea, filtri DNS, siti visitati, blocco dei paesi, elenchi di indirizzi pericolosi, Suricata, plugin ntopng, Fingerbank, notifiche, Ettore, Tailscale e collegamento con Claude. Provati per ora solo con un OPNsense simulato: gruppi, modalità, quarantena, VPN per dispositivo, plugin VPN (il tunnel è provato con gluetun vero, le regole solo simulate), CrowdSec, controllo dei dispositivi con Nuclei, indagini con Claude, copia di sicurezza, Home Assistant e tunnel Cloudflare. Se qualcosa non va, apri una segnalazione.
 
 EzyOpn è un progetto indipendente, non affiliato a OPNsense o Deciso.
 
@@ -156,9 +156,11 @@ Usano i permessi già dati per le regole, più questi, facoltativi:
 | Permesso per l'utente `ezyopn` | A cosa serve |
 | --- | --- |
 | `Services: Unbound` | Filtri, statistiche DNS e registro dei siti |
-| `Firewall: NAT: Destination NAT` | Vedere le porte inoltrate, in Sicurezza |
+| `Firewall: NAT: Destination NAT` | Vedere le porte inoltrate, in Sicurezza. Con il plugin VPN, mandare nel tunnel anche le richieste DNS |
 | `Services: Intrusion Detection` | Accendere Suricata e leggerne gli avvisi, in Protezione |
 | `Tailscale` (compare dopo aver installato `os-tailscale`) | Gestire Tailscale, in VPN |
+| `System: Gateways` | Il plugin VPN: creare il suo gateway |
+| `Interfaces: Assign network ports` | Il plugin VPN: assegnare la sua scheda. Serve solo per installarlo e per toglierlo, poi conviene levarlo |
 | `Diagnostics: NDP Table` | Contare anche il traffico IPv6 |
 
 OPNsense non ha permessi di sola lettura per queste pagine: ognuno dà anche la possibilità di modificarle. Se ne manca uno, l'app lo dice e il resto funziona.
@@ -194,7 +196,7 @@ Per ripristinare: `pct push 105 copia.bak /root/copia.bak` e poi `pct exec 105 -
 
 **Tailscale.** Installa in OPNsense il plugin della comunità `os-tailscale` e dai all'utente `ezyopn` il permesso `Tailscale`. Poi apri VPN nell'app: accendi, accedi al tuo account con il link e approva le reti su login.tailscale.com. Nessuna chiave passa da EzyOpn. Chi entra si presenta alla rete come OPNsense, quindi le regole per dispositivo di EzyOpn non lo riconoscono: gli accessi si limitano da Tailscale. Quando lo spegni, EzyOpn toglie le reti che ha aggiunto e riporta com'erano le impostazioni che ha cambiato.
 
-**VPN.** Prima crea in OPNsense la VPN, il suo gateway e la regola NAT in uscita. Se il gateway cade, OPNsense usa la linea normale; per evitarlo attiva «Skip rules when gateway is down» in Firewall, Settings, Advanced. Una regola «Consenti» creata nell'app viene prima e fa uscire dalla linea normale.
+**VPN creata a mano.** Con il [plugin](#plugin-vpn) questo passo non serve. Senza, crea prima in OPNsense la VPN, il suo gateway e la regola NAT in uscita. Se il gateway cade, OPNsense usa la linea normale; per evitarlo attiva «Skip rules when gateway is down» in Firewall, Settings, Advanced. Una regola «Consenti» creata nell'app viene prima e fa uscire dalla linea normale.
 
 **Traffico e linea.** Il traffico si calcola ogni 30 secondi dai collegamenti di OPNsense: quelli brevissimi possono sfuggire. La linea si misura con un collegamento a `1.1.1.1` e `8.8.8.8`; si cambiano o si spengono in `[line]`. La prova di velocità parte solo quando la chiedi, usa i server di Cloudflare e può consumare fino a 3 GB.
 
@@ -220,6 +222,23 @@ pct exec 105 -- /usr/local/sbin/ezyopn --enable-nuclei
 [Nuclei](https://github.com/projectdiscovery/nuclei) cerca falle note e, se vuoi, password di fabbrica. Lo lanci tu dalla pagina di un dispositivo: non parte mai da solo. EzyOpn usa circa mille controlli adatti a una casa invece di tutto l'archivio, quindi bastano 200-300 MB di memoria e circa un minuto per ogni pagina web del dispositivo. Restano fuori quelli noti per bloccare gli apparecchi, quelli che inviano segnalazioni a server esterni e la porta 9100, che farebbe stampare le stampanti.
 
 Gira in un processo separato con un utente temporaneo, senza accesso a chiavi e dati di EzyOpn. Il programma si installa solo se corrisponde all'impronta scritta qui nel codice, e valgono solo i controlli firmati dal progetto. Un apparecchio vecchio può comunque bloccarsi: usalo solo su dispositivi tuoi. OPNsense non si controlla da qui. Per toglierlo: `--disable-nuclei`.
+
+### Plugin: VPN
+
+Facoltativo. Fa uscire uno, alcuni o tutti i dispositivi dal tuo abbonamento VPN, con [gluetun](https://github.com/qdm12/gluetun): 23 provider, più i file WireGuard e OpenVPN di qualsiasi altro. Serve OPNsense 26.7 o successivo, come macchina virtuale dello stesso nodo Proxmox di EzyOpn, con le modifiche già attive (`--enable-control`). Nella shell del nodo:
+
+```bash
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins/gluetun.sh)"
+```
+
+Crea un container di servizio (2 core, 512 MB di memoria, 4 GB di disco) e aggiunge a OPNsense una scheda di rete su un bridge riservato. Se OPNsense non la vede subito, va riavviato. Poi dai all'utente `ezyopn` i permessi `Interfaces: Assign network ports` e `System: Gateways`, e continua dall'app, in VPN: un tunnel alla volta, provato prima di accenderlo.
+
+- **Se la VPN cade,** chi la usa resta senza Internet finché non torna o non la spegni. Vale anche per il traffico permesso da una regola «Consenti» creata nell'app.
+- **IPv6:** il tunnel porta solo IPv4. L'IPv6 verso Internet di chi usa la VPN è bloccato.
+- **DNS:** di norma i nomi li risolve OPNsense, dalla linea normale: i filtri funzionano, ma il tuo operatore può vederli. Mandandoli nel tunnel non li vede, ma per quei dispositivi non valgono i filtri DNS e il registro dei siti. Serve il permesso `Firewall: NAT: Destination NAT`. Il DNS cifrato dei browser passa comunque dalla VPN.
+- **Credenziali:** si scrivono nell'app e restano nel container. Non si rileggono e non finiscono in registri, copie di sicurezza, Ettore o Claude.
+
+Per togliere tutto aggiungi in fondo al comando ` -- remove`: prima libera OPNsense, poi elimina il container.
 
 ### Plugin: app usate
 

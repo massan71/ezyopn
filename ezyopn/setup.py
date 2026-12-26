@@ -120,6 +120,7 @@ EXTRA = {"control": '\n[control]\nenabled = false\nwan = "wan"\ntimezone = "Euro
          "ai": '\n[ai]\nenabled = false\nurl = ""\nmodel = ""\n',
          "notify": '\n[notify]\nenabled = false\nurl = "https://ntfy.sh"\ntopic = ""\nprivate = false\nwebhook = ""\napp_url = ""\n',
          "ha": '\n[ha]\nenabled = false\n', "mcp": '\n[mcp]\nenabled = false\n', "fingerbank": '\n[fingerbank]\nenabled = false\n', "claude": '\n[claude]\nenabled = false\nmodel = ""\nlimit = 5\n', "nuclei": '\n[nuclei]\nenabled = false\n', "ntopng": '\n[ntopng]\nenabled = false\nurl = ""\nfingerprint = ""\nmac = ""\n',
+         "gluetun": '\n[gluetun]\nenabled = false\nurl = ""\nfingerprint = ""\nmac = ""\nnic = ""\n',
          "access": '\n[access]\nenabled = false\nport = 8788\nteam = ""\naud = ""\nemails = []\n'}
 
 
@@ -232,6 +233,7 @@ def disable_control(config):
         subprocess.run(["systemctl", "start", "ezyopn"], check=True)
         raise SystemExit(f"Non riuscito: {e}")
     _store(config, text, "control", {"enabled": False})
+    if c.get("gluetun", {}).get("enabled"): print("Il plugin della VPN resta installato ma fermo. Per toglierlo: plugins/gluetun.sh, con -- remove.")
     print("Fatto. In OPNsense puoi rimettere «System: Deny config write» all'utente ezyopn.")
 
 
@@ -500,6 +502,54 @@ def disable_ntopng(config):
     _store(config, text, "ntopng", {"enabled": False})
     Store(c["database"]).write("DELETE FROM apps")
     print("Plugin scollegato e dati sulle app cancellati.")
+
+
+def enable_gluetun(config):
+    """Collega il plugin della VPN: i dati arrivano in JSON dallo script di installazione. OPNsense si prepara poi dall'app."""
+    from .apps import PluginError
+    from .tunnel import Gluetun
+    text, c = _load(config)
+    if sys.stdin.isatty():
+        return print("""
+Il plugin della VPN è facoltativo. Si installa dalla shell del nodo Proxmox, e si collega da solo:
+
+  bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins/gluetun.sh)"
+""")
+    if not c.get("control", {}).get("enabled"): raise SystemExit("Attiva prima le modifiche: ezyopn --enable-control")
+    try:
+        x = json.load(sys.stdin)
+        set_secrets("", {"K": x["token"]})
+        nic = x["transit"]["mac"].lower()
+        if not re.fullmatch(r"([0-9a-f]{2}:){5}[0-9a-f]{2}", nic): raise ValueError("scheda di OPNsense non valida")
+        Gluetun(x, x["token"]).status()
+    except (PluginError, ValueError, KeyError, TypeError) as e: raise SystemExit(f"Il plugin non è utilizzabile: {e}")
+    _store(config, text, "gluetun", {"enabled": True, "url": x["url"], "fingerprint": x["fingerprint"], "mac": x["mac"], "nic": nic}, {"EZYOPN_GLUETUN_TOKEN": x["token"]})
+    print("Plugin collegato a EzyOpn.")
+
+
+def disable_gluetun(config):
+    """Libera la scheda in OPNsense, poi scollega. Se OPNsense non risponde non cambia nulla: lo script di rimozione si ferma."""
+    from .control import Control
+    from .household import VPN
+    from .store import Store
+    from .tunnel import NAME, help_for, unlink
+    text, c = _load(config)
+    if not c.get("gluetun", {}).get("enabled"): return print("Il plugin non è collegato.")
+    subprocess.run(["systemctl", "stop", "ezyopn"], check=True)
+    p = c["opnsense"]
+    try:
+        store = Store(c["database"])
+        s = store.meta("settings", {})
+        fw = Opnsense(p["url"], os.environ["EZYOPN_API_KEY"], os.environ["EZYOPN_API_SECRET"], ca_file=p.get("ca_file", ""), fingerprint=p.get("fingerprint", ""))
+        if s.get("vpn", {}).get("gateway") == NAME:
+            Control(c["control"], fw, store, None, None)._vpn_off()
+            store.set_meta("settings", {**s, "vpn": VPN})
+        if store.meta("vpn_plug"): unlink(fw, store)
+    except OpnError as e:
+        subprocess.run(["systemctl", "start", "ezyopn"], check=True)
+        raise SystemExit(f"Non riuscito: {help_for(e)}")
+    _store(config, text, "gluetun", {"enabled": False})
+    print("Plugin scollegato: regole, gateway e scheda tolti da OPNsense.")
 
 
 def enable_ha(config):

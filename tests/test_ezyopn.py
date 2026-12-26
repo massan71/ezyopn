@@ -1,8 +1,8 @@
-import base64, hashlib, http.client, io, json, os, re, shutil, socket, sqlite3, ssl, subprocess, sys, tarfile, tempfile, threading, time, unittest, zoneinfo, urllib.error, urllib.request, unittest.mock
+import base64, hashlib, http.client, io, json, os, re, shutil, socket, sqlite3, ssl, subprocess, sys, tarfile, tempfile, threading, time, tomllib, unittest, zoneinfo, urllib.error, urllib.request, unittest.mock
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from datetime import datetime
-from ezyopn import apps, auth, backup, control, detective, dhcp, dns, fingerbank, doctor, ettore, habits, household, line, lookout, mcp, notify, protect, rules, scanner, setup, signs, sites, speed, update, events, filterlog, inventory, traffic, watch
+from ezyopn import apps, auth, backup, control, detective, dhcp, dns, fingerbank, doctor, ettore, habits, household, line, lookout, mcp, notify, protect, rules, scanner, setup, signs, sites, speed, tunnel, update, events, filterlog, inventory, traffic, watch
 from ezyopn.__main__ import Service
 from ezyopn.store import Store
 from ezyopn.opnsense import Opnsense, OpnError
@@ -100,6 +100,7 @@ class EndToEnd(unittest.TestCase):
         self.posts, self.aliases, self.rules, self.refuse, self.deny = [], {}, {}, False, False
         self.dnsbl, self.states, self.stats, self.forbid, self.forwards, self.incoming, self.geo, self.pending = {}, [], {}, (), [], [], 1000, "Click to check for updates."
 
+        self.nics, self.ports, self.gws, self.nat, self.todo = {"wan": {"if": "vtnet0", "descr": "WAN"}, "lan": {"if": "vtnet1", "descr": "LAN"}, "opt1": {"if": "vlan01", "descr": "IoT"}}, {"vtnet0": "vtnet0 (bc:24:11:00:00:01)", "vtnet1": "vtnet1 (bc:24:11:00:00:02)", "vlan01": "vlan01 iot"}, {}, {}, {}
         self.slow, self.fetch, self.queries, self.clients, self.dnson, self.crowd = 0, [], [], {}, "1", False
         self.hours, self.totals = [], {"total": 0, "top": [], "top_blocked": [], "blocked": {"total": 0}}  # vuoti, come li scrive PHP
         self.ids, self.sets, self.alerts = {"enabled": "0", "mode": "netmap", "interfaces": "wan"}, {f: "0" for f in protect.RULESETS + ["emerging-games.rules"]}, []
@@ -114,23 +115,45 @@ class EndToEnd(unittest.TestCase):
             def do_GET(s):
                 me.seen.append((s.command, s.headers.get("Authorization")))
                 if any(x in s.path for x in me.forbid): s.send_response(403); s.send_header("Content-Length", "2"); s.end_headers(); s.wfile.write(b"{}"); return
+                if "interfaces/assignment" in s.path or "routing/" in s.path:
+                    x = {"interface": {"if": {k: {"value": v, "selected": 0} for k, v in me.ports.items()}}} if s.path.endswith("get_item") else {"status": "pending" if me.todo else "ok"} if s.path.endswith("pending") else {"rows": [{**n, "uuid": k, "identifier": k, "pending_action": me.todo.get(k, "")} for k, n in me.nics.items() if me.todo.get(k) != "delete"]}
+                    raw = json.dumps(x).encode(); s.send_response(200); s.send_header("Content-Length", str(len(raw))); s.end_headers(); s.wfile.write(raw); return
                 if "/api/tailscale/" in s.path:
                     code = 404 if me.tail is None else 200; raw = json.dumps({"errorMessage": "Endpoint not found"} if code == 404 else {"settings": {**me.tail, "subnets": {"subnet4": me.tailnets or []}}} if "settings" in s.path else me.tailstate).encode()
                     s.send_response(code); s.send_header("Content-Length", str(len(raw))); s.end_headers(); s.wfile.write(raw); return
                 if "core/backup" in s.path: raw = b'<?xml version="1.0"?>\n<opnsense><system/>SEGRETO-FW</opnsense>'; s.send_response(200); s.send_header("Content-Length", str(len(raw))); s.end_headers(); s.wfile.write(raw); return
                 data = {"enabled": me.dnson} if "overview/is_enabled" in s.path else {"rows": me.queries[:1000], "total": len(me.queries)} if "search_queries" in s.path else me.hours if s.path.endswith("rolling/24") else me.totals if "overview/totals" in s.path else {"status": "ok", "data": {"total": {"recursion": {"time": {"avg": "0.0321", "median": "0.01"}}}}} if "unbound/diagnostics" in s.path else {"1790000000": me.clients, "1790000600": me.clients} if "overview/rolling" in s.path else ({"uuid": "x"} if me.crowd else []) if "get_alias_u_u" in s.path else [{"mac": "aa:00:00:00:00:51", "ip": "2a00:1:2:3::51", "intf": "igb1", "intf_description": "LAN"}] if "get_ndp" in s.path else \
                     {"name": "fw", "versions": ["OPNsense 26.7.1-amd64"], "updates": me.pending} if "system_information" in s.path else {"status": "ok", "stats": me.stats} if "rule_stats" in s.path else \
-                    {"rule": {"gateway": {"": {"value": "none", "selected": 1}, "WAN_GW": {"value": "WAN_GW - 198.51.100.1", "selected": 0}, "VPN_GW": {"value": "VPN_GW - 10.9.0.1", "selected": 0}}}} if s.path.endswith("filter/get_rule") else \
+                    {"rule": {"gateway": {"": {"value": "none", "selected": 1}, "WAN_GW": {"value": "WAN_GW - 198.51.100.1", "selected": 0}, "VPN_GW": {"value": "VPN_GW - 10.9.0.1", "selected": 0}, **{g["name"]: {"value": g["name"], "selected": 0} for g in me.gws.values()}}}} if s.path.endswith("filter/get_rule") else \
                     {"alias": {"geoip": {"url": "https://x/?license_key=SEGRETA", "usages": 0, "address_count": me.geo, "timestamp": "2026-12-22T10:00:00"}}} if "get_geo" in s.path else {"ids": {"general": {"enabled": me.ids["enabled"], "mode": {k: {"value": k, "selected": int(k == me.ids["mode"])} for k in ("pcap", "netmap", "divert")}, "interfaces": {k: {"value": k, "selected": int(k in me.ids["interfaces"].split(","))} for k in ("wan", "lan", "opt1")}}}} if "ids/settings/get" in s.path else \
                     {"rows": [{"filename": k, "enabled": v} for k, v in me.sets.items()]} if "list_rulesets" in s.path else {"status": "running" if me.ids["enabled"] == "1" and me.slow <= 0 else "stopped", "left": setattr(me, "slow", me.slow - 1)} if "ids/service" in s.path else \
-                    {"rows": [{**a, "current_items": "1200"} for a in me.aliases.values()]} if "alias/search_item" in s.path else {"rows": []} if "search_dnsbl" in s.path else {"rows": me.forwards} if "d_nat" in s.path else {"rows": me.incoming} if "interface=wan" in s.path else {"interfaces": {"items": [{"value": "wan", "label": "WAN"}, {"value": "lan", "label": "LAN"}, {"value": "opt1", "label": "IoT"}]}} if "interface_list" in s.path else \
+                    {"rows": [{**a, "current_items": "1200"} for a in me.aliases.values()]} if "alias/search_item" in s.path else {"rows": []} if "search_dnsbl" in s.path else {"rows": me.forwards} if "d_nat" in s.path else {"rows": me.incoming} if "interface=wan" in s.path else {"interfaces": {"items": [{"value": "wan", "label": "WAN"}, {"value": "lan", "label": "LAN"}, {"value": "opt1", "label": "IoT"}, *({"value": k, "label": n["descr"]} for k, n in me.nics.items() if k not in ("wan", "lan", "opt1") and not me.todo.get(k))]}} if "interface_list" in s.path else \
                     {"rows": [{"uuid": k} for k in me.rules]} if "search_rule" in s.path else {"rows": LEASES} if "leases" in s.path else me.arp if "get_arp" in s.path else {"uptime": "1 giorno", "memory": {"total": "100", "used": 40}}
                 b = json.dumps(data).encode()
                 s.send_response(200); s.send_header("Content-Length", str(len(b))); s.end_headers(); s.wfile.write(b)
             def do_POST(s):
                 b = json.loads(s.rfile.read(int(s.headers["Content-Length"]))); p = s.path.split("/"); me.posts.append((s.path, b)); out = {"status": "OK"}
                 if me.deny or any(x in s.path for x in me.forbid): s.send_response(403); s.send_header("Content-Length", "2"); s.end_headers(); s.wfile.write(b"{}"); return
-                if p[-2] in ("set_item", "set_rule") and not re.fullmatch("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", p[-1]): out = {"result": "failed"}  # come Type::isUUID
+                if "assignment" in p:  # come AssignmentController: le modifiche valgono solo dopo reconfigure
+                    if p[-1] == "add_item":
+                        x, k = b["interface"], "opt2"
+                        bad = x["if"] not in me.ports or x["if"] in {n["if"] for n in me.nics.values()} or not re.fullmatch("[a-zA-Z_0-9]+", x["descr"]) or "/" not in x["ipaddr"]
+                        out = {"result": "failed", "validations": {"interface.if": "no"}} if bad else {"result": "saved", "uuid": k}
+                        if not bad: me.nics[k] = x; me.todo[k] = "update"
+                    elif "del_item" in p: out = {"result": "deleted" if p[-1] in me.nics else "not found"}; me.todo[p[-1]] = "delete"
+                    else:
+                        for k in [k for k, v in me.todo.items() if v == "delete"]: me.nics.pop(k)
+                        me.todo.clear(); out = {"status": "ok"}
+                elif "routing" in p:
+                    if "set_gateway" in p:
+                        g = b["gateway_item"]; ok = UUID.fullmatch(p[-1]) and g["interface"] in me.nics and not me.todo and re.fullmatch(r"[a-zA-Z0-9_-]{1,32}", g["name"]); out = {"result": "saved" if ok else "failed"}
+                        if ok: me.gws[p[-1]] = g
+                    elif "del_gateway" in p: out = {"result": "deleted" if me.gws.pop(p[-1], None) else "failed"}
+                    else: out = {"status": "ok"}
+                elif "d_nat" in p:
+                    if "set_rule" in p: me.nat[p[-1]] = b["rule"]; out = {"result": "saved" if b["rule"]["source"]["network"] in {a["name"] for a in me.aliases.values()} else "failed"}
+                    elif "del_rule" in p: out = {"result": "deleted" if me.nat.pop(p[-1], None) else "not found"}
+                elif p[-2] in ("set_item", "set_rule") and not re.fullmatch("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", p[-1]): out = {"result": "failed"}  # come Type::isUUID
                 elif "/api/ids/" in s.path: out = ids(p, b)
                 elif p[-1] == "set" and "tailscale" in p: me.tail.update(b["settings"]); out = {"result": "saved"}
                 elif "set_subnet" in p: me.tailnets[p[-1]] = b["subnet4"]; out = {"result": "saved"}
@@ -142,13 +165,15 @@ class EndToEnd(unittest.TestCase):
                 elif "set_rule" in p:
                     names = {a["name"] for a in me.aliases.values()} | {"any", "lan", "opt1"}
                     bad = [b["rule"][k] for k in ("source_net", "destination_net") if b["rule"][k] not in names]
-                    if bad or me.refuse or b["rule"].get("gateway", "VPN_GW") not in ("VPN_GW", "WAN_GW") or len(b["rule"]["description"].encode()) > 255 or not 1 <= int(b["rule"]["sequence"]) <= 999999: out = {"result": "failed", "validations": {"rule.source_net": f"sconosciuto {bad}"}}
+                    if bad or me.refuse or b["rule"].get("gateway", "VPN_GW") not in ("VPN_GW", "WAN_GW", *(g["name"] for g in me.gws.values())) or len(b["rule"]["description"].encode()) > 255 or not 1 <= int(b["rule"]["sequence"]) <= 999999: out = {"result": "failed", "validations": {"rule.source_net": f"sconosciuto {bad}"}}
                     else: me.rules[p[-1]] = b["rule"]; out = {"result": "saved"}
                 elif "toggle_rule" in p:
                     if p[-2] in me.rules: me.rules[p[-2]]["enabled"] = p[-1]; out = {"result": "Enabled" if p[-1] == "1" else "Disabled"}
                     else: out = {"result": "failed"}
                 elif "del_rule" in p: out = {"result": "deleted" if me.rules.pop(p[-1], None) else "not found"}
-                elif "del_item" in p: out = {"result": "deleted" if me.aliases.pop(p[-1], None) else "not found"}
+                elif "del_item" in p:  # un elenco usato da una regola non si elimina
+                    n = me.aliases.get(p[-1], {}).get("name"); used = n and (any(n in (r["source_net"], r["destination_net"], r.get("destination_port")) for r in me.rules.values()) or any(r["source"]["network"] == n for r in me.nat.values()))
+                    out = {"result": "failed"} if used else {"result": "deleted" if me.aliases.pop(p[-1], None) else "not found"}
                 elif p[-1] == "reconfigure": out = {"status": "ok"}
                 elif "set_dnsbl" in p:  # come Unbound.xml e Unbound.php
                     x = b["blocklist"]; codes = {"ag", "oisd0", "oisd1", "oisd2", *(f"hgz{i:03}" for i in range(1, 23))}; nets = [n for n in x["source_nets"].split(",") if n]
@@ -1295,6 +1320,153 @@ class EndToEnd(unittest.TestCase):
     def test_wrong_certificate(self):
         with self.assertRaises(OpnError): Opnsense(f"https://127.0.0.1:{self.pf.server_port}", KEY, SECRET, fingerprint="0" * 64).arp()
         self.assertEqual(self.seen, [])  # la chiave non e' mai partita
+
+
+    def test_tunnel(self):
+        """Modulo VPN dall'inizio alla fine, con l'agente vero e gluetun simulato."""
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("gluetun_agent", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "plugins", "gluetun-agent.py")); G = importlib.util.module_from_spec(spec); spec.loader.exec_module(G)
+        d = self.d + "/plug"; os.makedirs(d); G.HERE, G.LOG, run, up = d, d + "/log", [], [True]
+        for a, b in ((self.cert, "cert.pem"), (self.pk, "key.pem")): shutil.copy(a, d + "/" + b)
+        with open(d + "/token", "w") as f: f.write("g" * 32)
+        G.servers = lambda: {"nordvpn": {"wireguard": {("Italy", "", "Milan"), ("Switzerland", "", "Zurich")}}}; G.installed = lambda: G.TAG
+        G.running, G.healthy, G.wait_up = lambda: bool(run), lambda: bool(run) and up[0], lambda: up[0]; G.public = lambda: {"public_ip": "203.0.113.24", "country": "Switzerland", "city": "Zurich"}
+        G.service = lambda a: run.__setitem__(slice(None), [1] if a in ("start", "restart") else [] if a == "stop" else run)
+        srv = G.server(("127.0.0.1", 0), d); threading.Thread(target=srv.serve_forever, daemon=True).start(); os.environ["EZYOPN_GLUETUN_TOKEN"] = "g" * 32
+        PM, NIC, NEW = "bc:24:11:00:00:aa", "bc:24:11:00:00:09", tunnel.NAME
+        self.arp.append(arp("192.168.1.61", PM))
+        s, th = self.controlled(gluetun={"enabled": True, "url": f"https://127.0.0.1:{srv.server_port}", "fingerprint": self.fp, "mac": PM, "nic": NIC.upper()})
+        T, by = s.tunnel, lambda t: next((r for r in self.rules.values() if t in r["description"]), None)
+        def ready(): T.setup({}); self.assertTrue(wait(lambda: not T.busy.locked())); return T.failed
+        def settled(): self.assertTrue(wait(lambda: not G.work.locked())); T.poll()
+        try:
+            self.assertTrue(wait(lambda: T.info)); v = s.vpn(None); self.assertEqual((v["module"]["ready"], v["own"], NEW in v["gateways"], v["outside"]), (False, False, False, [PM]))
+            for f in (lambda: T.attempt({}), lambda: T.power({"on": True})): self.assertRaises(rules.RuleError, f)
+            # OPNsense: scheda non ancora vista, modifiche in sospeso, permesso mancante; poi tutto bene
+            self.assertIn("riavvialo", ready()); self.ports["vtnet2"] = f"vtnet2 ({NIC})"
+            self.todo["opt1"] = "update"; self.assertIn("a metà", ready()); self.assertNotIn("opt2", self.nics); self.todo.clear()
+            self.forbid = ("assignment",); self.assertIn("«Interfaces: Assign network ports»", ready()); self.forbid = ("routing",); self.assertIn("«System: Gateways»", ready()); self.forbid = ()
+            self.assertIsNone(ready()); self.assertIsNone(ready()); g, = self.gws.values()  # si puo' ripetere: un gateway solo
+            self.assertEqual((self.nics["opt2"]["ipaddr"], self.nics["opt2"]["if"], g["interface"], g["gateway"], g["force_down"], g["defaultgw"], g["monitor_disable"]), ("172.31.77.1/30", "vtnet2", "opt2", "172.31.77.2", "1", "0", "1"))
+            self.assertNotIn("opt2", s.control.nets())
+            # provider e credenziali: arrivano al modulo e non restano da nessuna parte
+            self.assertEqual([p["id"] for p in T.providers({})], ["custom", "nordvpn"]); self.assertEqual(T.places({"provider": "nordvpn", "type": "wireguard"})["places"], {"Italy": ["Milan"], "Switzerland": ["Zurich"]})
+            key = base64.b64encode(b"q" * 32).decode(); good = {"provider": "nordvpn", "type": "wireguard", "place": "Switzerland", "secrets": {"private_key": key}}
+            with self.assertRaisesRegex(rules.RuleError, "non è una chiave"): T.attempt({**good, "secrets": {"private_key": "corta"}})
+            T.attempt(good); settled(); self.assertEqual((s.vpn(None)["module"]["config"]["name"], s.vpn(None)["module"]["up"]), ("NordVPN", True))
+            self.assertNotIn(key, json.dumps([s.vpn(None), s.store.rows("SELECT * FROM audit"), s.store.rows("SELECT * FROM meta")]))
+            # finche' non si accende, nessuna regola
+            with self.assertRaises(rules.RuleError): T.power({"on": True})
+            T.who({"macs": [self.TV]}); self.assertEqual((len(self.rules), self.nat), (2, {}))
+            n = s.control.add({"action": "pass", "who": {"type": "devices", "macs": [self.TV]}, "what": {"type": "internet"}, "ports": "443"})["id"]
+            T.power({"on": True}); tag = s.control.tag
+            r = {k: by(t) for k, t in (("out", "esce solo"), ("tag", "contrassegna"), ("twin", f"regola {n}, tramite"), ("go", "Internet tramite VPN"), ("stop", "fuori dalla VPN"))}; plain = next(x for x in self.rules.values() if x["description"].startswith("EzyOpn: Consenti"))
+            seq = {k: int(x["sequence"]) for k, x in {**r, "plain": plain}.items()}; self.assertTrue(seq["out"] < seq["tag"] < seq["twin"] < seq["plain"] < seq["go"] < seq["stop"], seq)
+            self.assertEqual((r["out"]["action"], r["out"]["direction"], r["out"]["interface"], r["out"]["interfacenot"], r["out"]["tagged"]), ("block", "out", "opt2", "1", tag + "_via"))
+            self.assertEqual((r["tag"]["quick"], r["tag"]["tag"], r["tag"]["destination_not"], r["twin"]["tagged"], r["twin"]["gateway"], r["twin"]["destination_port"], r["go"]["gateway"], self.by_name("_vpn")["content"]), ("0", tag + "_via", "1", tag + "_via", NEW, plain["destination_port"], NEW, self.TV))
+            s.control.delete(n); self.assertEqual((by(f"regola {n}, tramite"), by("Consenti")), (None, None))  # gli elenchi in uso non si eliminano: prima va tolta la copia
+            # tutta la casa: l'elenco diventa quello delle eccezioni, e il modulo e' sempre fuori
+            T.who({"all": True, "free": [self.TV], "dns": True}); x, = self.nat.values()
+            self.assertEqual((set(self.by_name("_vpn")["content"].split("\n")), by("Internet tramite VPN")["source_not"], x["target"], x["source"], x["interface"], x["pass"]), ({self.TV, PM}, "1", "172.31.77.2", {"network": tag + "_vpn", "not": "1"}, "lan,opt1", "pass"))
+            self.assertEqual(by("DNS solo")["ipprotocol"], "inet6"); T.who({"all": True, "free": [self.TV]}); self.assertEqual((self.nat, by("DNS solo")), ({}, None))
+            with self.assertRaises(rules.RuleError): T.who({"macs": []})
+            # un riavvio di EzyOpn riscrive le stesse regole; un rifiuto di OPNsense riporta alla scelta di prima
+            had = dict(self.rules); s.control.vpn_applied = None; s.control.tick(); self.assertEqual(self.rules, had)
+            self.refuse = True
+            with self.assertRaises(OpnError): T.who({"macs": [self.TV]})
+            self.assertTrue(s.house.settings()["vpn"]["all"]); self.refuse = False; s.control.tick()
+            # VPN caduta: un avviso solo, regole ancora li'
+            up[0] = False; now = time.time()
+            for t in (0, 60, 200, 400): T.poll(now + t)
+            al = [a for a in s.alarms(None) if a["kind"] == "vpn"]; self.assertEqual((len(al), "senza Internet" in al[0]["message"], bool(by("fuori dalla VPN"))), (1, True, True)); self.assertEqual({x["key"]: x["state"] for x in s.health.check()}["vpn"], "bad")
+            # prova fallita: torna la configurazione di prima
+            T.attempt({**good, "place": "Italy"}); settled(); self.assertEqual((T.info["config"]["place"], bool(T.info["error"])), ("Switzerland", True)); up[0] = True
+            T.power({"on": False}); settled(); self.assertEqual((len(self.rules), self.by_name("_vpn"), T.info["on"]), (2, None, False))
+            # il gateway del modulo non si sceglie dalla strada manuale
+            with self.assertRaises(rules.RuleError): s.vpn_save({"gateway": NEW, "macs": [self.TV]})
+            T.power({"on": True}); s.control.remove_all(); self.assertEqual((self.rules, self.aliases), ({}, {}))
+            self.forbid = ("assignment",); self.assertRaises(OpnError, tunnel.unlink, s.fw, s.store); self.forbid = (); self.assertIn("opt2", self.nics)
+            # i comandi dello script: collega solo un modulo che risponde, e scollega solo dopo aver liberato OPNsense
+            cfg, x = self.d + "/c.toml", {"url": f"https://127.0.0.1:{srv.server_port}", "fingerprint": self.fp, "mac": PM, "token": "g" * 32, "transit": {"opnsense": "172.31.77.1", "gateway": "172.31.77.2", "mac": NIC.upper()}}
+            base = f'database = "{self.d}/e.db"\n[opnsense]\nurl = "https://127.0.0.1:{self.pf.server_port}"\nfingerprint = "{self.fp}"\n[control]\nenabled = %s\nwan = "wan"\n'
+            env = {"EZYOPN_API_KEY": KEY, "EZYOPN_API_SECRET": SECRET}
+            def cli(f, body="", on="true", fresh=True):
+                if fresh:
+                    with open(cfg, "w") as o: o.write(base % on)
+                    with open(self.d + "/secrets.env", "w") as o: o.write("A='" + "x" * 20 + "'\n")
+                with unittest.mock.patch("ezyopn.setup.subprocess.run") as run, unittest.mock.patch.dict(os.environ, env), unittest.mock.patch("sys.stdin", io.StringIO(body)), unittest.mock.patch("sys.stdout", io.StringIO()): f(cfg)
+                with open(cfg) as o: return tomllib.loads(o.read())
+            for body, on in ((json.dumps(x), "false"), ("{", "true"), (json.dumps({**x, "token": "z" * 32}), "true"), (json.dumps({**x, "transit": {"mac": "x"}}), "true")):
+                with self.assertRaises(SystemExit): cli(setup.enable_gluetun, body, on)
+            c = cli(setup.enable_gluetun, json.dumps(x)); self.assertEqual((c["gluetun"]["enabled"], c["gluetun"]["nic"], c["gluetun"]["mac"]), (True, NIC, PM)); self.assertNotIn("g" * 32, open(cfg).read()); self.assertIn("g" * 32, open(self.d + "/secrets.env").read())
+            self.forbid = ("assignment",); self.assertRaises(SystemExit, cli, setup.disable_gluetun, "", "true", False); self.assertTrue(tomllib.loads(open(cfg).read())["gluetun"]["enabled"]); self.forbid = ()
+            self.assertFalse(cli(setup.disable_gluetun, fresh=False)["gluetun"]["enabled"]); self.assertEqual((self.gws, "opt2" in self.nics), ({}, False))
+            tunnel.unlink(s.fw, s.store); self.assertEqual((self.gws, "opt2" in self.nics, self.todo, s.store.meta("vpn_plug")), ({}, False, {}, None)); tunnel.unlink(s.fw, s.store)
+        finally:
+            s.stop.set(); th.join(20); srv.shutdown(); srv.server_close()
+
+
+class Gluetun(unittest.TestCase):
+    """L'agente del plugin VPN, senza rete: le prove con tunnel veri si fanno a parte."""
+    def setUp(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("gluetun_agent", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "plugins", "gluetun-agent.py")); self.G = G = importlib.util.module_from_spec(spec); spec.loader.exec_module(G)
+        self.d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, self.d); G.HERE, G.LOG, self.on = self.d, self.d + "/log", []
+        rows = {"nordvpn": {"wireguard": {("Italy", "Europe", "Milan"), ("Italy", "Europe", "Rome"), ("Spain", "Europe", "Madrid")}, "openvpn": {("Italy", "", "Milan"), ("Spain", "", "Madrid")}}, "mullvad": {"wireguard": {("Italy", "", "Milan")}, "openvpn": {("Italy", "", "Milan")}},
+                "vyprvpn": {"openvpn": {("", "Italy", ""), ("", "Spain", "")}}, "privado": {"openvpn": {("Hong Kong, SAR China", "", "Hong Kong"), ("Italy", "", "Milan")}}}
+        G.servers = lambda: rows
+        def service(a): self.on[:] = [1] if a in ("start", "restart") else [] if a == "stop" else self.on
+        G.service, G.running = service, lambda: bool(self.on)
+        self.key = base64.b64encode(b"k" * 32).decode()
+
+    def test_check(self):
+        G, nord = self.G, lambda **k: {"provider": "nordvpn", "type": "wireguard", "secrets": {"private_key": self.key}, **k}
+        cfg, keys = G.check(nord(place="Italy", city="Rome")); self.assertEqual((cfg["env"], keys, cfg["saved"]), ({"SERVER_COUNTRIES": "Italy", "SERVER_CITIES": "Rome"}, {"private_key": self.key}, ["private_key"])); self.assertNotIn(self.key, json.dumps(cfg))
+        for bad in (nord(place="Italy\nX=1"), nord(place="Spain", city="Rome"), nord(type="altro"), nord(provider="../x"), nord(secrets={"private_key": "A" * 64}), nord(secrets={"private_key": "abc"}), nord(secrets={}), nord(secrets=[])): self.assertRaises(ValueError, G.check, bad)
+        with self.assertRaisesRegex(ValueError, "token"): G.check(nord(secrets={"private_key": "A" * 64}))
+        self.assertEqual((G.types("mullvad"), G.places("vyprvpn", "openvpn")["level"], list(G.places("privado", "openvpn")["places"])), (["wireguard"], "region", ["Italy"]))  # Mullvad non ha piu' OpenVPN; la virgola confonderebbe gluetun
+
+    def test_custom(self):
+        G, body = self.G, f"[Interface]\nPrivateKey = {self.key}\nAddress = 10.0.0.2/32, fd00::2/128\n[Peer]\nPublicKey = {self.key}\nEndpoint = 203.0.113.9:51820\n"
+        go = lambda f, **k: G.check({"provider": "custom", "name": "Casa", "secrets": {"file": f, **k}})
+        cfg, keys = go(body); self.assertEqual((cfg["type"], keys["addresses"], cfg["env"]["WIREGUARD_ENDPOINT_IP"], cfg["env"]["WIREGUARD_ENDPOINT_PORT"]), ("wireguard", "10.0.0.2/32", "203.0.113.9", "51820"))
+        ov = "client\nremote 203.0.113.9 1194\nremote 203.0.113.10 1194\nauth-user-pass file.txt\n<ca>\nup finto\n</ca>\n"
+        cfg, keys = go(ov, user="u", password="p"); self.assertEqual((cfg["type"], keys["ovpn"].count("remote "), "file.txt" in keys["ovpn"]), ("openvpn", 1, False))
+        for bad in (body + "[Peer]\n", body.replace("Endpoint", "#"), "ciao", ov + "up /bin/sh\n", ov + "--plugin x.so\n", ov + "script-security 2\n", ov.replace("<ca>", "ca f.pem\n<ca>"), ov.replace("</ca>", "")): self.assertRaises(ValueError, go, bad, user="u", password="p")
+        self.assertRaises(ValueError, go, ov)
+
+    def test_attempt(self):
+        G, up = self.G, [False]; G.wait_up = lambda: up[0]
+        with unittest.mock.patch.object(G, "TUN", "lo"), unittest.mock.patch.object(G, "local", lambda *a: (200, b"")):  # gluetun dice ancora di si', ma dal tunnel non arriva piu' nulla
+            for n, want in ((0, True), (2, True), (3, False)): G.missed[0] = n; self.assertEqual(G.healthy(), want)
+            G.missed[0] = 0
+        one = lambda c="v": G.check({"provider": "nordvpn", "type": "openvpn", "place": "Italy", "secrets": {"user": "max", "password": c * 9}})
+        with open(G.LOG, "w") as f: f.write("ERROR AUTH_FAILED vvvvvvvvv\n")
+        with self.assertRaisesRegex(ValueError, "utente e password"): G.attempt(*one())
+        self.assertEqual((G.conf(), self.on, os.listdir(self.d)), (None, [], ["log"])); self.assertNotIn("vvvv", G.state["detail"])
+        up[0] = True; G.attempt(*one()); self.assertEqual((G.conf()["provider"], self.on), ("nordvpn", [1])); self.assertEqual(os.stat(self.d + "/vpn/secrets/openvpn_password").st_mode & 0o777, 0o600)
+        up[0] = False
+        with self.assertRaises(ValueError): G.attempt(*one("z"))
+        with open(self.d + "/vpn/secrets/openvpn_password") as f: self.assertEqual((f.read(), self.on, sorted(os.listdir(self.d))), ("v" * 9, [1], ["log", "vpn"]))  # torna quella di prima, accesa
+        cfg, keys = G.check({"provider": "nordvpn", "type": "openvpn", "place": "Italy"}); self.assertEqual(keys["password"], "v" * 9)  # le credenziali non inviate restano
+        self.assertRaises(ValueError, G.check, {"provider": "nordvpn", "type": "wireguard"})
+        self.assertNotIn("v" * 9, json.dumps(G.status()) if not setattr(G, "installed", lambda: G.TAG) else "")
+
+    def test_unpack(self):
+        G = self.G
+        def layer(*items):
+            p = self.d + "/l.tar"
+            with tarfile.open(p, "w") as t:
+                for n, v in items:
+                    i = tarfile.TarInfo(n)
+                    if v is None: i.type = tarfile.DIRTYPE; t.addfile(i)
+                    elif v[:1] == "@": i.type, i.linkname = tarfile.SYMTYPE, v[1:]; t.addfile(i)
+                    else: i.size = len(v); t.addfile(i, io.BytesIO(v.encode()))
+            return p
+        r = self.d + "/r"; os.makedirs(r); G.unpack(layer(("a", None), ("a/x", "1"), ("a/y", "2"), ("fuori", "@/etc")), r); G.unpack(layer(("a/.wh.x", ""), ("a/z", "3")), r); self.assertEqual(sorted(os.listdir(r + "/a")), ["y", "z"])
+        for bad in ("../sopra", "fuori/passwd2", "/../../x"):
+            if bad.startswith("/"): G.unpack(layer((bad, "x")), r); self.assertTrue(os.path.exists(r + "/x"))
+            else: self.assertRaises(ValueError, G.unpack, layer((bad, "x")), r)
 
 
 if __name__ == "__main__":

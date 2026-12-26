@@ -109,6 +109,136 @@ async function blockList(key, title, on) {
   await api("/api/filters", { scope: "all", on: on ? [...new Set([...all, key])] : all.filter(k => k !== key) });
 }
 const blockIp = (ip, mac) => confirm(`Bloccare ${ip} per tutta la casa?\n\nNessun dispositivo potrà più parlarci. Se è condiviso, si fermano anche altri siti che lo usano. Lo togli quando vuoi dalla pagina Protezione.`) ? api("/api/protection/block", { ip, on: true, mac }).then(() => true) : false;
+// Uscita da una VPN con il plugin di gluetun. Le credenziali restano solo in questa pagina finché non partono verso il modulo.
+const PLUGIN_VPN = 'bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins/gluetun.sh)"';
+const SECRETS = { private_key: ["Chiave privata WireGuard", "44 caratteri, finisce con ="], preshared_key: ["Chiave condivisa", "44 caratteri, finisce con ="], addresses: ["Indirizzo assegnato dal provider", "Per esempio 10.64.0.2/32"], user: ["Utente del servizio", ""], password: ["Password del servizio", ""],
+  cert: ["Certificato", "Incolla tutto, da BEGIN a END"], key: ["Chiave del certificato", "Incolla tutto, da BEGIN a END"], encrypted_key: ["Chiave cifrata", "Incolla tutto, da BEGIN a END"], passphrase: ["Frase della chiave", ""] };
+const LONG = ["cert", "key", "encrypted_key"], TYPES = { wireguard: "WireGuard", openvpn: "OpenVPN" };
+let vpnDraft = null, landNames = null;
+// gluetun scrive i paesi in inglese, ogni provider a modo suo.
+const OTHER_NAMES = { CZ: "czechrepublic czech", HK: "hongkong hongkongsarchina", KR: "korea koreasouth", LA: "laopeoplesdemocraticrepublic", MO: "macao macau", MK: "macedonia", MM: "myanmar", RU: "russianfederation", TR: "turkey", GB: "uk", US: "usa", AE: "uae", BA: "bosnia", CC: "cocosislands", CI: "cotedivoire", PS: "palestine", DJ: "republicofdjibouti", SG: "republicofsingapore", CG: "republicofthecongo congo", SZ: "swaziland", VA: "vatican", BN: "bruneidarussalam", TW: "taiwanrepublicofchina", SY: "syrianarabrepublic", MA: "marocco" };
+const landKey = n => n.normalize("NFD").replace(/&/g, "and").replace(/^St\. /, "Saint ").replace(/[^a-zA-Z]/g, "").toLowerCase();
+function land(n) {
+  if (!landNames) {
+    landNames = {};
+    const en = new Intl.DisplayNames(["en"], { type: "region", fallback: "none" }), it = new Intl.DisplayNames(["it"], { type: "region" }), A = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
+    for (const a of A) for (const b of A) { const t = en.of(a + b); if (t) landNames[landKey(t)] ??= it.of(a + b); }
+    for (const [c, l] of Object.entries(OTHER_NAMES)) for (const k of l.split(" ")) landNames[k] = it.of(c);
+  }
+  return landNames[landKey(n)] || n;
+}
+const lasting = s => s < 60 ? "poco fa" : s < 3600 ? Math.floor(s / 60) + " min" : s < 86400 ? mins(Math.floor(s / 60)) : Math.floor(s / 86400) + (s < 172800 ? " giorno" : " giorni");
+const poke = ms => setTimeout(() => location.hash.startsWith("#vpn") && !document.querySelector("dialog, button:disabled, details[open]") && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName) && show(), ms);
+function radios(items, cur, set, label) {
+  const list = el("div", { class: "scroll tall", role: "radiogroup", "aria-label": label }, ...items.map(([v, t, s]) => el("label", { class: "pick", "data-t": (t + " " + v).toLowerCase() }, el("input", { type: "radio", name: "r", checked: v === cur, onchange: () => { set(v); show(); } }), el("span", {}, t, s ? el("small", {}, s) : null))));
+  requestAnimationFrame(() => { const on = list.querySelector(":checked")?.parentNode; if (on) list.scrollTop = on.offsetTop - list.offsetTop - 120; }); // la pagina si ridisegna: la scelta resta in vista
+  return list;
+}
+// Filtra l'elenco senza ridisegnare la pagina, così non si perde il cursore.
+const finder = (id, label, list) => [el("label", { for: id }, label), el("input", { id, type: "search", autocomplete: "off", oninput: e => { const q = e.target.value.trim().toLowerCase(); for (const r of list.children) r.hidden = !r.dataset.t.includes(q); } }), list];
+const vpnDevices = (all, v, f, key) => picks(all.filter(d => !v.outside.includes(d.mac)).map(d => [d.mac, name(d), [d.interface, d.ip].filter(Boolean).join(", ")]), f[key], x => f[key] = x);
+const whoText = v => v.all ? (v.free.length ? "Tutti tranne " + v.free.length : "Tutta la casa") : v.macs.length === 1 ? "1 dispositivo" : v.macs.length + " dispositivi";
+
+async function whoCards(v, f) {
+  const all = await api("/api/devices"), sw = el("button", { type: "button", role: "switch", class: "switch", "aria-checked": String(f.dns), "aria-label": "DNS nella VPN", onclick: () => { f.dns = !f.dns; show(); } });
+  return [el("div", { class: "card" }, opts([[false, "Solo alcuni"], [true, "Tutta la casa"]], f.all, x => f.all = x), el("div", { class: "mute" }, f.all ? "Passano tutti, anche i dispositivi nuovi, tranne le eccezioni. Lascia fuori telefoni di casa e allarmi: spesso con una VPN non funzionano." : "Passano solo quelli che scegli qui sotto.")),
+    el("h2", {}, f.all ? "Eccezioni" : "Dispositivi"), vpnDevices(all, v, f, f.all ? "free" : "macs"),
+    el("div", { class: "card" }, el("div", { class: "row1" }, el("div", {}, el("b", {}, "Anche le richieste DNS"), el("div", { class: "mute" }, f.dns ? "I nomi dei siti passano dalla VPN. Per questi dispositivi non valgono i filtri DNS e la pagina Siti visitati." : "I nomi dei siti si chiedono a OPNsense, dalla linea normale: filtri e siti visitati continuano a funzionare.")), sw)),
+    el("div", { class: "card pale" }, el("b", {}, "Se la VPN cade"), el("div", {}, "Questi dispositivi restano senza Internet finché non torna. Non passano dalla linea normale, nemmeno con una regola «Consenti»."))];
+}
+
+async function vpnWho(v) {
+  if (form?.key !== "vpnwho") form = { key: "vpnwho", all: v.all, macs: v.macs, free: v.free, dns: v.dns };
+  const f = form, say = saying();
+  return [back("VPN", "#vpn"), el("h1", {}, "Chi passa dalla VPN"), ...await whoCards(v, f), say,
+    act("Salva", "main", async () => { await api("/api/vpn/who", { all: f.all, macs: f.macs, free: f.free, dns: f.dns }); form = null; location.hash = "vpn"; }, say)];
+}
+
+async function vpnSetup(v) {
+  const m = v.module, c = m.config, all = await api("/api/vpn/providers"), say = saying();
+  const d = vpnDraft ||= { step: c ? vpnStart : 0, provider: c?.provider || "", type: c?.type || "", place: c?.place || "", city: c?.city || "", name: c?.name || "", secrets: {}, all: v.all, macs: v.macs, free: v.free, dns: v.dns, tried: false };
+  const p = all.find(x => x.id === d.provider), own = d.provider === "custom", kept = c && c.provider === d.provider && (own || c.type === d.type) ? c.saved : [];
+  const go = n => { d.step = n; show(true); }, steps = own ? [0, 1, 3, 4] : [0, 1, 2, 3, 4], at = steps.indexOf(d.step), next = (t = "Avanti", ok = true) => el("button", { type: "button", class: "main", disabled: !ok, onclick: () => go(steps[at + 1]) }, t);
+  const top = t => [at ? el("button", { type: "button", class: "back plain", onclick: () => go(steps[at - 1]) }, "Indietro") : el("a", { class: "back", href: "#vpn", onclick: () => { vpnDraft = null; } }, "Annulla"), el("h1", {}, t),
+    el("div", { class: "steps", role: "img", "aria-label": `Passo ${at + 1} di ${steps.length}` }, ...steps.map((_, i) => el("i", { class: i <= at ? "on" : "" })))];
+  if (d.step === 0) {
+    const list = radios(all.filter(x => x.id !== "custom").map(x => [x.id, x.name, x.types.map(t => TYPES[t]).join(" e ")]), d.provider, x => { const q = all.find(y => y.id === x); Object.assign(d, { provider: x, type: q.types[0], place: "", city: "", secrets: {} }); }, "Provider");
+    return [...top("Quale VPN usi?"), el("div", { class: "card" }, ...finder("vq", `Cerca tra ${all.length - 1} provider`, list)),
+      el("label", { class: "card pick" }, el("input", { type: "radio", name: "r", checked: own, onchange: () => { Object.assign(d, { provider: "custom", type: "", place: "", city: "", secrets: {}, name: "" }); show(); } }), el("span", {}, "Personalizzata", el("small", {}, "Ho un file WireGuard o OpenVPN"))), next("Avanti", !!p)];
+  }
+  if (d.step === 1) {
+    const s = d.secrets, inputs = [];
+    if (own) {
+      const what = el("div", { class: "mute", role: "status" }, d.file ? "Scelto: " + d.file : kept.length ? "Lascia vuoto per tenere il file di prima." : ".conf per WireGuard, .ovpn per OpenVPN");
+      inputs.push(el("label", { for: "vn" }, "Nome"), el("input", { id: "vn", maxlength: 40, value: d.name, placeholder: "Per esempio: Ufficio", autocomplete: "off", oninput: e => d.name = e.target.value }), el("label", { for: "vf" }, "File di configurazione"),
+        el("input", { id: "vf", type: "file", accept: ".conf,.ovpn,text/plain", onchange: async e => { const x = e.target.files[0]; if (!x) return; if (x.size > 24000) { say.textContent = "Il file è troppo grande: non sembra una configurazione."; return; } s.file = await x.text(); d.file = x.name; say.textContent = ""; show(); } }), what);
+    }
+    const ask = own ? (s.file && !/^\s*\[interface\]/im.test(s.file) && /^\s*auth-user-pass/im.test(s.file) ? ["user", "password"] : []) : p.fields[d.type].map(x => x.id), must = own ? ask : p.fields[d.type].filter(x => x.required).map(x => x.id);
+    for (const k of ask) {
+      const [t, hint] = SECRETS[k], ph = kept.includes(k) && !s[k] ? "Salvata: lascia vuoto per tenerla" : hint, on = { id: "v-" + k, placeholder: ph, autocomplete: "off", autocapitalize: "none", spellcheck: "false", oninput: e => s[k] = e.target.value };
+      const box = LONG.includes(k) ? el("textarea", { ...on, rows: 4 }) : el("input", { ...on, type: ["user", "addresses"].includes(k) ? "text" : "password" });
+      box.value = s[k] || "";
+      inputs.push(el("label", { for: "v-" + k }, t + (must.includes(k) ? "" : ", se la usi")), box);
+    }
+    const where = d.type === "wireguard" ? (d.provider === "nordvpn" ? "NordVPN non mostra la chiave nel suo sito: si ricava con un token di accesso. Il token da solo non va bene." : "La trovi nel sito del provider, nella sezione WireGuard o configurazione manuale: apri il file che ti dà e copia PrivateKey e Address.") : "Di solito non sono quelli con cui entri nel sito: cercali nella sezione OpenVPN o configurazione manuale.";
+    const guide = "https://github.com/qdm12/gluetun-wiki/tree/main/setup/providers";
+    return [...top(own ? "VPN personalizzata" : "Accesso a " + p.name), p && p.types.length > 1 && !own ? el("div", { class: "card" }, el("b", {}, "Protocollo"), opts(p.types.map(t => [t, TYPES[t]]), d.type, t => { Object.assign(d, { type: t, place: "", city: "", secrets: {} }); }), el("div", { class: "mute" }, "WireGuard di solito è più veloce e pesa meno sul modulo.")) : null,
+      el("div", { class: "card" }, ...inputs, own ? null : el("details", {}, el("summary", {}, "Dove trovo questi dati?"), el("div", {}, el("div", {}, where), el("a", { href: guide, target: "_blank", rel: "noopener noreferrer" }, "Guida di gluetun per ogni provider, in inglese")))),
+      el("div", { class: "card pale" }, el("b", {}, "Resta nel modulo"), el("div", {}, "Dopo il salvataggio non si può più rileggere, solo sostituire. Non finisce nei registri, nelle copie di sicurezza di EzyOpn, a Ettore o a Claude.")), say,
+      el("button", { type: "button", class: "main", onclick: () => { const no = must.find(k => !s[k]?.trim() && !kept.includes(k)); if (own && !s.file && !kept.length) say.textContent = "Scegli il file della VPN."; else if (no) say.textContent = "Manca: " + SECRETS[no][0][0].toLowerCase() + SECRETS[no][0].slice(1) + "."; else go(steps[at + 1]); } }, "Avanti")];
+  }
+  if (d.step === 2) {
+    const g = await api(`/api/vpn/places?provider=${encodeURIComponent(d.provider)}&type=${d.type}`), names = Object.keys(g.places).map(k => [k, g.level === "country" ? land(k) : k, g.places[k].slice(0, 4).join(", ")]).sort((a, b) => a[1].localeCompare(b[1], "it"));
+    if (d.place && !(d.place in g.places)) d.place = d.city = "";
+    const cities = g.places[d.place] || [], word = { country: "paese", region: "luogo", city: "città" }[g.level], list = radios([["", "Scegli tu", "Il primo server che risponde"], ...names], d.place, x => { d.place = x; d.city = ""; }, "Luogo di uscita");
+    const said = el("select", { id: "vc", onchange: e => d.city = e.target.value }, el("option", { value: "" }, "Scegli tu"), ...cities.map(x => el("option", { value: x, selected: x === d.city }, x)));
+    return [...top("Da dove vuoi uscire?"), el("div", { class: "card" }, ...finder("vp", "Cerca " + (word === "città" ? "una " : "un ") + word, list)), cities.length > 1 ? el("div", { class: "card" }, el("label", { for: "vc" }, "Città"), said) : null, next()];
+  }
+  if (d.step === 3) return [...top("Chi passa dalla VPN?"), ...await whoCards(v, d), say, el("button", { type: "button", class: "main", onclick: () => { if (d.all || d.macs.length) go(4); else say.textContent = "Scegli almeno un dispositivo."; } }, "Avanti")];
+  // prova: finché non riesce, nessun dispositivo cambia strada
+  const body = { provider: d.provider, type: d.type, name: d.name, place: d.place, city: d.city, secrets: Object.fromEntries(Object.entries(d.secrets).filter(([, x]) => x?.trim())) };
+  const start = async () => { await api("/api/vpn/attempt", body); d.tried = true; await show(); }, who = { all: d.all, macs: d.macs, free: d.free, dns: d.dns }, where = [d.city, d.place && land(d.place)].filter(Boolean).join(", ");
+  if (!d.tried) return [...top("Prova e accendi"), el("div", { class: "card list" }, info("VPN", own ? "" : TYPES[d.type], own ? d.name || "Personalizzata" : p.name), own ? null : info("Uscita", "", where || "Scegli tu"), info("Dalla VPN", "", whoText(d))),
+    el("div", { class: "card" }, v.own && v.on ? "Durante la prova chi usa già la VPN resta senza Internet, fino a un paio di minuti. Se non riesce, torna quella di prima." : "La prova dura fino a un paio di minuti. Finché non accendi, nessun dispositivo cambia strada."), say, act("Prova la VPN", "main", start, say)];
+  if (m.busy) { poke(2500); return [...top("Provo la VPN").slice(1), el("div", { class: "card", role: "status" }, el("b", {}, "Mi collego…"), el("div", { class: "mute" }, "Di solito bastano pochi secondi. Se il provider non risponde, aspetto fino a un paio di minuti."))]; }
+  if (m.last_error || m.error || !m.up) return [...top("La prova non è riuscita"), el("div", { class: "state" }, el("b", {}, m.last_error || m.error || "La VPN non si è collegata.")), el("button", { type: "button", class: "main", onclick: () => { d.tried = false; go(1); } }, "Correggi i dati"), act("Riprova", "", start, say), say,
+    el("div", { class: "card" }, el("b", {}, "Niente è cambiato"), el("div", { class: "mute" }, "I dispositivi usano la stessa strada di prima. Se c'era già una VPN, è tornata quella.")), m.detail ? el("details", { class: "card" }, el("summary", {}, "Dettagli tecnici"), el("div", {}, el("pre", {}, m.detail))) : null];
+  const done = on => async () => { await api("/api/vpn/who", who); await api("/api/vpn/power", { on }); vpnDraft = null; location.hash = "vpn"; };
+  return [...top("La VPN risponde"), vpnPlace(m), el("div", { class: "card list" }, info("Passerà dalla VPN", "", whoText(d)), info("Richieste DNS", "", d.dns ? "Nella VPN" : "Da OPNsense")),
+    el("div", { class: "mute" }, "Accendendo, i collegamenti aperti di questi dispositivi si chiudono e ripartono dalla VPN."), say, act(v.own && v.on ? "Usa questa VPN" : "Accendi la VPN", "main", done(true), say), v.own && v.on ? null : act("Salva e lascia spenta", "", done(false), say)];
+}
+
+function vpnPlace(m, sw) {
+  const c = m.config, place = m.city || c.city || (c.place ? land(c.place) : "") || c.name, country = m.country ? land(m.country) : c.place && place !== land(c.place) ? land(c.place) : "";
+  return el("div", { class: "card dark" }, el("div", { class: "row1" }, el("div", { class: "mute" }, sw ? "VPN accesa" : "Uscirai da"), sw || null), el("div", {}, el("div", { class: "big" }, place), el("div", { class: "mute" }, [country, m.ip].filter(Boolean).join(", ") || TYPES[c.type])),
+    sw ? el("div", { class: "two" }, el("div", {}, el("div", { class: "mute" }, "Collegata da"), el("b", {}, m.since ? lasting(Date.now() / 1000 - m.since) : "n.d.")), el("div", {}, el("div", { class: "mute" }, "Traffico"), el("b", {}, size(m.rx + m.tx)))) : null);
+}
+
+async function vpnModule(v) {
+  const m = v.module, title = el("h2", {}, "Uscire su Internet da una VPN"), say = saying(), c = m.config;
+  if (m.step || m.busy) poke(3000);
+  const old = m.version && m.wanted && m.version !== m.wanted;
+  const tech = el("details", { class: "card" }, el("summary", {}, el("b", {}, "Modulo"), el("small", { class: "mute" }, " " + (m.error ? "non raggiungibile" : m.busy ? m.busy + "…" : "pronto"))), el("div", {}, info("gluetun", "", (m.version || "n.d.").replace(/^v/, "")), act("Aggiorna il modulo", "", async () => { await api("/api/vpn/update", { ok: true }); await show(); }, say),
+    m.ready ? el("div", { class: "mute" }, "Preparato OPNsense, puoi togliere all'utente ezyopn il permesso «Interfaces: Assign network ports». Serve di nuovo solo per rimuovere il modulo.") : null,
+    el("div", { class: "mute" }, "Se è in arrivo una versione nuova, la VPN si riavvia. Se non torna su, resta quella di prima. Per togliere il modulo, nella shell di Proxmox:"), el("pre", {}, PLUGIN_VPN + " -- remove")));
+  if (!m.ready) return [title, el("div", { class: "card" }, el("b", {}, m.step || "Ultimo passo: prepara OPNsense"), m.step ? el("div", { class: "mute", role: "status" }, "Può volerci un minuto. Le altre reti non cambiano.") : el("div", {}, "EzyOpn assegna la scheda del modulo e crea il suo gateway. Prima, in System, Access, Users, aggiungi all'utente ezyopn:"),
+    m.step ? null : el("ul", { class: "tight" }, el("li", {}, "Interfaces: Assign network ports"), el("li", {}, "System: Gateways")), m.step ? null : el("div", { class: "mute" }, "Il primo permette di cambiare tutte le interfacce: quando ha finito puoi toglierlo.")),
+    m.failed ? el("div", { class: "warn", role: "alert" }, m.failed[0].toUpperCase() + m.failed.slice(1) + ".") : null, say, m.step ? null : act("Prepara OPNsense", "main", async () => { await api("/api/vpn/setup", { ok: true }); await show(); }, say), tech];
+  const set = el("a", { class: "btn main center", href: "#vpn/setup", onclick: () => { vpnDraft = null; } }, "Configura la VPN");
+  const broken = m.error ? el("div", { class: "warn" }, m.error[0].toUpperCase() + m.error.slice(1) + "." + (v.own && v.on ? " Chi usa la VPN resta senza Internet." : "")) : v.error ? el("div", { class: "warn" }, "Non applicata: " + v.error) : null;
+  if (!c) return [title, broken, el("div", { class: "card" }, el("div", { class: "big2" }, el("b", {}, "Scegli chi esce con un altro indirizzo")), el("div", {}, "Un dispositivo, alcuni o tutta la casa passano dalla VPN del tuo abbonamento. Gli altri restano sulla linea normale."), m.busy ? el("div", { class: "mute", role: "status" }, m.busy + "…") : set, el("div", { class: "mute" }, "Servono pochi minuti e le credenziali del tuo provider.")), tech];
+  const on = v.own && v.on, power = x => act(x ? "Accendi la VPN" : "Spegni la VPN", x ? "main" : "stop", async () => { if (!x && !confirm("Spegnere la VPN?\n\nI dispositivi tornano su Internet dalla linea normale, con il tuo indirizzo di casa.")) return show(); await api("/api/vpn/power", { on: x }); await show(); }, say);
+  const link = (a, b, x, href, fn) => el("a", { class: "row", href, onclick: fn }, el("div", {}, el("b", {}, a), b ? el("small", {}, b) : null), el("div", { class: "num" }, x + " ›")), jump = n => () => { vpnDraft = null; vpnStart = n; };
+  const rows = el("div", { class: "card list" }, link("Provider", TYPES[c.type], c.name, "#vpn/setup", jump(0)), c.provider === "custom" ? null : link("Uscita", c.city || !c.place ? "" : "Qualsiasi città", [c.city, c.place && land(c.place)].filter(Boolean).join(", ") || "Scegli tu", "#vpn/setup", jump(2)), link("Dalla VPN", v.dns ? "Con le richieste DNS" : "Richieste DNS da OPNsense", whoText(v), "#vpn/who", () => { form = null; }), link("Credenziali", "Salvate nel modulo", "Sostituisci", "#vpn/setup", jump(1)));
+  if (!on) return [title, broken, el("div", { class: "card" }, el("b", {}, m.busy ? m.busy + "…" : "La VPN è spenta"), el("div", { class: "mute" }, "Tutti escono dalla linea normale."), m.busy ? null : v.all || v.macs.length ? power(true) : el("a", { class: "btn main center", href: "#vpn/who" }, "Scegli chi passa dalla VPN")), m.last_error ? el("div", { class: "warn" }, m.last_error) : null, say, rows, tech];
+  const again = el("div", { class: "two" }, act("Cambia server", "", async () => { await api("/api/vpn/another", { ok: true }); await show(); }, say), el("button", { type: "button", onclick: () => show() }, "Ricontrolla"));
+  if (m.up && !m.busy) return [title, broken, vpnPlace(m, el("button", { type: "button", role: "switch", class: "switch", "aria-checked": "true", "aria-label": "VPN accesa", onclick: async e => { if (!confirm("Spegnere la VPN?\n\nI dispositivi tornano su Internet dalla linea normale, con il tuo indirizzo di casa.")) return; e.currentTarget.disabled = true; try { await api("/api/vpn/power", { on: false }); await show(); } catch (x) { fail(x, say); } } })), say, rows, again, tech];
+  poke(5000);
+  return [title, el("div", { class: "state" }, el("b", { role: "status" }, m.busy ? m.busy + "…" : "La VPN non risponde"), el("div", {}, (v.all ? "La casa è senza Internet, tranne le eccezioni." : "Chi usa la VPN è senza Internet.") + " Niente passa dalla linea normale."), m.busy ? null : el("div", { class: "mute" }, "Il modulo continua a riprovare da solo.")), broken, m.last_error && !m.busy ? el("div", { class: "warn" }, m.last_error) : null, say,
+    m.busy ? null : again, rows, el("div", { class: "card" }, el("b", {}, "Usare la linea normale"), el("div", { class: "mute" }, "I dispositivi tornano su Internet, ma con il tuo indirizzo di casa."), power(false)), m.detail ? el("details", { class: "card" }, el("summary", {}, "Dettagli tecnici"), el("div", {}, el("pre", {}, m.detail))) : null, tech];
+}
+let vpnStart = 0; // da quale passo ricominciare quando si cambia una cosa sola
+
 // Tailscale: entrare in casa da fuori. L'accesso si fa sul sito di Tailscale, qui non passa nessuna chiave.
 let tailForm = null;
 async function tailCards() {
@@ -497,17 +627,24 @@ Object.assign(pages, {
       ...list.map(x => el("div", { class: "card " + x.level }, el("div", {}, el("div", { class: "tag" }, tag[x.level]), el("b", {}, x.title), x.detail ? el("div", { class: "mute" }, x.detail) : null))),
       caps.ai && bad ? el("button", { onclick: () => askEttore("Ho questi avvisi di sicurezza, da dove comincio? " + list.filter(x => x.level === "warn").map(x => x.title + ". " + x.detail).join(" ")) }, "Chiedi a Ettore") : null];
   },
-  async vpn() {
+  async vpn(arg) {
     await getCaps();
     if (!caps.control) return [back("Home", "#home"), el("h1", {}, "VPN"), off("--enable-control")];
     const v = await api("/api/vpn"), g = Object.entries(v.gateways), say = saying();
-    if (form?.key !== "vpn") form = { key: "vpn", gateway: v.gateway, macs: v.macs };
+    if (v.module?.ready && arg === "setup") return vpnSetup(v);
+    if (v.module?.ready && arg === "who") return vpnWho(v);
+    vpnDraft = null; vpnStart = v.module?.ready ? vpnStart : 0;
+    if (form?.key !== "vpn") form = { key: "vpn", gateway: v.own ? "" : v.gateway, macs: v.own ? [] : v.macs };
     const f = form;
-    return [back("Home", "#home"), el("h1", {}, "VPN"), ...await tailCards(), el("h2", {}, "Far uscire i dispositivi da una VPN"), v.error ? el("div", { class: "warn" }, "Non applicata: " + v.error) : null,
+    const mine = [v.error && !v.own ? el("div", { class: "warn" }, "Non applicata: " + v.error) : null,
       el("div", { class: "card" }, el("b", {}, "Da dove escono"), opts([["", "Nessuna VPN"], ...g.map(([k]) => [k, k])], f.gateway, x => { f.gateway = x; if (!x) f.macs = []; }), el("div", { class: "mute" }, "Scegli il gateway della tua VPN, non quello della linea normale. La VPN e la sua regola NAT in uscita vanno già create in OPNsense.")),
       f.gateway ? el("h2", {}, "Dispositivi") : null, f.gateway ? await devicePicks(f.macs, x => f.macs = x) : null,
       f.gateway ? el("div", { class: "card pale" }, "Se la VPN cade, OPNsense li fa uscire dalla linea normale. Per lasciarli invece senza Internet attiva in Firewall, Settings, Advanced «Skip rules when gateway is down». L'IPv6 di questi dispositivi resta fermo, perché non passerebbe dalla VPN.") : null, say,
       act("Salva", "main", async () => { await api("/api/vpn", { gateway: f.macs.length ? f.gateway : "", macs: f.macs }); form = null; await show(); }, say)];
+    const head = [back("Home", "#home"), el("h1", {}, "VPN")], tail = await tailCards(), top = [...head, ...tail];
+    if (v.module && !(v.gateway && !v.own)) return [...head, ...await vpnModule(v), ...tail];
+    return [...top, el("h2", {}, "Far uscire i dispositivi da una VPN"), v.module ? null : el("details", { class: "card" }, el("summary", {}, el("b", {}, "Con il modulo VPN"), el("div", { class: "mute" }, "Facoltativo: scegli provider, paese e dispositivi da qui")), el("div", {}, el("div", {}, "Aggiunge un container con gluetun, che conosce più di venti provider, e una scheda di rete a OPNsense. Se la VPN cade, i dispositivi scelti restano senza Internet invece di uscire dalla linea normale."), el("div", {}, "Nella shell di Proxmox:"), el("pre", {}, PLUGIN_VPN))),
+      v.module ? el("div", { class: "card" }, "Per usare il modulo VPN scegli prima «Nessuna VPN» qui sotto e salva.") : null, ...mine];
   },
   async countries() {
     await getCaps();

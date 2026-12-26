@@ -3,7 +3,7 @@ import json, logging, secrets, threading, time, uuid
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from . import rules
-from .household import COUNTRIES
+from .household import COUNTRIES, VPN
 from .opnsense import OURS, OpnError
 
 log = logging.getLogger("control")
@@ -17,6 +17,7 @@ class Control:
         self._codes = {}
         self.fw, self.store, self.world, self.audit, self.home = fw, store, world, audit, home
         self.applied, self.was, self.vpn_error, self.vpn_applied, self.geo_error, self.geo_applied = {"block": None, "pause": None}, None, None, None, None, None
+        self.plug_mac = ""  # scheda di casa del container di gluetun
         self.wan, self.tz = cfg.get("wan", "wan"), ZoneInfo(cfg.get("timezone", "Europe/Rome"))
         self.lock, self.ready, self.error, self._nets = threading.RLock(), False, None, (0, {})
         ns = store.one("SELECT v FROM meta WHERE k='control_ns'")
@@ -51,8 +52,11 @@ class Control:
             n = self.fw.networks()
             if self.wan not in n: raise OpnError(f"interfaccia WAN «{self.wan}» non trovata: correggi [control] wan")
             n.pop(self.wan)
+            n.pop((self.store.meta("vpn_plug") or {}).get("if"), None)  # la rete del modulo VPN non e' una rete di casa
             self._nets = (time.monotonic(), n)
         return n
+
+    def fresh_nets(self): self._nets = (0, {})
 
     def prepare(self):
         """Crea (o ripara) le due regole di base."""
@@ -226,6 +230,7 @@ class Control:
         with self.lock:
             self._need()
             r, s = self._get(n)
+            self._twin_off(r["id"])
             self._drop(f"r{r['id']}", [a[0] for a in self._names(r["id"], s)[0]])
             self.store.write("DELETE FROM rules WHERE id=?", (r["id"],))
             self.audit("Regola eliminata: " + rules.sentence(s, self.world()), "app")
@@ -234,12 +239,9 @@ class Control:
     def remove_all(self):
         """Toglie da OPNsense tutto cio' che EzyOpn ha creato."""
         with self.lock:
+            self._vpn_off()
             for r in self.store.rows("SELECT * FROM rules"):
                 self._drop(f"r{r['id']}", [a[0] for a in self._names(r["id"], json.loads(r["spec"]))[0]])
-            if self.store.meta("vpn_made", False):
-                self._drop("vpnstop", [])
-                self._drop("vpn", [self.tag + "_vpn"])
-                self.store.set_meta("vpn_made", False)
             if self.store.meta("feeds_made", False):
                 from .protect import FEEDS
                 self._geo_drop([f"bad_{k}" for k in FEEDS])
@@ -461,7 +463,7 @@ class Control:
     def reason_codes(self):
         """Regola -> motivo del blocco, per le statistiche."""
         out = {self._id(f"rule:bad_{k}"): "feeds" for k in ("rp", "drop", "c2", "et", "crowd", "mine")} | {k: "geo" for k in self.geo_codes()}
-        return out | {self._id(f"rule:r{r['id']}"): "rule" for r in self.store.rows("SELECT id FROM rules")} | {self._id("rule:block"): "hold", self._id("rule:pause"): "hold", self._id("rule:vpnstop"): "vpn"}
+        return out | {self._id(f"rule:r{r['id']}"): "rule" for r in self.store.rows("SELECT id FROM rules")} | {self._id("rule:block"): "hold", self._id("rule:pause"): "hold", self._id("rule:vpnstop"): "vpn", self._id("rule:vpnout"): "vpn", self._id("rule:vpndns6"): "vpn"}
 
     def feed_codes(self, feeds): return {self._id(f"rule:bad_{k}"): k for k in feeds}
 
@@ -469,31 +471,93 @@ class Control:
         rows = {r.get("name"): r for r in self.fw.table(OURS)}
         return {k: int(rows.get(f"{self.tag}_bad_{k}", {}).get("current_items") or 0) for k in feeds}
 
-    # --- VPN per dispositivo
+    # --- uscita dalla VPN
+    def _vpn_parts(self): return self.store.meta("vpn_parts") or (["vpnstop", "vpn"] if self.store.meta("vpn_made", False) else [])  # fino alla 0.19 le regole erano sempre due
+
+    def _vpn_remove(self, parts):
+        if not parts: return
+        if "vpndns" in parts:
+            self.fw.save(f"/api/firewall/d_nat/del_rule/{self._id('nat:vpndns')}", {}, ok=("deleted", "not found"))
+            self.fw.save("/api/firewall/d_nat/apply", {}, ok=None)
+        for p in parts:
+            if p != "vpndns": self.fw.save(f"/api/firewall/filter/del_rule/{self._id('rule:' + p)}", {}, ok=("deleted", "not found"))
+        self._apply()
+
+    def _vpn_off(self):
+        """L'ordine conta: chi blocca si toglie per ultimo, e l'elenco dei dispositivi dopo le regole che lo usano."""
+        parts = self._vpn_parts()
+        if not parts: return
+        self._vpn_remove(sorted(parts, key=lambda p: p in ("vpnstop", "vpnout")))
+        self.fw.save(f"/api/firewall/alias/del_item/{self._id('alias:' + self.tag + '_vpn')}", {}, ok=("deleted", "not found"))
+        self._reload()
+        self.store.set_meta("vpn_parts", [])
+        self.store.set_meta("vpn_made", False)
+
+    def _twin_off(self, n):
+        """La copia per la VPN di una regola «Consenti» usa gli stessi elenchi: va tolta prima della regola."""
+        parts, p = self._vpn_parts(), f"vpnr{n}"
+        if p not in parts: return
+        self._vpn_remove([p])
+        self.store.set_meta("vpn_parts", [x for x in parts if x != p])
+        self.vpn_applied = None
+
+    def _vpn_want(self, w):
+        """(gateway, elenco, chi non e' in elenco?, DNS nella VPN, scheda, regole «Consenti» accese), oppure None. Con il plugin l'uscita e' garantita: vedi _vpn."""
+        from .tunnel import NAME
+        v = {**VPN, **self.home.settings()["vpn"]}
+        if not v["gateway"]: return None
+        safe = ({w.my_mac} | {m for m, d in w.devices.items() if d["ip"] == w.firewall_ip}) - {""}
+        if v["gateway"] != NAME:
+            macs = sorted(set(v["macs"]) & set(w.devices) - safe)
+            return (v["gateway"], macs, False, False, "", []) if macs else None
+        plug = self.store.meta("vpn_plug") or {}
+        if not (v["on"] and plug.get("ready")): return None
+        if self.plug_mac: safe.add(self.plug_mac)  # il container del plugin deve uscire dalla linea normale, o il tunnel passerebbe da se stesso
+        allow = [r["id"] for r in self.store.rows("SELECT id, spec FROM rules WHERE applied=1 ORDER BY id") if json.loads(r["spec"])["action"] == "pass"]
+        if v["all"]: return (NAME, sorted(set(v["free"]) & set(w.devices) | safe), True, v["dns"], plug["if"], allow)
+        macs = sorted(set(v["macs"]) & set(w.devices) - safe)
+        return (NAME, macs, False, v["dns"], plug["if"], allow) if macs else None
+
     def _vpn(self, w):
         if not self.home: return
-        v, made = self.home.settings()["vpn"], self.store.meta("vpn_made", False)
-        safe = {w.my_mac} | {m for m, d in w.devices.items() if d["ip"] == w.firewall_ip}
-        macs = sorted(set(v["macs"]) & set(w.devices) - safe) if v["gateway"] else []
-        if self.vpn_applied == (v["gateway"], macs) or (not macs and not made): return
-        name = self.tag + "_vpn"
-        if not macs:
-            self._drop("vpnstop", [])
-            self._drop("vpn", [name])
-            self._reload()
-            self.store.set_meta("vpn_made", False)
+        want, have = self._vpn_want(w), self._vpn_parts()
+        if want == self.vpn_applied and (want or not have): return
+        first, before, self.vpn_applied = self.vpn_applied is None and bool(have), self.vpn_applied, None
+        inside = lambda x: set() if not x else set(w.devices) - set(x[1]) if x[2] else set(x[1])
+        if not want: self._vpn_off()
         else:
-            self.store.set_meta("vpn_made", True)
-            self._alias(name, "mac", macs, "dispositivi in VPN")
+            gateway, macs, others, dns, nic, allow = want
+            name, mark = self.tag + "_vpn", self.tag + "_via"
+            who = {"source_net": name, "source_not": "1" if others else "0"}
+            out = {**who, "destination_net": self.tag + "_local", "destination_not": "1"}
+            base = {"quick": "1", "interfacenot": "1", "interface": self.wan, "direction": "in", "protocol": "any"}
+            rows = {"vpnstop": ({**base, **out, "action": "block", "ipprotocol": "inet46", "log": "1"}, 90001, "niente Internet fuori dalla VPN"),
+                    "vpn": ({**base, **out, "action": "pass", "ipprotocol": "inet", "gateway": gateway, "log": "0"}, 90000, "Internet tramite VPN")}
+            if nic:
+                # Il contrassegno resta sul pacchetto: se una regola lo lasciasse passare senza la VPN, per esempio perche' qualcuno ha spento il gateway, si ferma in uscita.
+                rows = {"vpnout": ({**base, "interface": nic, "direction": "out", "source_net": "any", "source_not": "0", "destination_net": "any", "destination_not": "0", "tagged": mark, "action": "block", "ipprotocol": "inet46", "log": "1"}, 3, "chi usa la VPN esce solo da li'"),
+                        "vpntag": ({**base, **out, "quick": "0", "action": "pass", "ipprotocol": "inet46", "tag": mark, "log": "0"}, 4, "contrassegna chi usa la VPN"), **rows}
+                for n in allow:  # le regole «Consenti» vengono prima della VPN: per questi dispositivi valgono, ma passando dalla VPN
+                    r = self.store.one("SELECT spec FROM rules WHERE id=?", (n,))
+                    rows[f"vpnr{n}"] = ({**self._names(n, json.loads(r["spec"]))[1], "ipprotocol": "inet", "gateway": gateway, "tagged": mark}, 5, f"regola {n}, tramite VPN")
+                if dns: rows["vpndns6"] = ({**base, **who, "destination_net": "any", "destination_not": "0", "destination_port": "53", "protocol": "TCP/UDP", "action": "block", "ipprotocol": "inet6", "log": "0"}, 6, "DNS solo nella VPN")
+            self.store.set_meta("vpn_parts", sorted(set(have) | set(rows) | ({"vpndns"} if nic and dns else set())))
+            self._alias(name, "mac", macs or [NOBODY], "dispositivi fuori dalla VPN" if others else "dispositivi in VPN")
             self._reload()
-            base = {"quick": "1", "interfacenot": "1", "interface": self.wan, "direction": "in", "protocol": "any", "source_net": name, "source_not": "0",
-                    "destination_net": self.tag + "_local", "destination_not": "1"}
-            self._rule("vpn", {**base, "action": "pass", "ipprotocol": "inet", "gateway": v["gateway"], "log": "0"}, 90000, "Internet tramite VPN", True)
-            self._rule("vpnstop", {**base, "action": "block", "ipprotocol": "inet46", "log": "1"}, 90001, "niente Internet fuori dalla VPN", True)
+            for k, (body, seq, about) in rows.items(): self._rule(k, body, seq, about, True)
             self._apply()
-        old = set(self.vpn_applied[1]) if self.vpn_applied else set()
-        if self.vpn_applied is not None or not made: self._close(old ^ set(macs), w)
-        self.vpn_applied = (v["gateway"], macs)
+            if nic and dns:
+                self.fw.save(f"/api/firewall/d_nat/set_rule/{self._id('nat:vpndns')}", {"rule": {"disabled": "0", "sequence": "1", "interface": ",".join(self.nets()), "ipprotocol": "inet", "protocol": "tcp/udp", "source": {"network": name, "not": who["source_not"]},
+                             "destination": {"network": "any", "port": "53"}, "target": "172.31.77.2", "local-port": "53", "pass": "pass", "natreflection": "disable", "descr": "EzyOpn: DNS nella VPN"}})
+                self.fw.save("/api/firewall/d_nat/apply", {}, ok=None)
+            keep = set(rows) | ({"vpndns"} if nic and dns else set())
+            self._vpn_remove(sorted(set(have) - keep))
+            self.store.set_meta("vpn_parts", sorted(keep))
+            self.fw.arp()  # OPNsense risponde ancora?
+        old, new = inside(before), inside(want)
+        moved = old | new if before and want and (before[0], before[3]) != (want[0], want[3]) else old ^ new  # cambiando gateway o DNS riguarda tutti
+        if not first: self._close(moved - {w.my_mac, self.plug_mac} - {m for m, d in w.devices.items() if d["ip"] == w.firewall_ip}, w)
+        self.vpn_applied = want
 
     def loop(self, stop):
         while not stop.is_set():

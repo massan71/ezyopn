@@ -21,14 +21,17 @@ DNS_ON, DNS_LOG, DNS_WHO = "/api/unbound/overview/is_enabled", "/api/unbound/ove
 DNS_HOURS, DNS_ACTIVE, DNS_TOP, DNS_STATE = "/api/unbound/overview/rolling/24", "/api/unbound/overview/rolling/24/1", "/api/unbound/overview/totals/10", "/api/unbound/diagnostics/stats"
 CROWD = "/api/firewall/alias/get_alias_u_u_i_d/crowdsec"  # dice solo se esiste: le credenziali che contiene non si leggono
 TAIL, TAIL_STATUS = "/api/tailscale/settings/get", "/api/tailscale/status/status"
+PORTS, ASSIGNED, PENDING = "/api/interfaces/assignment/get_item", "/api/interfaces/assignment/search_item?rowCount=-1", "/api/interfaces/assignment/pending"
 INCOMING = "/api/firewall/filter/search_rule?rowCount=-1&interface="
 STATES = "/api/diagnostics/firewall/query_states"
 BACKUP = "/api/core/backup/download/this"
-ALLOWED = {ARP, TIME, RES, NETS, RULES, NDP, SYSTEM, STATS, TEMPLATE, FORWARDS, FILTERS, GEO, OURS, IDS, IDS_SETS, IDS_STATUS, DNS_ON, DNS_LOG, DNS_WHO, DNS_HOURS, DNS_ACTIVE, DNS_TOP, DNS_STATE, CROWD, TAIL, TAIL_STATUS, *LEASES.values()}
+ALLOWED = {ARP, TIME, RES, NETS, RULES, NDP, SYSTEM, STATS, TEMPLATE, FORWARDS, FILTERS, GEO, OURS, IDS, IDS_SETS, IDS_STATUS, DNS_ON, DNS_LOG, DNS_WHO, DNS_HOURS, DNS_ACTIVE, DNS_TOP, DNS_STATE, CROWD, TAIL, TAIL_STATUS, PORTS, ASSIGNED, PENDING, *LEASES.values()}
 _ID = "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
 WRITES = re.compile(f"/api/(firewall/(alias/(set_item|del_item)/{_ID}|alias/reconfigure|filter/(set_rule|del_rule)/{_ID}"
                     f"|filter/toggle_rule/{_ID}/[01]|filter/apply)|diagnostics/firewall/kill_states"
                     f"|unbound/(settings/(set_dnsbl|del_dnsbl)/{_ID}|service/dnsbl)"
+                    f"|interfaces/assignment/(add_item|del_item/opt\\d{{1,3}}|reconfigure)|routing/settings/((set_gateway|del_gateway)/{_ID}|reconfigure)"
+                    f"|firewall/d_nat/((set_rule|del_rule)/{_ID}|apply)"
                     f"|tailscale/(settings/(set|set_subnet/{_ID}|del_subnet/{_ID})|service/reconfigure)"
                     r"|ids/(settings/(set|toggle_ruleset/[\w.,-]+/[01])|service/(update_rules|reconfigure)))")
 MAX_BODY = 20_000_000
@@ -103,6 +106,17 @@ class Opnsense:
         try: g = self.get(TEMPLATE)["rule"]["gateway"]
         except (KeyError, TypeError): raise OpnError("elenco dei gateway non leggibile") from None
         return {k: str(v.get("value", k)) for k, v in g.items() if k} if isinstance(g, dict) else {}
+
+    def ports(self):
+        """Le schede di OPNsense: {dispositivo: descrizione con il MAC}."""
+        try: return {k: str(v.get("value", "")) for k, v in self.get(PORTS)["interface"]["if"].items() if k}
+        except (KeyError, TypeError, AttributeError): raise OpnError("elenco delle schede non leggibile") from None
+
+    def assignments(self): return self.table(ASSIGNED)
+
+    def assign_pending(self):
+        r = self.get(PENDING)
+        return not isinstance(r, dict) or r.get("status") != "ok"
 
     def countries(self):
         """Quanti indirizzi per paese ha OPNsense, e di quando. L'indirizzo di scaricamento contiene la chiave dell'utente: non esce da qui."""
