@@ -119,7 +119,8 @@ class Claude(Ettore):
 
     def names(self):
         if not self.store: return []
-        return [(n, f"dispositivo-{r['i']}") for r in self.store.rows("SELECT rowid i, name, custom_name FROM devices") for n in {r["custom_name"], r["name"]} if n] + [(g["name"], f"gruppo-{g['id']}") for g in self.store.rows("SELECT id, name FROM groups")]
+        # il nome scelto dalla persona per ultimo: e' quello che torna nella risposta
+        return [(n, f"dispositivo-{r['i']}") for r in self.store.rows("SELECT rowid i, name, custom_name FROM devices") for n in dict.fromkeys((r["name"], r["custom_name"])) if n] + [(g["name"], f"gruppo-{g['id']}") for g in self.store.rows("SELECT id, name FROM groups")]
 
     def say(self, system, msgs, schema=None):
         model, mask = self.model, Mask(self.names())

@@ -1540,7 +1540,7 @@ class Gluetun(unittest.TestCase):
             with tarfile.open(p, "w") as t:
                 for n, v in items:
                     i = tarfile.TarInfo(n)
-                    if v is None: i.type = tarfile.DIRTYPE; t.addfile(i)
+                    if v is None: i.type, i.mode = tarfile.DIRTYPE, 0o755; t.addfile(i)
                     elif v[:1] == "@": i.type, i.linkname = tarfile.SYMTYPE, v[1:]; t.addfile(i)
                     else: i.size = len(v); t.addfile(i, io.BytesIO(v.encode()))
             return p

@@ -2,6 +2,8 @@
 
 # EzyOpn
 
+[![CI](https://github.com/massan71/ezyopn/actions/workflows/ci.yml/badge.svg)](https://github.com/massan71/ezyopn/actions/workflows/ci.yml)
+
 Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsense.org), dal telefono o dal PC.
 
 <p align="center"><img src="docs/computer.png" width="680" alt="EzyOpn sul computer, con il menu verticale a sinistra"></p>
