@@ -1,11 +1,13 @@
-"""Wi-Fi e switch Omada di TP-Link: legge dal controller di casa dove si trova ogni dispositivo e se access point e switch sono accesi. Legge soltanto."""
+"""Wi-Fi e switch Omada di TP-Link: legge dal controller di casa dove si trova ogni dispositivo e se access point e switch sono accesi. L'unica modifica e' escludere un dispositivo dal Wi-Fi e riammetterlo."""
 import hashlib, http.client, json, logging, re, ssl, threading, time
 from urllib.parse import urlencode
 from .inventory import clean
 from .phone import address
+from .rules import RuleError
 
 log = logging.getLogger("omada")
 PORT, EVERY, REFUSED, BADLY, LIMIT, PAGES = 8043, 60, 900, 3, 8_000_000, 20
+VIEWER = (403, -1005, -1007)  # il ruolo non permette modifiche
 STALE = (-44112, -44113)  # chiave temporanea scaduta o non valida
 BANDS = {0: "2,4 GHz", 1: "5 GHz", 2: "5 GHz", 3: "6 GHz"}
 RADIOS = {"wp2g": "2,4 GHz", "wp5g": "5 GHz", "wp5g2": "5 GHz (2)", "wp6g": "6 GHz"}
@@ -48,7 +50,7 @@ class Controller:
         try:
             c.connect()
             if hashlib.sha256(c.sock.getpeercert(binary_form=True)).hexdigest() != self.fp: raise OmadaError("il certificato del controller è cambiato. Se l'hai rinnovato tu, ripeti ezyopn --enable-omada")
-            c.request(method, path, None if body is None else json.dumps(body), {"Accept": "application/json", **({} if body is None else {"Content-Type": "application/json"}), **(headers or {})})
+            c.request(method, path, None if body is None else json.dumps(body), {"Accept": "application/json", **({} if method == "GET" else {"Content-Type": "application/json"}), **(headers or {})})
             r = c.getresponse()
             raw = r.read(LIMIT + 1)
             if r.status == 401: return {"errorCode": STALE[0], "msg": "accesso negato"}
@@ -126,6 +128,14 @@ class Controller:
             else: out[m] = {"wifi": False, "at": clean(str(c.get("switchName") or c.get("gatewayName") or ""), 60), "node": mac(c.get("switchMac") or c.get("gatewayMac")), "port": number(c.get("port"), 1, 1000)}
         return out
 
+    def block(self, m, on):
+        """L'unica scrittura verso Omada."""
+        self.call("POST", f"{self.base()}/clients/{m.upper().replace(':', '-')}/{'block' if on else 'unblock'}")
+
+    def blocked(self):
+        """I dispositivi esclusi, chiunque li abbia esclusi."""
+        return {mac(c.get("mac")) for c in self.rows("GET", self.base() + "/insight/clients") if c.get("block") is True} - {""}
+
     def radios(self, m):
         """[{band, channel, busy}] di un access point."""
         r = self.call("GET", f"{self.base()}/aps/{m.upper().replace(':', '-')}/radios")
@@ -141,6 +151,7 @@ class Omada(threading.Thread):
         super().__init__(daemon=True, name="omada")
         self.box, self.store, self.stop, self.tell = box, store, stop, tell
         self.devices, self.where, self.air, self.bad = [], {}, {}, {}
+        self.out, self.lock, self.pause = set(), threading.Lock(), 1  # out: esclusi secondo Omada
         self.error, self.partial, self.at, self.refused, self.turn = None, None, None, False, 0
 
     def step(self, now=None):
@@ -161,8 +172,43 @@ class Omada(threading.Thread):
                 try: air[d["mac"]] = self.box.radios(d["mac"])
                 except OmadaError as e: log.debug("canali di %s: %s", d["mac"], e)
             self.air = air
+            with self.lock:
+                try:
+                    self.out = self.box.blocked()
+                    ours = self.store.meta("omada_out") or {}
+                    if ours.keys() - self.out: self.store.set_meta("omada_out", {m: t for m, t in ours.items() if m in self.out})  # riammessi a mano in Omada
+                except OmadaError as e: log.debug("esclusi: %s", e)
         self.turn += 1
         self.judge(now)
+
+    def exclude(self, m, on, safe):
+        """Esclude dal Wi-Fi, o riammette, e controlla che Omada l'abbia fatto davvero."""
+        with self.lock:
+            ours = self.store.meta("omada_out") or {}
+            if on:
+                if m in ours: return
+                if m in safe | {d["mac"] for d in self.devices}: raise RuleError("Escluderlo ti farebbe perdere il controllo della rete.")
+                if not self.where.get(m, {}).get("wifi"): raise RuleError("Adesso non è sul Wi-Fi di Omada.")
+            elif m not in ours: raise RuleError("Non l'ha escluso EzyOpn: riammettilo da Omada." if m in self.out else "Non è escluso.")
+            if on: self.store.set_meta("omada_out", {**ours, m: time.time()})  # prima: se qualcosa si interrompe, resta il modo di riammetterlo
+            try: self.box.block(m, on)
+            except OmadaError as e:
+                if on and e.code is not None: self.store.set_meta("omada_out", ours)
+                if e.code in VIEWER: raise RuleError("La chiave di Omada può solo leggere. In Omada, Settings, Platform Integration, Open API, dai all'app di EzyOpn il ruolo Administrator, solo per il sito di casa.") from None
+                raise
+            sure = False
+            for _ in range(4):
+                try: self.out, sure = self.box.blocked(), True
+                except OmadaError as e: log.info("verifica: %s", e); break
+                if (m in self.out) == on: break
+                if self.stop.wait(self.pause): break
+            if sure and (m in self.out) != on: raise OmadaError("Omada ha accettato la richiesta, ma il dispositivo non risulta " + ("escluso. Riprova tra un minuto" if on else "riammesso. Riprova tra un minuto, o fallo da Omada"))
+            if not on: self.store.set_meta("omada_out", {k: t for k, t in ours.items() if k != m})
+            else: self.where.pop(m, None)
+
+    def banned(self, m):
+        """Quando l'ha escluso EzyOpn; True se l'ha escluso qualcun altro; altrimenti None."""
+        return (self.store.meta("omada_out") or {}).get(m) or (True if m in self.out else None)
 
     def judge(self, now):
         """Avvisa quando un apparecchio manca da tre letture e quando torna. Piu' apparecchi insieme fanno un avviso solo."""
@@ -198,4 +244,4 @@ class Omada(threading.Thread):
         down = self.store.meta("omada_down") or {}
         weak = sorted(((m, w) for m, w in self.where.items() if w.get("rssi") and w["rssi"] < WEAK), key=lambda x: x[1]["rssi"])
         return {"error": self.error, "partial": self.partial, "at": self.at, "devices": [{**d, "since": down.get(d["mac"]), "air": self.air.get(d["mac"], []) if d["state"] == "ok" else []} for d in self.devices],
-                "weak": [{"mac": m, "name": name(m), "at": w["at"], "rssi": w["rssi"]} for m, w in weak[:20]], "wifi": sum(w["wifi"] for w in self.where.values()), "wired": sum(not w["wifi"] for w in self.where.values()), "crowded": BUSY}
+                "weak": [{"mac": m, "name": name(m), "at": w["at"], "rssi": w["rssi"]} for m, w in weak[:20]], "out": [{"mac": m, "name": name(m), "since": t} for m, t in (self.store.meta("omada_out") or {}).items()], "wifi": sum(w["wifi"] for w in self.where.values()), "wired": sum(not w["wifi"] for w in self.where.values()), "crowded": BUSY}

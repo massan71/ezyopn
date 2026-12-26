@@ -351,6 +351,15 @@ function spotCard(d) {
     w.wifi ? el("div", { class: "mute" }, [w.ssid ? `Rete «${w.ssid}»` : null, w.rssi ? `segnale ${signal(w.rssi)} (${w.rssi} dBm)` : null, w.band || null].filter(Boolean).join(", ")) : null,
     w.weak ? el("div", {}, "Se va piano, il motivo può essere questo.") : w.busy ? el("div", { class: "mute" }, `Il canale è occupato al ${w.busy}%: può rallentare.`) : null), "›");
 }
+function banCard(d) {
+  const say = saying(), set = on => async () => { await api("/api/omada/exclude", { mac: d.mac, on }); await show(); };
+  if (d.banned === true) return el("div", { class: "card" }, el("b", {}, "Escluso dal Wi-Fi"), el("div", { class: "mute" }, "L'hai escluso da Omada: si riammette da lì."));
+  if (d.banned) return el("div", { class: "state" }, el("div", {}, el("b", {}, "Escluso dal Wi-Fi"), el("div", {}, "Da " + when(d.banned) + ", finché non lo riammetti tu")), act("Riammetti", "dark", set(false), say), say);
+  if (!d.spot?.wifi) return null;
+  return el("details", { class: "card" }, el("summary", {}, el("b", {}, "Escludi dal Wi-Fi"), el("small", { class: "mute" }, " fuori da tutta la rete")), el("div", {}, el("div", {}, "Non potrà più collegarsi al Wi-Fi di casa: niente Internet e niente altri dispositivi. Vale finché non lo riammetti."),
+    d.random_mac ? el("div", { class: "warn" }, "Usa un indirizzo Wi-Fi privato: se lo cambia, può rientrare. Per tenerlo fuori davvero, cambia anche la password del Wi-Fi.") : null,
+    act("Escludi dal Wi-Fi", "stop", async () => { if (!confirm(`Escludere ${name(d)} dal Wi-Fi?\n\nSe è il telefono che stai usando, perdi subito il collegamento e dovrai riammetterlo da un altro dispositivo.`)) return show(); await set(true)(); }, say), say));
+}
 function fixedCard(d, f) {
   const say = saying(), box = el("input", { id: "fx", inputmode: "decimal", autocomplete: "off", maxlength: 15, value: f.ip || d.ip || "" });
   const put = ip => async () => { const r = await api("/api/fixed", { mac: d.mac, ip }); await show(); if (ip && !r.same) fail(new Error("Fatto. Lo prende quando si ricollega: spegni e riaccendi il suo Wi-Fi, o staccalo e riattaccalo."), document.querySelector("#fxsay") || say); };
@@ -882,6 +891,7 @@ Object.assign(pages, {
       o.at && !o.error && !o.partial ? el("div", { class: "card two" }, el("div", {}, el("div", { class: "mute" }, "Sul Wi-Fi"), el("div", { class: "big" }, num(o.wifi))), el("div", {}, el("div", { class: "mute" }, "Via cavo"), el("div", { class: "big" }, num(o.wired)))) : null,
       !o.at && !o.error ? el("div", { class: "card" }, "In attesa della prima lettura.") : null,
       ...group("Access point", ["ap"]), ...group("Switch", ["switch"]), ...group("Altri", ["gateway", "other"]),
+      o.out.length ? el("h2", {}, "Esclusi dal Wi-Fi") : null, o.out.length ? el("div", { class: "card list" }, ...o.out.map(x => el("a", { class: "row", href: "#device/" + encodeURIComponent(x.mac) }, el("div", {}, el("b", {}, x.name), el("small", {}, "da " + when(x.since))), el("div", { class: "num" }, "›")))) : null,
       o.weak.length ? el("h2", {}, "Segnale debole") : null, o.weak.length ? el("div", { class: "card list" }, ...o.weak.map(w => el("a", { class: "row", href: "#device/" + encodeURIComponent(w.mac) }, el("div", {}, el("b", {}, w.name), el("small", {}, w.at)), el("div", { class: "num" }, w.rssi + " dBm")))) : null,
       o.at ? el("div", { class: "mute" }, "Ultima lettura riuscita: " + when(o.at) + ". Si ripete ogni minuto; l'avviso parte dopo tre letture negative di fila. Chi è via cavo si vede solo se passa da uno switch Omada.") : null];
   },

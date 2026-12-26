@@ -65,7 +65,7 @@ class Service:
         self.watch, self.speed = watch.Watch(self), speed.Speed(self.store, self.stop)
         reads = {"/api/status": lambda q: self.status(), "/api/home": self.home, "/api/devices": self.devices,
                  "/api/device": self.device, "/api/alarms": self.alarms}
-        writes = {"/api/alarm": self.handle_alarm, "/api/device": self.rename, "/api/rule/preview": self.preview, "/api/ask": self.ask}
+        writes = {"/api/alarm": self.handle_alarm, "/api/device": self.rename, "/api/omada/exclude": self.omada_exclude, "/api/rule/preview": self.preview, "/api/ask": self.ask}
         reads |= {"/api/caps": self.caps, "/api/phone": self.phone_page, "/api/omada": self.omada_page, "/api/rules": self.rules_page, "/api/people": self.people, "/api/settings": self.settings, "/api/filters": lambda q: self.filters.view() if self.filters else self.need(),
                   "/api/traffic": lambda q: self.traffic.day(q.get("mac")) if self.traffic else None, "/api/line": lambda q: {**(self.line.view() if self.line else {"off": True}), "test": self.speed.view(self.metered())},
                   "/api/security": lambda q: self.watch.security(), "/api/vpn": self.vpn, "/api/vpn/providers": lambda q: self.module().providers(q), "/api/vpn/places": lambda q: self.module().places(q), "/api/health": lambda q: self.health.view(), "/api/address": lambda q: self.address.view(), "/api/census": lambda q: self.census.view(), "/api/cipher": lambda q: self.need() and self.cipher.view(), "/api/fluid": lambda q: self.need() and self.fluid.view(), "/api/clock": lambda q: self.clock.view(), "/api/ready": lambda q: self.need() and self.lookout.ready(), "/api/fixed": lambda q: self.need() and self.fixed.view(str(q["mac"])), "/api/opnsense": lambda q: self.need() and self.upgrade.view(), "/api/backup": lambda q: self.backup.view(), "/api/backup/file": self.backup.read, "/api/inquiry": lambda q: self.detective and self.detective.get(q), "/api/brain": lambda q: self.claude_ai.view() if self.claude_ai else {"off": True}, "/api/tailscale": lambda q: self.need() and self.tail.view(), "/api/countries": self.countries, "/api/habits": lambda q: self.habits.view(), "/api/sites": self.sites.view, "/api/watch": lambda q: self.need() and self.lookout.view(), "/api/scan": lambda q: self.scanner().view(q), "/api/apps": lambda q: self.ntopng().view(q), "/api/stats/dns": lambda q: self.stats.dns(), "/api/stats/blocks": self.stats.blocks, "/api/protection": lambda q: self.need() and self.protect.view(), "/api/update": lambda q: self.updates.view(q.get("now") == "1"), "/api/proposals": self.proposals}
@@ -181,6 +181,15 @@ class Service:
         text = f"{kind.get(found[0]['type'], 'L’apparecchio')} «{found[0]['name']}» è di nuovo collegato. Mancava dalle {t(since)}"
         if self.siem_on: self.store.push([events.alarm("wifi_up", text, None, self.name)])
         self.notify.push("wifi", "Rete di casa", text, "omada")
+
+    def omada_exclude(self, b):
+        if not self.omada: raise rules.RuleError("Omada non è collegato.")
+        w, m, on = self.world(), str(b["mac"]).lower(), b.get("on") is True
+        if m not in w.devices: raise rules.RuleError("Dispositivo non conosciuto.")
+        try: self.omada.exclude(m, on, {w.my_mac} | {x for x, d in w.devices.items() if d["ip"] in (w.firewall_ip, self.cfg["omada"]["host"])})
+        except omada.OmadaError as e: raise rules.RuleError(str(e)[:1].upper() + str(e)[1:]) from None
+        self.audit(("Escluso dal Wi-Fi: " if on else "Riammesso nel Wi-Fi: ") + w.name(m), "app")
+        return {"ok": True}
 
     def omada_page(self, q):
         if not self.omada: return {"none": True}
@@ -455,7 +464,7 @@ class Service:
         d = self.store.one(self.DEVICE + "WHERE d.mac=?", (h, mac))
         w = self.world() if d else None
         return d and {**d, "emergency": (self.store.meta("emergency") or {}).get(mac, 0) if self.control and mac in self.control.rescued() else None, "slowed": bool(self.control and self.control.ready and mac in self.control.slowed(w)),
-                      "spot": self.omada.spot(mac) if self.omada else None, "wakeable": not w.my_net or d["interface"] == w.my_net, "destinations": self.store.rows(
+                      "spot": self.omada.spot(mac) if self.omada else None, "banned": self.omada.banned(mac) if self.omada else None, "wakeable": not w.my_net or d["interface"] == w.my_net, "destinations": self.store.rows(
             "SELECT dst, port, SUM(n) n FROM blocks WHERE mac=? AND hour>? GROUP BY dst, port ORDER BY n DESC LIMIT 12", (mac, h))}
 
     def alarms(self, q):

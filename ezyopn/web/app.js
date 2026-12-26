@@ -145,7 +145,7 @@ const pages = {
         e.preventDefault();
         try { await api("/api/device", { mac: d.mac, name: input.value }); input.blur(); show(); } catch (x) { fail(x, say); }
       } }, el("label", { for: "nm" }, "Nome"), input, el("button", { class: "main" }, "Salva nome"), say),
-      spotCard(d), fx ? fixedCard(d, fx) : null, noteCard(d), !d.online ? wakeCard(d) : null,
+      spotCard(d), banCard(d), fx ? fixedCard(d, fx) : null, noteCard(d), !d.online ? wakeCard(d) : null,
       el("div", { class: "card list" }, info("Indirizzo", d.mac, d.ip || "n.d."), info("Rete", "", d.interface || "n.d."), info("Produttore", "", d.random_mac ? "MAC casuale" : d.vendor || "Sconosciuto"), d.guess ? info(d.guess_score > 75 ? "Quasi certamente è" : d.guess_score > 50 ? "Probabilmente è" : "Forse è", [d.guess_kind !== d.guess && d.guess_kind, d.guess_from === "mac" ? "dedotto solo dal produttore" : "da come si presenta in rete"].filter(Boolean).join(", "), d.guess) : null, info("Prima volta", "", when(d.first_seen))),
       t ? el("h2", {}, `Traffico, 24 ore: ${size(t.down)} scaricati, ${size(t.up)} inviati`) : null,
       t?.top.length ? el("div", { class: "card list" }, ...t.top.map(x => info(site(x), x.name && x.dst, size(x.down + x.up)))) : null,

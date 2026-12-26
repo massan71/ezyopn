@@ -361,11 +361,11 @@ def enable_omada(config):
     text, c = _load(config)
     print("""
 EzyOpn legge dal controller Omada, ogni minuto e nella rete di casa, a quale access point o switch è collegato ogni dispositivo,
-con che segnale, e ti avvisa se un access point o uno switch non è raggiungibile. Legge soltanto: non cambia nulla in Omada.
+con che segnale, e ti avvisa se un access point o uno switch non è raggiungibile. Se vuoi, può anche escludere un dispositivo dal Wi-Fi.
 
 Prima, nel controller Omada:
   1. apri Settings, Platform Integration, Open API e scegli Add New App;
-  2. modo «Client», ruolo «Viewer», e solo il sito di casa. Viewer basta: non dare un ruolo più alto;
+  2. modo «Client», ruolo «Viewer», e solo il sito di casa. Per escludere dispositivi dal Wi-Fi serve «Administrator»;
   3. copia Client ID e Client Secret. Non mandarli a nessuno: li incolli qui.
 """)
     old = c.get("omada", {})
@@ -402,9 +402,30 @@ Prima, nel controller Omada:
     print("Fatto. Trovi la pagina Wi-Fi nell'app, e la posizione nella pagina di ogni dispositivo. Dai al controller un indirizzo che non cambia.")
 
 
+def _readmit(config, c):
+    """Prima di scollegare Omada riammette chi e' stato escluso da EzyOpn: dopo non si potrebbe piu'."""
+    from .omada import Controller, OmadaError
+    o = c["omada"]
+    try:
+        with contextlib.closing(sqlite3.connect(c.get("database", "/var/lib/ezyopn/ezyopn.db"), timeout=10)) as db:
+            r = db.execute("SELECT v FROM meta WHERE k='omada_out'").fetchone()
+            out = list(json.loads(r[0]) or {}) if r else []
+            if not out: return
+            with open(os.path.join(os.path.dirname(os.path.abspath(config)), "secrets.env")) as f: key = next((l.split("=", 1)[1].strip().strip("'") for l in f if l.startswith("EZYOPN_OMADA_SECRET=")), "")
+            box, left = Controller(o["host"], o["port"], o["fingerprint"], o["controller"], o["client"], key, o["site"]), {}
+            for m in out:
+                try: box.block(m, False)
+                except OmadaError as e: left[m] = 1; print(f"Non riesco a riammettere {m} nel Wi-Fi ({e}): fallo da Omada.")
+            db.execute("UPDATE meta SET v=? WHERE k='omada_out'", (json.dumps(left),))
+            db.commit()
+            if len(left) < len(out): print(f"Riammessi nel Wi-Fi: {len(out) - len(left)}.")
+    except (OSError, sqlite3.Error) as e: print(f"Non riesco a controllare chi è escluso dal Wi-Fi ({e}): guarda in Omada.")
+
+
 def disable_omada(config):
     text, c = _load(config)
     if not c.get("omada", {}).get("enabled"): return print("Omada non è collegato.")
+    _readmit(config, c)
     _forget(config, "EZYOPN_OMADA_SECRET")
     _store(config, text, "omada", {"enabled": False})
     print("Fatto. La chiave è stata tolta dal container. L'app nella pagina Open API di Omada la elimini tu.")

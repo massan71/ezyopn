@@ -873,12 +873,17 @@ class EndToEnd(unittest.TestCase):
                 if p.endswith("/sites"): return page(state.get("sites", [{"siteId": "sito1", "name": "Casa"}]))
                 if "/sites/sito1/" not in p: return s.out({"errorCode": -1, "msg": "General error"})
                 if p.endswith("/devices"): return page(state["devices"])
+                if p.endswith(("/block", "/unblock")):
+                    if state.get("viewer"): return s.out({"errorCode": -1005, "msg": "Operation forbidden."})
+                    if s.command == "POST" and not state.get("lies"): (state.setdefault("out", set()).add if p.endswith("/block") else state.setdefault("out", set()).discard)(p.split("/")[-2])
+                    return ok(None)
+                if p.endswith("/insight/clients"): return page([{"mac": m, "block": True} for m in state.get("out", ())] + [{"mac": "11-22-33-44-55-66", "block": False}])
                 if p.endswith("/radios"): return ok({"wp2g": {"actualChannel": "6 / 2437MHz", "busyUtil": 81}, "wp5g": {"actualChannel": "36", "busyUtil": 12}, "wp6g": None})
                 if p.endswith("/clients"):
                     if p.startswith("/openapi/v2") and state.get("v1"): return s.out({}, 404)
                     return page(state["clients"]) if not state.get("broken") else s.out({"errorCode": -1, "msg": "General error"})
             def do_GET(s): s.go()
-            def do_POST(s): s.go(json.loads(s.rfile.read(int(s.headers["Content-Length"]))))
+            def do_POST(s): s.go(json.loads(s.rfile.read(int(s.headers["Content-Length"])) or b"null"))
             def log_message(s, *a): pass
         h = HTTPServer(("127.0.0.1", 0), O); h.socket = self.tls.wrap_socket(h.socket, server_side=True); threading.Thread(target=h.serve_forever, daemon=True).start(); self.addCleanup(h.server_close); self.addCleanup(h.shutdown)
         return h.server_port
@@ -907,6 +912,12 @@ class EndToEnd(unittest.TestCase):
             s, th = self.controlled(omada={"enabled": True, "host": "192.168.1.9", "port": port, "fingerprint": self.fp, "controller": "ab12cd34ef56", "client": "cliente", "site": "sito1"})
         try:
             self.assertTrue(wait(lambda: s.omada.at)); self.assertTrue(s.caps(None)["omada"]); self.assertEqual(s.device({"mac": self.TV})["spot"]["at"], "Salotto"); self.assertIsNone(s.device({"mac": self.CAM})["spot"]); m = mcp.Server(s); self.assertIn("Salotto", m._run("leggi_omada", {})[0])
+            # escludere dal Wi-Fi: permesso, verifica, riammissione, e mai chi l'ha escluso qualcun altro
+            s.omada.pause, tv, X = .01, self.TV.upper().replace(":", "-"), lambda on, m=self.TV: s.omada_exclude({"mac": m, "on": on}); me["viewer"] = True; self.assertRaisesRegex(rules.RuleError, "Administrator", X, True); self.assertIsNone(s.device({"mac": self.TV})["banned"]); me["viewer"] = False
+            for m in (self.CAM, "00:11:22:33:44:55"): self.assertRaises(rules.RuleError, X, True, m)
+            self.assertRaises(rules.RuleError, s.omada.exclude, self.TV, True, {self.TV}); me["lies"] = True; self.assertRaisesRegex(rules.RuleError, "non risulta", X, True); me["lies"] = False; s.store.set_meta("omada_out", {})
+            X(True); self.assertEqual(me["out"], {tv}); d = s.device({"mac": self.TV}); self.assertGreater(d["banned"], 1); self.assertIsNone(d["spot"]); self.assertEqual(s.omada_page(None)["out"][0]["mac"], self.TV); X(False); self.assertEqual((me["out"], s.device({"mac": self.TV})["banned"]), (set(), None)); self.assertRaises(rules.RuleError, X, False)
+            me["out"] = {tv}; s.omada.turn = 0; s.omada.step(); self.assertIs(s.device({"mac": self.TV})["banned"], True); self.assertRaisesRegex(rules.RuleError, "da Omada", X, False); me["out"] = set(); s.omada.turn = 0; s.omada.step(); X(True); me["out"] = set(); s.omada.turn = 0; s.omada.step(); self.assertEqual(s.store.meta("omada_out"), {})
             me["devices"][0].update(detailStatus=0); [s.omada.step() for _ in range(3)]; a = [x for x in s.alarms(None) if x["kind"] == "wifi"]; self.assertEqual(len(a), 1); self.assertIn("«Salotto» non è raggiungibile", a[0]["message"]); me["off"] = True; s.omada.step(); self.assertEqual(next(x["state"] for x in s.health.check() if x["key"] == "omada"), "bad"); self.assertEqual({d["state"] for d in s.omada_page(None)["devices"]}, {"unknown"})
         finally:
             s.stop.set(); th.join(20)
@@ -914,15 +925,16 @@ class EndToEnd(unittest.TestCase):
     def test_enable_omada(self):
         import contextlib; root = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); p, env, out = self.d + "/ezyopn.toml", self.d + "/secrets.env", io.StringIO()
         with open(root + "/deploy/ezyopn.toml.example") as f: text = f.read().split("[omada]")[0]
-        with open(p, "w") as f: f.write(text)
+        with open(p, "w") as f: f.write(text.replace("/var/lib/ezyopn/ezyopn.db", self.d + "/x.db"))
+        Store(self.d + "/x.db").set_meta("omada_out", {self.TV: 5}); out_ = {self.TV.upper().replace(":", "-")}
         with open(env, "w") as f: f.write("EZYOPN_APP_TOKEN=resta\n")
-        port = self.omadas({"devices": self.OMADA, "clients": [], "sites": [{"siteId": "altro", "name": "Ufficio"}, {"siteId": "sito1", "name": "Casa"}]}); real = omada.Controller; said = iter([f"https://192.168.1.9:{port}", "s", "cliente", "cliente", "2"]); keys = iter(["corta", "s" * 32])
+        port = self.omadas({"out": out_, "devices": self.OMADA, "clients": [], "sites": [{"siteId": "altro", "name": "Ufficio"}, {"siteId": "sito1", "name": "Casa"}]}); real = omada.Controller; said = iter([f"https://192.168.1.9:{port}", "s", "cliente", "cliente", "2"]); keys = iter(["corta", "s" * 32])
         with unittest.mock.patch("builtins.input", lambda q: next(said)), unittest.mock.patch("getpass.getpass", lambda q: next(keys)), unittest.mock.patch("subprocess.run"), unittest.mock.patch.object(setup, "fingerprint", lambda h, n: self.fp), unittest.mock.patch.object(omada, "Controller", lambda h, *a: real("127.0.0.1", *a)), \
                 unittest.mock.patch.dict(os.environ, {"EZYOPN_API_KEY": KEY}), contextlib.redirect_stdout(out):
             setup.enable_omada(p)
             with open(p, "rb") as f: self.assertEqual(tomllib.load(f)["omada"], {"enabled": True, "host": "192.168.1.9", "port": port, "fingerprint": self.fp, "controller": "ab12cd34ef56", "client": "cliente", "site": "sito1"})
             with open(env) as f: self.assertIn("EZYOPN_OMADA_SECRET='" + "s" * 32, f.read())
-            self.assertIn("2 apparecchi", out.getvalue()); self.assertNotIn("s" * 32, out.getvalue()); setup.disable_omada(p)
+            self.assertIn("2 apparecchi", out.getvalue()); self.assertNotIn("s" * 32, out.getvalue()); setup.disable_omada(p); self.assertEqual(out_, set()); self.assertIn("Riammessi nel Wi-Fi: 1", out.getvalue())
         with open(env) as f: self.assertEqual(f.read(), "EZYOPN_APP_TOKEN=resta\n")
 
     def test_phone(self):

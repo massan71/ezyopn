@@ -286,11 +286,12 @@ Per toglierlo: `--disable-phone`.
 pct exec 105 -- /usr/local/sbin/ezyopn --enable-omada
 ```
 
-Per chi ha access point o switch TP-Link Omada con un controller in casa, software oppure hardware. EzyOpn legge ogni minuto, senza passare dal cloud di TP-Link, a quale access point o switch è collegato ogni dispositivo, segnale, canali occupati e stato degli apparecchi. Legge soltanto.
+Per chi ha access point o switch TP-Link Omada con un controller in casa, software oppure hardware. EzyOpn legge ogni minuto, senza passare dal cloud di TP-Link, a quale access point o switch è collegato ogni dispositivo, segnale, canali occupati e stato degli apparecchi.
 
-Nel controller apri Settings, Platform Integration, Open API e crea un'app in modo «Client» con ruolo **Viewer**, limitata al sito di casa. La procedura chiede indirizzo, Client ID e Client Secret, e ti fa confrontare l'impronta del certificato.
+Nel controller apri Settings, Platform Integration, Open API e crea un'app in modo «Client» con ruolo **Viewer**, limitata al sito di casa. Per escludere dispositivi dal Wi-Fi serve invece **Administrator**: chi avesse quella chiave potrebbe cambiare la configurazione di Omada, quindi dallo solo se ti serve. La procedura chiede indirizzo, Client ID e Client Secret, e ti fa confrontare l'impronta del certificato.
 
 - **Avvisi:** dopo tre letture negative di fila, e quando l'apparecchio torna. Segnale debole e canali affollati si vedono nella pagina, senza avvisi.
+- **Escludi dal Wi-Fi:** dalla pagina di un dispositivo collegato al Wi-Fi di Omada. Resta fuori da tutta la rete, non solo da Internet, finché non lo riammetti; l'accesso d'emergenza non lo riammette. Chi cambia indirizzo Wi-Fi privato può rientrare. EzyOpn riammette solo chi ha escluso lui.
 - **Se il controller è spento** lo stato è sconosciuto, non «guasto»: gli access point continuano a lavorare da soli.
 - **Dati:** il Client Secret resta nel container. Nomi degli access point e segnale possono arrivare a Ettore e a Claude, se li hai collegati.
 
