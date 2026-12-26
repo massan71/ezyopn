@@ -79,7 +79,7 @@ class Watch(threading.Thread):
             for mac, h in by.items():
                 now, before = h.pop(hour, 0), list(h.values())
                 usual = sum(before) / span
-                if before and now > max(floor, 5 * usual, 1.5 * max(before)) and self._once(kind, mac): self.svc.alarm(kind, mac, text(now, usual))
+                if not self.svc.carrier(mac) and before and now > max(floor, 5 * usual, 1.5 * max(before)) and self._once(kind, mac): self.svc.alarm(kind, mac, text(now, usual))
         scan("usage", "up", 200 * MB, "upload", lambda n, u: f"Invia molti più dati del solito: {size(n)} in quest'ora, di solito {size(u)}")
         scan("blocks", "n", 300, "blocks", lambda n, u: f"Molti più blocchi del solito: {n} in quest'ora, di solito {u:.0f}")
 

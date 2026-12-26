@@ -66,7 +66,7 @@ class Service:
                  "/api/rule/toggle": lambda b: self.need().toggle(b["id"], b["on"] is True), "/api/rule/delete": lambda b: self.need().delete(b["id"])}
         guard |= {"/api/group/save": self.group_save, "/api/group/delete": self.group_delete, "/api/group/pause": self.group_pause, "/api/group/extra": self.group_extra,
                   "/api/mode": self.mode_set, "/api/mode/save": self.mode_save, "/api/settings": self.settings_save, "/api/filters": lambda b: self.need() and self.filters.save(b),
-                  "/api/vpn": self.vpn_save, **{f"/api/vpn/{k}": (lambda b, k=k: getattr(self.module(), k)(b)) for k in ("setup", "attempt", "who", "power", "another", "update")}, "/api/backup": self.backup.save, "/api/update/back": self.update_back, "/api/investigate": self.investigate, "/api/brain": self.claude_save, "/api/tailscale": lambda b: self.need() and self.tail.save(b), "/api/countries": self.countries_save, "/api/protection": self.protect.save, "/api/protection/block": self.protect.block, "/api/apps": lambda b: self.ntopng().save(b), "/api/apps/update": lambda b: self.ntopng().update(b), "/api/scan": lambda b: self.scanner().start(b), "/api/scan/stop": lambda b: self.scanner().stop(b), "/api/sites": lambda b: self.need() and self.sites.save(b), "/api/site": lambda b: self.need() and self.filters.choose(b), "/api/watch": lambda b: self.need() and self.lookout.save(b), "/api/list/save": lambda b: self.need() and self.lookout.list_save(b), "/api/list/delete": lambda b: self.need() and self.lookout.list_delete(b), "/api/update": self.update_start, "/api/countries/confirm": self.countries_end, "/api/accept": self.accept, "/api/proposal": self.decide}
+                  "/api/vpn": self.vpn_save, **{f"/api/vpn/{k}": (lambda b, k=k: getattr(self.module(), k)(b)) for k in ("setup", "attempt", "who", "power", "another", "rotation", "update")}, "/api/backup": self.backup.save, "/api/update/back": self.update_back, "/api/investigate": self.investigate, "/api/brain": self.claude_save, "/api/tailscale": lambda b: self.need() and self.tail.save(b), "/api/countries": self.countries_save, "/api/protection": self.protect.save, "/api/protection/block": self.protect.block, "/api/apps": lambda b: self.ntopng().save(b), "/api/apps/update": lambda b: self.ntopng().update(b), "/api/scan": lambda b: self.scanner().start(b), "/api/scan/stop": lambda b: self.scanner().stop(b), "/api/sites": lambda b: self.need() and self.sites.save(b), "/api/site": lambda b: self.need() and self.filters.choose(b), "/api/watch": lambda b: self.need() and self.lookout.save(b), "/api/list/save": lambda b: self.need() and self.lookout.list_save(b), "/api/list/delete": lambda b: self.need() and self.lookout.list_delete(b), "/api/update": self.update_start, "/api/countries/confirm": self.countries_end, "/api/accept": self.accept, "/api/proposal": self.decide}
         writes |= guard | {"/api/notify/test": self.notify_test, "/api/habits": self.habits.save, "/api/mute": self.mute, "/api/speed": lambda b: self.speed.start()}
         c = cfg.get("control", {})
         self.control = control.Control(c, self.fw, self.store, self.world, self.audit, self.house) if c.get("enabled") else None
@@ -123,6 +123,10 @@ class Service:
             s.connect((self.fw_ip, 9))
             me = self.by_ip.get(s.getsockname()[0], {})
         return rules.World(self.store.rows("SELECT * FROM devices"), self.control.nets() if self.control and self.control.ready else {}, self.fw_ip, me.get("mac", ""), me.get("interface", ""), v6=self.v6)
+
+    def carrier(self, mac):
+        """Il container della VPN porta il traffico degli altri: le sue abitudini non dicono nulla."""
+        return bool(mac and self.tunnel and mac == self.tunnel.plugin.mac)
 
     def alarm(self, kind, mac, text, page=None, mute="", about=None):
         """Allarme nell'app, evento al SIEM e avviso sul telefono."""

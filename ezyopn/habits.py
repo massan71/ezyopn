@@ -81,6 +81,7 @@ class Habits:
 
     def tell(self, sub, mac, text, days=1, kind="strange", about=None):
         """Un avviso per dispositivo e per tipo, con una pausa prima del successivo. Rispetta «Non avvisarmi più»."""
+        if self.svc.carrier(mac): return False
         key = f"{sub}:{mac or ''}"
         last = self.store.meta("told", {})
         if last.get(key, 0) > time.time() - days * 86400 or key in self.svc.house.settings()["mute"]: return False

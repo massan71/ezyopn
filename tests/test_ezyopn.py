@@ -1381,6 +1381,24 @@ class EndToEnd(unittest.TestCase):
             al = [a for a in s.alarms(None) if a["kind"] == "vpn"]; self.assertEqual((len(al), "senza Internet" in al[0]["message"], bool(by("fuori dalla VPN"))), (1, True, True)); self.assertEqual({x["key"]: x["state"] for x in s.health.check()}["vpn"], "bad")
             # prova fallita: torna la configurazione di prima
             T.attempt({**good, "place": "Italy"}); settled(); self.assertEqual((T.info["config"]["place"], bool(T.info["error"])), ("Switzerland", True)); up[0] = True
+            # rotazione: indirizzo davvero diverso, paesi a turno, mai a VPN spenta o ferma
+            ips, tried, real = ["203.0.113.24"], [], G.public
+            G.public = lambda: {"public_ip": ips[0], "country": "Italy", "city": ""}
+            for b in ({"every": 4}, {"every": "60"}, {"every": True}, {"every": 20000}, {"every": 60, "places": ["Italy"]}, {"every": 60, "places": ["Italy", "Marte"]}):
+                with self.assertRaises(rules.RuleError): T.rotation(b)
+            had = dict(self.rules); T.rotation({"every": 5}); T.poll(); t0 = time.time(); self.assertAlmostEqual(T.view()["next"], t0 + 300, delta=3)
+            def step(at): T.poll(at); T.rotate(at); wait(lambda: not G.work.locked()); T.poll(at)
+            step(t0 + 200); self.assertIsNone(T.turn); self.assertEqual(T.view()["turns"], [])
+            up[0] = False; step(t0 + 400); self.assertIsNone(T.turn); up[0] = True
+            step(t0 + 400); self.assertEqual(T.turn["tries"], 1); step(t0 + 401); self.assertEqual(T.turn["tries"], 2); ips[0] = "203.0.113.25"; T.poll(); T.rotate(t0 + 402)  # stesso indirizzo: riprova
+            self.assertEqual((T.turn, T.view()["turns"][0]["ip"], T.view()["turns"][0]["result"], T.view()["next"], self.rules), (None, "203.0.113.25", "ok", int(t0 + 402) + 300, had))
+            for n in range(4): step(t0 + 800 + n)
+            self.assertEqual((T.turn, T.view()["turns"][0]["result"], len(T.view()["turns"])), (None, "same", 2))  # dopo tre prove si accontenta
+            T.rotation({"every": 5, "places": ["Switzerland", "Italy"]}); t0 = time.time()
+            for n, want in enumerate(("Italy", "Switzerland")):
+                step(t0 + 400 * (n + 1)); ips[0] = f"203.0.113.{30 + n}"; T.poll(); T.rotate(t0 + 400 * (n + 1) + 1); self.assertEqual((T.info["config"]["place"], T.info["config"]["saved"], T.view()["turns"][0]["ip"]), (want, ["private_key"], ips[0]))
+            T.who({"all": True, "free": [self.TV]}); self.assertEqual(T.settings()["every"], 5); T.rotation({"every": 0}); T.poll(); T.rotate(time.time() + 9e5); self.assertIsNone(T.turn); self.assertIsNone(T.view()["next"]); G.public = real
+            self.assertFalse(s.habits.tell("app-x", PM, "Sta usando una VPN")); self.assertTrue(s.habits.tell("app-x", self.TV, "Sta usando una VPN"))
             T.power({"on": False}); settled(); self.assertEqual((len(self.rules), self.by_name("_vpn"), T.info["on"]), (2, None, False))
             # il gateway del modulo non si sceglie dalla strada manuale
             with self.assertRaises(rules.RuleError): s.vpn_save({"gateway": NEW, "macs": [self.TV]})

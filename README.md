@@ -234,6 +234,7 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plu
 Crea un container di servizio (2 core, 512 MB di memoria, 4 GB di disco) e aggiunge a OPNsense una scheda di rete su un bridge riservato. Se OPNsense non la vede subito, va riavviato. Poi dai all'utente `ezyopn` i permessi `Interfaces: Assign network ports` e `System: Gateways`, e continua dall'app, in VPN: un tunnel alla volta, provato prima di accenderlo.
 
 - **Se la VPN cade,** chi la usa resta senza Internet finché non torna o non la spegni. Vale anche per il traffico permesso da una regola «Consenti» creata nell'app.
+- **Rotazione:** se vuoi, l'indirizzo di uscita cambia da solo ogni quanti minuti decidi (da 5 a una settimana), nello stesso paese o a turno tra più paesi. A ogni cambio chi usa la VPN resta senza Internet per qualche secondo. Vale per tutti i dispositivi insieme e non funziona con una VPN personalizzata, che ha un server solo.
 - **IPv6:** il tunnel porta solo IPv4. L'IPv6 verso Internet di chi usa la VPN è bloccato.
 - **DNS:** di norma i nomi li risolve OPNsense, dalla linea normale: i filtri funzionano, ma il tuo operatore può vederli. Mandandoli nel tunnel non li vede, ma per quei dispositivi non valgono i filtri DNS e il registro dei siti. Serve il permesso `Firewall: NAT: Destination NAT`. Il DNS cifrato dei browser passa comunque dalla VPN.
 - **Credenziali:** si scrivono nell'app e restano nel container. Non si rileggono e non finiscono in registri, copie di sicurezza, Ettore o Claude.

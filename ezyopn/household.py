@@ -20,7 +20,7 @@ MODES = {"night": {"name": "Notte", "groups": [], "rules": [], "newcomers": "usu
          "guests": {"name": "Ospiti", "groups": [], "rules": [], "newcomers": "allow", "when": None},
          "away": {"name": "Vacanza", "groups": [], "rules": [], "newcomers": "quarantine", "when": None}}
 # «gateway» puo' essere uno creato a mano in OPNsense, oppure quello del plugin: solo per il plugin valgono on, all, free e dns
-VPN = {"gateway": "", "macs": [], "on": False, "all": False, "free": [], "dns": False}
+VPN = {"gateway": "", "macs": [], "on": False, "all": False, "free": [], "dns": False, "every": 0, "places": []}
 DEFAULTS = {"quarantine": False, "brief": "", "notify": list(KINDS), "vpn": VPN, "filters": {}, "lists": [], "watch": {}, "claude": {}, "sites": {}, "apps": {}, "domains": {"allow": [], "block": []}, "geo": {"on": [], "free": []}, "geo_trial": None, "protect": {}, "habits": {}, "mute": [], "modes": MODES,
             "mode": None, "mode_until": None, "mode_skip": None}
 
