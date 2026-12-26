@@ -764,7 +764,7 @@ Object.assign(pages, {
       el("div", { class: "opts" }, toggle("Avvisami", l.warn, () => api("/api/watch", { on: l.warn ? on.filter(k => k !== l.key) : [...on, l.key] })),
         toggle(l.block ? "Bloccato" : "Blocca", l.block, () => blockList(l.key, l.name, !l.block)),
         l.mine ? toggle("Mi fido", l.quiet, () => api("/api/watch", { quiet: l.quiet ? quiet.filter(k => k !== l.key) : [...quiet, l.key] })) : null,
-        l.mine ? el("a", { class: "btn", href: "#list/" + l.key }, "Modifica") : null));
+        l.ready ? toggle("Togli", false, () => confirm(`Togliere «${l.name}»?\n\nFiniscono i suoi avvisi e i suoi blocchi. Lo riattivi quando vuoi.`) ? api("/api/list/delete", { id: l.key }) : false) : l.mine ? el("a", { class: "btn", href: "#list/" + l.key }, "Modifica") : null));
     const mine = w.lists.filter(l => l.mine);
     return [back("Allarmi", "#habits"), el("h1", {}, "Siti da controllare"), say,
       w.error ? el("div", { class: "warn" }, /403/.test(w.error) ? "Manca un permesso: in OPNsense aggiungi all'utente ezyopn «Services: Unbound»." : "Avvisi fermi: " + w.error) : null,
@@ -774,10 +774,29 @@ Object.assign(pages, {
       w.busy ? el("div", { class: "card mute", role: "status" }, "OPNsense sta applicando i blocchi: servono un paio di minuti.") : null,
       el("div", { class: "card pale" }, "Gli avvisi mostrano le abitudini di chi vive in casa: dillo alle persone prima di accenderli."),
       el("div", { class: "card list" }, ...w.lists.filter(l => !l.mine).map(row)),
-      el("h2", {}, "Elenchi tuoi"), mine.length ? el("div", { class: "card list" }, ...mine.map(row)) : null, el("a", { class: "btn main", href: "#list" }, "Aggiungi un elenco"),
+      el("h2", {}, "Elenchi tuoi"), mine.length ? el("div", { class: "card list" }, ...mine.map(row)) : null, el("div", { class: "two" }, el("a", { class: "btn main", href: "#ready" }, "Elenchi pronti"), el("a", { class: "btn", href: "#list" }, "Aggiungi il tuo")),
       el("details", { class: "card" }, el("summary", {}, el("b", {}, w.macs.length ? `Avvisi per ${w.macs.length === 1 ? "un dispositivo" : w.macs.length + " dispositivi"}` : "Avvisi per tutti i dispositivi")), el("div", {}, el("div", { class: "mute" }, "Nessuna scelta vuol dire tutti." + (w.free ? " Chi hai escluso dal registro dei siti resta escluso anche qui." : "")), await devicePicks(w.macs, v => w.macs = v), act("Salva", "", async () => { await api("/api/watch", { macs: w.macs }); await show(); }, say))),
       el("div", { class: "mute" }, "«Blocca» vale per tutta la casa. Per un gruppo usa la pagina Filtri; per un dispositivo o a orari crea una regola. «Mi fido» spegne gli avvisi di protezione che riguardano quell'elenco: restano solo nello storico. Un avviso al giorno per dispositivo e per elenco; si cancellano dopo sette giorni."),
       el("div", { class: "mute" }, "Il confronto si fa qui. Sul telefono arriva solo «C'è un avviso sui siti»: il nome del sito e il dispositivo non vanno a Ettore, a Claude o al SIEM. A volte è un'app o una pubblicità a chiedere un sito, non una persona.")];
+  },
+  async ready() {
+    await getCaps();
+    const top = [back("Filtri", "#filters"), el("h1", {}, "Altri elenchi pronti")];
+    if (!caps.control) return [...top, off("--enable-control")];
+    const r = await api("/api/ready"), say = saying(), groups = [...new Set(r.lists.map(l => l.group))];
+    if (r.busy) setTimeout(() => location.hash === "#ready" && !document.querySelector("button:disabled") && show(), 5000);
+    const flip = l => async e => {
+      if (!l.on && !confirm(`Attivare «${l.name}»?\n\nLo blocca per tutta la casa. Serve un paio di minuti.` + (l.n > 50000 ? " È un elenco grande: occupa memoria in OPNsense." : ""))) return show();
+      if (l.on && !confirm(`Togliere «${l.name}»?\n\nFiniscono i suoi blocchi e i suoi avvisi.`)) return show();
+      e.target.disabled = true;
+      try { await api("/api/ready", { key: l.key, on: !l.on }); await show(); } catch (x) { fail(x, say); e.target.disabled = false; }
+    };
+    return [...top, r.error ? el("div", { class: "warn" }, "Blocchi non applicati: " + r.error) : r.busy ? el("div", { class: "card mute", role: "status" }, "OPNsense sta applicando i blocchi: servono un paio di minuti.") : null, say,
+      ...groups.flatMap(g => [el("h2", {}, g), el("div", { class: "card list" }, ...r.lists.filter(l => l.group === g).map(l => el("div", { class: "row" }, el("div", {}, el("b", {}, l.name), el("small", {}, l.about),
+        el("small", {}, `${l.by}, ${num(l.n)} siti`), l.on ? el("small", {}, l.blocked.length ? "Bloccato per: " + l.blocked.join(", ").toLowerCase() : l.warn ? "Solo avvisi" : "Aggiunto, ma non blocca nulla") : null, l.error ? el("small", { class: "bad" }, l.error) : null),
+        el("button", { type: "button", role: "switch", class: "switch", "aria-checked": String(l.on), "aria-label": l.name, onclick: flip(l) }))))]),
+      el("div", { class: "mute" }, "Acceso vuol dire bloccato per tutta la casa. Per un solo gruppo usa la pagina Filtri; per ricevere solo un avviso, «Elenchi tuoi e avvisi»."),
+      el("div", { class: "mute" }, "Per pubblicità e siti dannosi ne basta uno: sommarli aggiunge poco e occupa memoria. Se un sito smette di funzionare, consentilo da Siti visitati. Gli elenchi li mantengono i loro autori: EzyOpn e OPNsense li scaricano da GitHub ogni giorno.")];
   },
   async list(id) {
     await getCaps();
@@ -811,7 +830,7 @@ Object.assign(pages, {
       el("div", { class: "card list" }, ...f.categories.map(c => { const on = cur.on.includes(c.key); return el("div", { class: "row" }, el("div", {}, el("b", {}, c.name), el("small", {}, c.about)),
         el("button", { type: "button", role: "switch", class: "switch", "aria-checked": String(on), "aria-label": c.name, onclick: async e => { e.currentTarget.disabled = true; try { await api("/api/filters", { scope: cur.scope, on: on ? cur.on.filter(x => x !== c.key) : [...cur.on, c.key] }); show(); } catch (x) { fail(x, say); } } })); })),
       el("div", { class: "card row1" }, el("div", {}, el("b", {}, "Ricerca sicura"), el("div", { class: "mute" }, ci.step ? ci.step + "…" : "Risultati espliciti fuori da Google, YouTube, Bing e DuckDuckGo, per tutta la casa. YouTube nasconde anche i commenti")), el("button", { type: "button", role: "switch", class: "switch", "aria-checked": String(ci.safe), "aria-label": "Ricerca sicura", disabled: !!ci.step, onclick: async e => { e.currentTarget.disabled = true; try { await api("/api/cipher", { safe: !ci.safe }); await show(); } catch (x) { fail(x, say); } } })),
-      ci.error ? el("div", { class: "warn" }, ci.error) : null, say, el("a", { class: "card row1", href: "#dns" }, el("div", {}, el("b", {}, "DNS cifrato"), el("div", { class: "mute" }, "L'operatore non vede quali siti chiedi")), "›"), el("a", { class: "card row1", href: "#watch" }, el("div", {}, el("b", {}, "Elenchi tuoi e avvisi"), el("div", { class: "mute" }, "Aggiungi un elenco, o ricevi un avviso senza bloccare")), "›"), chosen(f.chosen, f.busy), el("a", { class: "card row1", href: "#sites" }, el("div", {}, el("b", {}, "Siti visitati"), el("div", { class: "mute" }, "Trova cosa ha fermato un filtro")), "›"), el("div", { class: "mute" }, "Vale per chi usa il DNS di OPNsense (Unbound). «Aggiramento» ferma chi prova a usarne un altro cifrato. App già aperte possono continuare per qualche minuto.")];
+      ci.error ? el("div", { class: "warn" }, ci.error) : null, say, el("a", { class: "card row1", href: "#dns" }, el("div", {}, el("b", {}, "DNS cifrato"), el("div", { class: "mute" }, "L'operatore non vede quali siti chiedi")), "›"), el("a", { class: "card row1", href: "#ready" }, el("div", {}, el("b", {}, "Altri elenchi pronti"), el("div", { class: "mute" }, "OISD, StevenBlack, telemetria di TV e telefoni, app spia, incontri")), "›"), el("a", { class: "card row1", href: "#watch" }, el("div", {}, el("b", {}, "Elenchi tuoi e avvisi"), el("div", { class: "mute" }, "Aggiungi un elenco, o ricevi un avviso senza bloccare")), "›"), chosen(f.chosen, f.busy), el("a", { class: "card row1", href: "#sites" }, el("div", {}, el("b", {}, "Siti visitati"), el("div", { class: "mute" }, "Trova cosa ha fermato un filtro")), "›"), el("div", { class: "mute" }, "Vale per chi usa il DNS di OPNsense (Unbound). «Aggiramento» ferma chi prova a usarne un altro cifrato. App già aperte possono continuare per qualche minuto.")];
   },
   async traffic() {
     await getCaps();

@@ -1,6 +1,7 @@
 """Avvisi sui siti: confronta le richieste DNS con gli elenchi scelti. Il confronto si fa qui: fuori non va ne' il sito ne' il dispositivo."""
 import array, bisect, hashlib, ipaddress, itertools, json, logging, os, re, socket, threading, time, urllib.request
 from urllib.parse import urlsplit
+from . import ready
 from .dns import CATEGORIES, WEB
 from .inventory import clean
 from .rules import RuleError, _ports
@@ -118,6 +119,8 @@ class Lookout(threading.Thread):
     def list_save(self, b):
         name, url = clean(b.get("name"), 40), str(b.get("url") or "").strip()
         if not name: raise RuleError("Scrivi un nome per l'elenco.")
+        if str(b.get("id") or "").startswith("pro_"): raise RuleError("Questo elenco è già pronto: si può solo togliere.")
+        if "%" in url: raise RuleError("OPNsense non accetta indirizzi con il simbolo %: fermerebbe tutti i filtri. Cerca un altro indirizzo per lo stesso elenco.")
         if url: x = {"url": address(url)}
         else:
             sites, nets = {}, {}
@@ -139,7 +142,7 @@ class Lookout(threading.Thread):
             if i and not any(y["id"] == i for y in all_): raise RuleError("Elenco non trovato.")
             if any(n.lower() == name.lower() and k != i for k, n in self.names().items()): raise RuleError("C'è già un elenco con questo nome.")
             if not i:
-                if len(all_) >= 20: raise RuleError("Al massimo 20 elenchi tuoi.")
+                if sum(not y["id"].startswith("pro_") for y in all_) >= 20: raise RuleError("Al massimo 20 elenchi tuoi.")
                 i = f"mio{self.store.meta('lists_next', 1)}"
                 self.store.set_meta("lists_next", int(i[3:]) + 1)
             x = {"id": i, "name": name, **x}
@@ -147,6 +150,33 @@ class Lookout(threading.Thread):
             self.svc.house.change(lists=[x if y["id"] == i else y for y in all_] if any(y["id"] == i for y in all_) else [*all_, x])
         self._changed("Elenco salvato: " + name)
         return {"ok": True, "id": i}
+
+    def ready(self):
+        """Gli elenchi pronti di altri autori, e com'e' messo ognuno."""
+        have, m, f = {x["id"] for x in self.custom()}, self.store.meta("lists", {}), self.svc.filters.view()
+        w = self.settings()["on"]
+        return {"busy": f["busy"], "error": f["error"], "lists": [{"key": k, "group": v[0], "name": v[1], "about": v[2], "by": v[3], "site": "" if isinstance(v[4], list) else "/".join(v[4].split("/")[3:5]), "n": m.get("pro_" + k, {}).get("n") or v[5], "on": "pro_" + k in have, "error": m.get("pro_" + k, {}).get("error"),
+                 "blocked": [x["name"] for x in f["scopes"] if "pro_" + k in x["on"]], "warn": "pro_" + k in w} for k, v in ready.LISTS.items()]}
+
+    def ready_save(self, b):
+        """Attivare un elenco pronto vuol dire aggiungerlo e bloccarlo per tutta la casa; spegnerlo lo toglie del tutto."""
+        k = str(b.get("key"))
+        if k not in ready.LISTS: raise RuleError("Elenco non trovato.")
+        i, (_, name, _, _, what, _) = "pro_" + k, ready.LISTS[k]
+        if b.get("on") is not True: return self.list_delete({"id": i})
+        with self.edit:
+            h = self.svc.house.settings()
+            if any(x["id"] == i for x in h["lists"]): return {"ok": True}
+            if name.lower() in {n.lower() for n in self.names().values()}: raise RuleError(f"C'è già un elenco che si chiama {name}: cambia prima il nome del tuo.")
+            self._forget(i)
+            self.svc.house.change(lists=[*h["lists"], {"id": i, "name": name, **({"domains": what, "nets": []} if isinstance(what, list) else {"url": what})}], filters={**h["filters"], "all": [*h["filters"].get("all", []), i]})
+        self._changed("Elenco attivato per tutta la casa: " + name)
+        return {"ok": True}
+
+    def whole(self, k):
+        try:
+            with open(self._path(k) + ".names") as f: return f.read().split()
+        except OSError: return []
 
     def list_add(self, b):
         """Un sito o un indirizzo da un avviso o dai siti visitati, in un elenco scritto a mano o in uno nuovo."""
@@ -186,7 +216,7 @@ class Lookout(threading.Thread):
         with self.lock:
             for d in (self.data, self.nets, self.seen): d.pop(k, None)
             self.store.set_meta("lists", {a: v for a, v in self.store.meta("lists", {}).items() if a != k})
-            for p in (self._path(k), self._path(k) + ".ip"):
+            for p in (self._path(k), self._path(k) + ".ip", self._path(k) + ".names"):
                 try: os.unlink(p)
                 except OSError: pass
 
@@ -217,13 +247,15 @@ class Lookout(threading.Thread):
 
     def load(self, k):
         """Scarica un elenco: dei siti tiene solo le impronte, otto byte l'uno. Gli indirizzi di reti private si scartano."""
-        url, a, ips = self._url(k), array.array("Q"), {}
+        url, a, ips, names = self._url(k), array.array("Q"), {}, {}
         for line in self.fetch(url):
             if n := net(line.split("#")[0].split(";")[0].strip()):
                 if n.is_global and not n.is_multicast and n.prefixlen >= (8 if n.version == 4 else 16): ips[str(n.network_address) if n.num_addresses == 1 else str(n)] = 1
                 if len(ips) > 200_000: raise RuleError("Elenco troppo grande.")
             elif d := entry(line):
                 a.append(mark(d))
+                if k in ready.WHOLE and re.fullmatch(r"([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]*[a-z0-9])?", d): names[d] = 1
+                if len(names) > ready.MOST: raise RuleError("Elenco molto più grande del previsto: non lo uso.")
                 if len(a) > MANY: raise RuleError("Elenco troppo grande.")
         if not a and not ips: raise RuleError("Nessun sito o indirizzo riconosciuto. Ne serve uno per riga, oppure un file hosts.")
         a = array.array("Q", (k for k, _ in itertools.groupby(sorted(a))))
@@ -233,9 +265,12 @@ class Lookout(threading.Thread):
             os.replace(self._path(k) + ".new", self._path(k))
             with open(self._path(k) + ".ip.new", "w") as f: f.write("\n".join(sorted(ips)))
             os.replace(self._path(k) + ".ip.new", self._path(k) + ".ip")
+            if k in ready.WHOLE:
+                with open(self._path(k) + ".names.new", "w") as f: f.write("\n".join(sorted(names)))
+                os.replace(self._path(k) + ".names.new", self._path(k) + ".names")
             self.data[k], self.nets[k] = a, Nets(ips)
             self._note(k, ts=time.time(), n=len(a), ip=len(ips), error=None)
-        if ips: self.svc.filters.wake.set()
+        if ips or names: self.svc.filters.wake.set()
 
     def _note(self, k, **kw):
         m = self.store.meta("lists", {})
@@ -253,6 +288,7 @@ class Lookout(threading.Thread):
             if self.svc.stop.is_set(): return
             if not self._url(k) or k not in on | mine | wall: continue
             m = self.store.meta("lists", {}).get(k, {})
+            if k in ready.WHOLE and not os.path.exists(self._path(k) + ".names") and not m.get("error"): m = {}  # per esempio dopo aver rimesso una copia
             if k in on and k not in self.data and m.get("ts"):
                 try:
                     if m.get("ip"):
@@ -326,7 +362,7 @@ class Lookout(threading.Thread):
     def view(self):
         s, f, m, S = self.settings(), self.svc.filters.view(), self.store.meta("lists", {}), self.svc.sites
         ruled, house, mine = self.ruled(), f["scopes"][0]["on"], {x["id"]: x for x in self.custom()}
-        return {"lists": [{"key": k, "name": n, "about": CATEGORIES[k][1] if k in READY else "", "mine": k in mine, "url": mine.get(k, {}).get("url"), "domains": mine.get(k, {}).get("domains"), "nets": mine.get(k, {}).get("nets", []), "ports": mine.get(k, {}).get("ports", []), "quiet": k in s["quiet"], "ruled": k in ruled,
+        return {"lists": [{"key": k, "name": n, "about": CATEGORIES[k][1] if k in READY else ready.about(k), "ready": k.startswith("pro_"), "mine": k in mine, "url": mine.get(k, {}).get("url"), "domains": mine.get(k, {}).get("domains"), "nets": mine.get(k, {}).get("nets", []), "ports": mine.get(k, {}).get("ports", []), "quiet": k in s["quiet"], "ruled": k in ruled,
                            "ip": m.get(k, {}).get("ip", 0) if self._url(k) else len(mine.get(k, {}).get("nets", [])), "heavy": m.get(k, {}).get("ip", 0) > WALL,
                            "warn": k in s["on"], "block": k in house, "groups": [x["name"] for x in f["scopes"][1:] if k in x["on"]], "n": m.get(k, {}).get("n") if self._url(k) else len(self._own(k)), "error": m.get(k, {}).get("error"),
                            "loading": self.busy == k or bool(self._url(k)) and not m.get(k) and (k in mine or k in s["on"])} for k, n in self.names().items()],

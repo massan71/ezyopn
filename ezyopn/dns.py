@@ -1,5 +1,6 @@
 """Filtri DNS per categoria, con gli elenchi di Unbound in OPNsense. Tocca solo quelli creati da EzyOpn."""
 import json, logging, re, threading, time
+from . import ready
 from .opnsense import OpnError
 from .rules import RuleError
 from .sites import domain
@@ -31,7 +32,7 @@ WEB = {"new": "https://raw.githubusercontent.com/hagezi/nrd/main/domains/dga7.tx
 
 def categories(lists):
     """Le categorie pronte e gli elenchi aggiunti da te: nome, spiegazione, elenchi di OPNsense, domini, indirizzo."""
-    return {**{k: (*v, WEB.get(k)) for k, v in CATEGORIES.items()}, **{x["id"]: (x["name"], "Elenco tuo", [], x.get("domains") or [], x.get("url")) for x in lists}}
+    return {**{k: (*v, WEB.get(k)) for k, v in CATEGORIES.items()}, **{x["id"]: (x["name"], ready.about(x["id"]) or "Elenco tuo", [], x.get("domains") or [], x.get("url")) for x in lists}}
 
 
 class Filters(threading.Thread):
@@ -40,6 +41,7 @@ class Filters(threading.Thread):
         super().__init__(daemon=True, name="dns")
         self.fw, self.store, self.home, self.control, self.audit, self.stop = fw, store, home, control, audit, stop
         self.wake, self.busy, self.error, self.lock = threading.Event(), False, None, threading.Lock()
+        self.whole = lambda k: []  # i siti di un elenco corto, da dare per nome
 
     def wanted(self):
         """Un elenco per la casa e uno per ogni gruppo, con gli indirizzi attuali dei suoi dispositivi."""
@@ -51,7 +53,7 @@ class Filters(threading.Thread):
         groups = {str(g["id"]): g for g in self.home.groups()}
         only = {k for k, m in self.store.meta("lists", {}).items() if m.get("ip") and not m.get("n")}  # solo indirizzi: li ferma il firewall
         def put(scope, cats, mine, nets, about):
-            x = {"type": ",".join(x for c in cats for x in C[c][2]), "lists": ",".join(C[c][4] for c in cats if C[c][4] and c not in only), "wildcards": ",".join(dict.fromkeys([x for c in cats for x in C[c][3]] + mine))}
+            x = {"type": ",".join(x for c in cats for x in C[c][2]), "lists": ",".join(C[c][4] for c in cats if C[c][4] and c not in only and c not in ready.WHOLE and "%" not in C[c][4]), "wildcards": ",".join(dict.fromkeys([x for c in cats for x in C[c][3] + (self.whole(c) if c in ready.WHOLE else [])] + mine))}
             if any(x.values()): out[scope] = {"enabled": "1", **x, "allowlists": free, "source_nets": ",".join(nets), "description": "EzyOpn: " + about}
         for scope, cats in f.items():
             cats = [c for c in C if c in cats]

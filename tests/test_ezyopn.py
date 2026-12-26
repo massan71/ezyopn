@@ -2,7 +2,7 @@ import base64, hashlib, http.client, io, json, os, re, shutil, socket, sqlite3, 
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from datetime import datetime
-from ezyopn import apps, auth, backup, census, cipher, clock, console, control, detective, dhcp, dns, fingerbank, fixed, doctor, ettore, habits, household, line, lookout, mcp, notify, omada, phone, protect, reputation, rules, shaper, scanner, setup, signs, sites, speed, tunnel, update, events, filterlog, inventory, traffic, watch, upgrade
+from ezyopn import apps, auth, backup, census, cipher, clock, console, control, detective, dhcp, dns, fingerbank, fixed, doctor, ettore, habits, household, line, lookout, mcp, notify, omada, phone, protect, ready, reputation, rules, shaper, scanner, setup, signs, sites, speed, tunnel, update, events, filterlog, inventory, traffic, watch, upgrade
 from ezyopn.__main__ import Service
 from ezyopn.store import Store
 from ezyopn.opnsense import Opnsense, OpnError
@@ -1104,6 +1104,21 @@ class EndToEnd(unittest.TestCase):
             self.assertRaises(rules.RuleError, L.list_delete, {"id": "adult"}); self.assertRaises(rules.RuleError, lookout.public, "https://127.0.0.1/x")
             i = L.list_save({"name": "Rotto", "url": "https://elenchi.example/niente"})["id"]; self.assertTrue(wait(lambda: s.store.meta("lists", {}).get(i, {}).get("error")))
             s.store.write("UPDATE alarms SET ts=0 WHERE kind='site'"); L.tick(); self.assertEqual(al(), []); L.save({"on": []}); self.assertFalse(L.active())
+        finally:
+            s.stop.set(); th.join(20)
+
+    def test_ready(self):
+        for k, v in ready.LISTS.items(): self.assertTrue(re.fullmatch("[a-z]+", k)); self.assertEqual(len(v), 6); self.assertTrue(all(sites.domain(d) for d in v[4]) if isinstance(v[4], list) else lookout.address(v[4]) and "%" not in v[4])
+        self.assertTrue(ready.WHOLE <= {"pro_" + k for k in ready.LISTS}); s, th = self.controlled(); L = s.lookout; web = {"Dating": "# File\ntinder.com\nbadoo.com\nbrutto_nome.example\n", "samsung": "*.pubblicita.example\n", "Big": "", "hosts": "0.0.0.0 a.example\n"}; L.fetch = lambda u: iter(next(v for k, v in web.items() if k in u).splitlines(True)); home = lambda: next((x for x in self.dnsbl.values() if x["description"] == "EzyOpn: tutta la casa"), {}); row = lambda k: next(x for x in L.ready()["lists"] if x["key"] == k)
+        try:
+            self.assertFalse(any(x["on"] for x in L.ready()["lists"])); self.assertRaises(rules.RuleError, L.ready_save, {"key": "boh", "on": True}); s.filters.save({"scope": "all", "on": ["games"]})
+            L.ready_save({"key": "samsung", "on": True}); L.ready_save({"key": "samsung", "on": True}); self.assertTrue(wait(lambda: "native.samsung" in home().get("lists", ""))); self.assertIn("roblox.com", home()["wildcards"]); self.assertEqual((row("samsung")["on"], row("samsung")["blocked"]), (True, ["Tutta la casa"])); self.assertTrue(wait(lambda: row("samsung")["n"] == 1))
+            # elenco corto senza asterischi: i nomi li diamo noi, con i sottodomini, e non l'indirizzo
+            L.ready_save({"key": "dating", "on": True}); L.ready_save({"key": "remote", "on": True}); self.assertTrue(wait(lambda: "tinder.com" in home().get("wildcards", "") and "anydesk.com" in home()["wildcards"])); self.assertNotIn("Dating", home()["lists"]); self.assertNotIn("brutto", home()["wildcards"]); self.assertIn("ShadowWhisperer", next(x for x in L.view()["lists"] if x["key"] == "pro_dating")["about"])
+            web["Dating"] = "\n".join(f"s{i}.example" for i in range(ready.MOST + 5)); s.store.set_meta("lists", {**s.store.meta("lists"), "pro_dating": {**s.store.meta("lists")["pro_dating"], "ts": 1}}); L.wake.set(); self.assertTrue(wait(lambda: row("dating")["error"])); self.assertIn("tinder.com", L.whole("pro_dating"))
+            self.assertRaisesRegex(rules.RuleError, "già pronto", L.list_save, {"id": "pro_samsung", "name": "x", "url": "https://x.example/a"}); self.assertRaisesRegex(rules.RuleError, "%", L.list_save, {"name": "x", "url": "https://x.example/a%20b"})
+            L.save({"on": ["pro_dating"]}); self.assertTrue(row("dating")["warn"]); L.ready_save({"key": "dating", "on": False}); self.assertEqual((row("dating")["on"], L.settings()["on"], L.whole("pro_dating")), (False, [], [])); self.assertTrue(wait(lambda: "tinder.com" not in home()["wildcards"])); L.ready_save({"key": "samsung", "on": False}); L.ready_save({"key": "remote", "on": False}); self.assertTrue(wait(lambda: not home().get("lists") and "anydesk" not in home()["wildcards"])); self.assertEqual(s.house.settings()["filters"]["all"], ["games"])
+            L.list_save({"name": "roku", "domains": "a.it"}); self.assertRaisesRegex(rules.RuleError, "si chiama", L.ready_save, {"key": "roku", "on": True})
         finally:
             s.stop.set(); th.join(20)
 

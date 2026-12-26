@@ -49,7 +49,7 @@ class Health(threading.Thread):
             on, S, L = s.sites.settings()["on"] or s.lookout.active(), s.sites, s.lookout
             why = S.error or ("Le statistiche di Unbound sono spente" if S.off else "Le richieste arrivano tutte da OPNsense: i dispositivi non si distinguono" if S.blind else None)
             part("sites", "Siti visitati e avvisi", on, on and why, "sites" if s.sites.settings()["on"] else "watch", fix="In OPNsense, Reporting, Unbound DNS, scheda delle impostazioni: metti la spunta su Enabled" if S.off else UNBOUND if S.error else "")
-            broken = [n for k, n in L.names().items() if (self.store.meta("lists", {}).get(k) or {}).get("error") and (k in L.settings()["on"] or k.startswith("mio"))]
+            broken = [n for k, n in L.names().items() if (self.store.meta("lists", {}).get(k) or {}).get("error") and (k in L.settings()["on"] or k.startswith(("mio", "pro_")))]
             if broken: add("watchlists", "Elenchi di siti", "warn", "Non aggiornati: " + ", ".join(broken), "", "watch")
             if c.slow_error: add("slow", "Linea lenta", "bad", c.slow_error, "In OPNsense aggiungi all'utente ezyopn il permesso «Firewall: Shaper»" if "403" in c.slow_error else "", "people")
             if c.free_error: add("free", "Accesso d'emergenza", "bad", c.free_error)
