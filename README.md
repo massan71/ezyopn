@@ -59,6 +59,7 @@ Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsen
 
 - **Ettore:** il copilota, con l'API di Ollama. Risponde sulla rete, prepara le regole e scrive il riepilogo del mattino.
 - **Riconoscimento** del tipo di dispositivo con Fingerbank, facoltativo.
+- **DNS cifrato** con il fornitore che scegli, anche per chi ha impostato un altro DNS.
 - **Scansione della rete:** porte aperte e servizi di tutti i dispositivi, con un avviso quando ne compare una nuova.
 - **Controllo di sicurezza** di un dispositivo con Nuclei: falle note e password di fabbrica, facoltativo.
 - **Plugin facoltativo: app usate** da ogni dispositivo e persona ([schermata](docs/app.png)).
@@ -66,7 +67,7 @@ Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsen
 
 Appena installato legge soltanto. Tutto ciò che modifica la rete si attiva a parte. Usa l'API ufficiale e la libreria standard di Python, senza altre dipendenze.
 
-> In uso su un sistema vero con OPNsense 26.7: installazione, app, pausa, regole, traffico, linea, filtri DNS, siti visitati, blocco dei paesi, elenchi di indirizzi pericolosi, Suricata, plugin ntopng, Fingerbank, notifiche, Ettore, Tailscale e collegamento con Claude. Provati per ora solo con un OPNsense simulato: scansione della rete, elenchi con indirizzi e nelle regole, gruppi, modalità, quarantena, VPN per dispositivo, VirusTotal, plugin VPN (il tunnel è provato con gluetun vero, le regole solo simulate), CrowdSec, controllo dei dispositivi con Nuclei, indagini con Claude, copia di sicurezza, Home Assistant e tunnel Cloudflare. Se qualcosa non va, apri una segnalazione.
+> In uso su un sistema vero con OPNsense 26.7: installazione, app, pausa, regole, traffico, linea, filtri DNS, siti visitati, blocco dei paesi, elenchi di indirizzi pericolosi, Suricata, plugin ntopng, Fingerbank, notifiche, Ettore, Tailscale e collegamento con Claude. Provati per ora solo con un OPNsense simulato: DNS cifrato, scansione della rete, elenchi con indirizzi e nelle regole, gruppi, modalità, quarantena, VPN per dispositivo, VirusTotal, plugin VPN (il tunnel è provato con gluetun vero, le regole solo simulate), CrowdSec, controllo dei dispositivi con Nuclei, indagini con Claude, copia di sicurezza, Home Assistant e tunnel Cloudflare. Se qualcosa non va, apri una segnalazione.
 
 EzyOpn è un progetto indipendente, non affiliato a OPNsense o Deciso.
 
@@ -188,6 +189,8 @@ OPNsense non ha permessi di sola lettura per queste pagine: ognuno dà anche la 
 **Siti visitati.** Il registro legge le statistiche di Unbound: si accendono in OPNsense, Reporting, Unbound DNS. È spento all'inizio, dura tre giorni (o uno, o sette) e si cancella quando lo spegni. Non va a Ettore, a Claude o al SIEM; i siti che scegli di bloccare o consentire compaiono invece nella cronologia delle modifiche. OPNsense conserva per conto suo le richieste per sette giorni. Mostra i nomi chiesti al DNS, non le pagine lette. Avvisa chi vive in casa prima di accenderlo.
 
 **Scansione della rete.** Dalla pagina Sicurezza. Prova oltre mille porte TCP su ogni dispositivo collegato, a ritmo lento, e riconosce il servizio che risponde; segnala quelli pericolosi, come Telnet, o un database che risponde senza password. La prima volta fa da riferimento, poi avvisa delle porte nuove. Con Nuclei attivo cerca anche falle note e password di fabbrica, solo dove c'è qualcosa di aperto. Parte quando la chiedi o, se vuoi, una notte alla settimana. Non usa Nmap: la sua licenza non è compatibile con quella di EzyOpn. OPNsense, EzyOpn, le porte delle stampanti e i dispositivi che escludi restano fuori.
+
+**DNS cifrato.** Dalla pagina Filtri. Unbound manda le richieste a un fornitore con DNS over TLS: Quad9, DNS4EU, Cloudflare, Google o uno tuo. L'operatore non vede più quali siti cerchi, il fornitore sì; i filtri continuano a valere. EzyOpn prova prima il fornitore, compreso il certificato, poi controlla che la casa risolva ancora i nomi e altrimenti torna indietro. Se in OPNsense è acceso «Use System Nameservers», o c'è già un DNS over TLS per tutti i siti, te lo dice e non tocca nulla. «Porta tutti al DNS di casa» reindirizza anche chi ha impostato un altro DNS (solo IPv4) e chiede il permesso `Firewall: NAT: Destination NAT`.
 
 **Elenchi.** In Allarmi, Scegli, Siti da controllare. Un elenco tuo può contenere siti, indirizzi IP e reti, scritti a mano o presi da un indirizzo web, con porte facoltative. Si può bloccare per tutta la casa o per un gruppo, usare in una regola per un dispositivo e a orari, usare solo per avvisarti, oppure segnare «Mi fido» per spegnere gli avvisi di protezione che lo riguardano. Da un avviso o dai siti visitati aggiungi una voce con un tocco. I siti li ferma il DNS, quindi cambiano entro un paio di minuti e chi usa un altro DNS li aggira; gli indirizzi li ferma il firewall, fino a 10.000 per elenco. Tra quelli pronti ci sono la rete Tor ([FireHOL](https://github.com/firehol/blocklist-ipsets)), i siti appena nati con un nome casuale ([HaGeZi](https://github.com/hagezi/nrd)) e il Private Relay di Apple: sono spenti all'inizio.
 

@@ -486,6 +486,26 @@ Object.assign(pages, {
       s.scans.length > 1 ? el("details", { class: "card" }, el("summary", {}, el("b", {}, "Controlli precedenti")), el("div", {}, ...s.scans.slice(1).map(x => info(when(x.ts), x.state === "failed" ? x.error || "" : `${x.ports.length} porte aperte`, x.state === "failed" ? "Non completato" : x.found.length ? num(x.found.length) + " problemi" : "A posto")))) : null,
       el("div", { class: "mute" }, "Un risultato pulito non vuol dire sicuro: trova solo problemi già noti. Le descrizioni sono in inglese, come le scrive Nuclei. I controlli si aggiornano da soli ogni settimana.")];
   },
+  async dns() {
+    await getCaps();
+    if (!caps.control) return [back("Filtri", "#filters"), el("h1", {}, "DNS cifrato"), off("--enable-control")];
+    const d = await api("/api/cipher"), say = saying(), top = [back("Filtri", "#filters"), el("h1", {}, "DNS cifrato")];
+    if (d.step) { setTimeout(() => location.hash === "#dns" && show(), 2000); return [...top, el("div", { class: "card", role: "status" }, el("b", {}, d.step + "…"), el("div", { class: "mute" }, "Di solito meno di un minuto. I siti possono non aprirsi per qualche secondo."))]; }
+    if (form?.key !== "dns") form = { key: "dns", provider: d.provider, servers: d.servers, name: d.name };
+    const f = form, own = f.provider === "own", changed = !d.on || f.provider !== d.provider || own && (f.servers !== d.servers || f.name !== d.name);
+    const send = b => async () => { await api("/api/cipher", b); form = null; await show(); };
+    const sw = (k, title, about) => el("div", { class: "row1" }, el("div", {}, el("b", {}, title), el("div", { class: "mute" }, about)), el("button", { type: "button", role: "switch", class: "switch", "aria-checked": String(d[k]), "aria-label": title, onclick: async e => { e.currentTarget.disabled = true; try { await send({ [k]: !d[k] })(); } catch (x) { fail(x, say); } } }));
+    return [...top, d.error ? el("div", { class: "warn" }, /403/.test(d.error) ? "Manca un permesso: in OPNsense aggiungi all'utente ezyopn " + (/d_nat/.test(d.error) ? "«Firewall: NAT: Destination NAT»." : "«Services: Unbound».") : d.error) : null,
+      d.on ? el("div", { class: "card " + (d.down ? "warn" : "ok") }, el("div", { class: "tag" }, d.down ? "Non risponde" : "Acceso"), el("b", {}, d.title), el("div", {}, d.down ? (d.fallback ? "Per ora le richieste passano senza cifratura." : "I siti possono non aprirsi: scegli un altro fornitore.") : d.ms ? `Risponde in ${num(d.ms)} ms` : "Lo controllo tra poco"))
+        : el("div", { class: "card" }, "Oggi le richieste DNS escono in chiaro: l'operatore può vedere quali siti cerca la casa. Con il DNS cifrato le vede solo il fornitore che scegli qui. I filtri di EzyOpn continuano a funzionare."), say,
+      el("h2", {}, "Fornitore"), el("div", { class: "card list" }, ...[...d.providers, { key: "own", name: "Un altro", about: "Con DNS over TLS, per esempio il tuo profilo NextDNS" }].map(p => el("label", { class: "pick" }, el("input", { type: "radio", name: "dp", checked: f.provider === p.key, onchange: () => { f.provider = p.key; show(); } }), el("span", {}, p.name, el("small", {}, p.about))))),
+      own ? el("div", { class: "card" }, el("label", { for: "ds" }, "Indirizzi IP, uno o due"), el("input", { id: "ds", value: f.servers, placeholder: "9.9.9.9, 149.112.112.112", autocomplete: "off", oninput: e => f.servers = e.target.value }), el("label", { for: "dn" }, "Nome del server"), el("input", { id: "dn", value: f.name, placeholder: "dns.esempio.it", autocapitalize: "none", autocomplete: "off", spellcheck: "false", oninput: e => f.name = e.target.value })) : null,
+      changed || own ? act(d.on ? "Usa questo" : "Accendi il DNS cifrato", "main", send({ on: true, provider: f.provider, ...(own && { servers: f.servers, name: f.name }) }), say) : null,
+      d.on ? act("Spegni", "", send({ on: false }), say) : null,
+      d.on ? el("div", { class: "card" }, sw("fallback", "Se non risponde, usa il DNS normale", "Acceso: la casa naviga sempre, anche senza cifratura. Spento: cifratura sempre, ma se il fornitore si ferma i siti non si aprono")) : null,
+      el("div", { class: "card" }, sw("catch", "Porta tutti al DNS di casa", "Anche chi ha un altro DNS impostato, come 8.8.8.8: così valgono i filtri e la cifratura. Solo IPv4"), d.bypass ? null : el("div", { class: "mute" }, "I browser con un DNS cifrato proprio lo aggirano: blocca anche «Aggiramento» nei Filtri.")),
+      el("div", { class: "mute" }, "Cifra le domande, non la navigazione: l'operatore vede ancora gli indirizzi a cui ti colleghi. I dispositivi in VPN con «Anche le richieste DNS» usano il DNS della VPN. Se dopo il cambio la casa non risolve più i nomi, EzyOpn torna da solo a com'era.")];
+  },
   async census() {
     await getCaps();
     const c = await api("/api/census"), r = c.running, say = saying(), last = c.runs.at(-1), top = [back("Sicurezza", "#security"), el("h1", {}, "Scansione della rete")];
@@ -712,7 +732,7 @@ Object.assign(pages, {
       f.scopes.length > 1 ? el("div", { class: "chips" }, ...f.scopes.map(s => el("button", { "aria-pressed": String(s === cur), onclick: () => { form = { key: "f", scope: s.scope }; show(); } }, s.name))) : null,
       el("div", { class: "card list" }, ...f.categories.map(c => { const on = cur.on.includes(c.key); return el("div", { class: "row" }, el("div", {}, el("b", {}, c.name), el("small", {}, c.about)),
         el("button", { type: "button", role: "switch", class: "switch", "aria-checked": String(on), "aria-label": c.name, onclick: async e => { e.currentTarget.disabled = true; try { await api("/api/filters", { scope: cur.scope, on: on ? cur.on.filter(x => x !== c.key) : [...cur.on, c.key] }); show(); } catch (x) { fail(x, say); } } })); })),
-      say, el("a", { class: "card row1", href: "#watch" }, el("div", {}, el("b", {}, "Elenchi tuoi e avvisi"), el("div", { class: "mute" }, "Aggiungi un elenco, o ricevi un avviso senza bloccare")), "›"), chosen(f.chosen, f.busy), el("a", { class: "card row1", href: "#sites" }, el("div", {}, el("b", {}, "Siti visitati"), el("div", { class: "mute" }, "Trova cosa ha fermato un filtro")), "›"), el("div", { class: "mute" }, "Vale per chi usa il DNS di OPNsense (Unbound). «Aggiramento» ferma chi prova a usarne un altro cifrato. App già aperte possono continuare per qualche minuto.")];
+      say, el("a", { class: "card row1", href: "#dns" }, el("div", {}, el("b", {}, "DNS cifrato"), el("div", { class: "mute" }, "L'operatore non vede quali siti chiedi")), "›"), el("a", { class: "card row1", href: "#watch" }, el("div", {}, el("b", {}, "Elenchi tuoi e avvisi"), el("div", { class: "mute" }, "Aggiungi un elenco, o ricevi un avviso senza bloccare")), "›"), chosen(f.chosen, f.busy), el("a", { class: "card row1", href: "#sites" }, el("div", {}, el("b", {}, "Siti visitati"), el("div", { class: "mute" }, "Trova cosa ha fermato un filtro")), "›"), el("div", { class: "mute" }, "Vale per chi usa il DNS di OPNsense (Unbound). «Aggiramento» ferma chi prova a usarne un altro cifrato. App già aperte possono continuare per qualche minuto.")];
   },
   async traffic() {
     await getCaps();

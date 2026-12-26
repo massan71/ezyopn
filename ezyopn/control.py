@@ -285,6 +285,9 @@ class Control:
             if self.store.meta("crowd_made", False):
                 self._geo_drop(["bad_crowd", "bad_crowdin"])
                 self.store.set_meta("crowd_made", False)
+            if self.store.meta("dot_made") or self.store.meta("dot_nat"):
+                from .cipher import turn_off
+                turn_off(self.fw, self.store, self._id, self.tag)
             if self.store.meta("ts_was"):
                 from .tail import turn_off
                 turn_off(self.fw, self.store, self._id)

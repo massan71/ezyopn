@@ -42,6 +42,8 @@ class Health(threading.Thread):
         h = s.house.settings()
         if s.filters: part("filters", "Filtri DNS", any(h["filters"].values()) or any(h["domains"].values()), s.filters.error, "filters", fix=UNBOUND)
         if c:
+            x = s.cipher.settings()
+            part("cipher", "DNS cifrato", x["on"], s.cipher.error or s.cipher.down and f"{s.cipher.title(x)} non risponde" + (": per ora le richieste passano senza cifratura" if x["fallback"] else ""), "dns", fix=UNBOUND)
             on, S, L = s.sites.settings()["on"] or s.lookout.active(), s.sites, s.lookout
             why = S.error or ("Le statistiche di Unbound sono spente" if S.off else "Le richieste arrivano tutte da OPNsense: i dispositivi non si distinguono" if S.blind else None)
             part("sites", "Siti visitati e avvisi", on, on and why, "sites" if s.sites.settings()["on"] else "watch", fix="In OPNsense, Reporting, Unbound DNS, scheda delle impostazioni: metti la spunta su Enabled" if S.off else UNBOUND if S.error else "")

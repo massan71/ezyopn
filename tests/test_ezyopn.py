@@ -1,8 +1,8 @@
-import base64, hashlib, http.client, io, json, os, re, shutil, socket, sqlite3, ssl, subprocess, sys, tarfile, tempfile, threading, time, tomllib, unittest, zoneinfo, urllib.error, urllib.request, unittest.mock
+import base64, hashlib, http.client, io, json, os, re, shutil, socket, sqlite3, ssl, struct, subprocess, sys, tarfile, tempfile, threading, time, tomllib, unittest, zoneinfo, urllib.error, urllib.request, unittest.mock
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from datetime import datetime
-from ezyopn import apps, auth, backup, census, console, control, detective, dhcp, dns, fingerbank, doctor, ettore, habits, household, line, lookout, mcp, notify, protect, reputation, rules, scanner, setup, signs, sites, speed, tunnel, update, events, filterlog, inventory, traffic, watch
+from ezyopn import apps, auth, backup, census, cipher, console, control, detective, dhcp, dns, fingerbank, doctor, ettore, habits, household, line, lookout, mcp, notify, protect, reputation, rules, scanner, setup, signs, sites, speed, tunnel, update, events, filterlog, inventory, traffic, watch
 from ezyopn.__main__ import Service
 from ezyopn.store import Store
 from ezyopn.opnsense import Opnsense, OpnError
@@ -102,6 +102,7 @@ class EndToEnd(unittest.TestCase):
 
         self.nics, self.ports, self.gws, self.nat, self.todo = {"wan": {"if": "vtnet0", "descr": "WAN"}, "lan": {"if": "vtnet1", "descr": "LAN"}, "opt1": {"if": "vlan01", "descr": "IoT"}}, {"vtnet0": "vtnet0 (bc:24:11:00:00:01)", "vtnet1": "vtnet1 (bc:24:11:00:00:02)", "vlan01": "vlan01 iot"}, {}, {}, {}
         self.slow, self.fetch, self.queries, self.clients, self.dnson, self.crowd = 0, [], [], {}, "1", False
+        self.unbound = {"forwarding": {"enabled": "0"}, "dots": {"dot": []}}; self.unboundstarts = 0
         self.hours, self.totals = [], {"total": 0, "top": [], "top_blocked": [], "blocked": {"total": 0}}  # vuoti, come li scrive PHP
         self.ids, self.sets, self.alerts = {"enabled": "0", "mode": "netmap", "interfaces": "wan"}, {f: "0" for f in protect.RULESETS + ["emerging-games.rules"]}, []
         def ids(p, b):  # come IDS/Api: impostazioni, gruppi di regole, servizio
@@ -122,7 +123,7 @@ class EndToEnd(unittest.TestCase):
                     code = 404 if me.tail is None else 200; raw = json.dumps({"errorMessage": "Endpoint not found"} if code == 404 else {"settings": {**me.tail, "subnets": {"subnet4": me.tailnets or []}}} if "settings" in s.path else me.tailstate).encode()
                     s.send_response(code); s.send_header("Content-Length", str(len(raw))); s.end_headers(); s.wfile.write(raw); return
                 if "core/backup" in s.path: raw = b'<?xml version="1.0"?>\n<opnsense><system/>SEGRETO-FW</opnsense>'; s.send_response(200); s.send_header("Content-Length", str(len(raw))); s.end_headers(); s.wfile.write(raw); return
-                data = {"enabled": me.dnson} if "overview/is_enabled" in s.path else {"rows": me.queries[:1000], "total": len(me.queries)} if "search_queries" in s.path else me.hours if s.path.endswith("rolling/24") else me.totals if "overview/totals" in s.path else {"status": "ok", "data": {"total": {"recursion": {"time": {"avg": "0.0321", "median": "0.01"}}}}} if "unbound/diagnostics" in s.path else {"1790000000": me.clients, "1790000600": me.clients} if "overview/rolling" in s.path else ({"uuid": "x"} if me.crowd else []) if "get_alias_u_u" in s.path else [{"mac": "aa:00:00:00:00:51", "ip": "2a00:1:2:3::51", "intf": "igb1", "intf_description": "LAN"}] if "get_ndp" in s.path else \
+                data = {"unbound": me.unbound} if s.path.endswith("unbound/settings/get") else {"enabled": me.dnson} if "overview/is_enabled" in s.path else {"rows": me.queries[:1000], "total": len(me.queries)} if "search_queries" in s.path else me.hours if s.path.endswith("rolling/24") else me.totals if "overview/totals" in s.path else {"status": "ok", "data": {"total": {"recursion": {"time": {"avg": "0.0321", "median": "0.01"}}}}} if "unbound/diagnostics" in s.path else {"1790000000": me.clients, "1790000600": me.clients} if "overview/rolling" in s.path else ({"uuid": "x"} if me.crowd else []) if "get_alias_u_u" in s.path else [{"mac": "aa:00:00:00:00:51", "ip": "2a00:1:2:3::51", "intf": "igb1", "intf_description": "LAN"}] if "get_ndp" in s.path else \
                     {"name": "fw", "versions": ["OPNsense 26.7.1-amd64"], "updates": me.pending} if "system_information" in s.path else {"status": "ok", "stats": me.stats} if "rule_stats" in s.path else \
                     {"rule": {"gateway": {"": {"value": "none", "selected": 1}, "WAN_GW": {"value": "WAN_GW - 198.51.100.1", "selected": 0}, "VPN_GW": {"value": "VPN_GW - 10.9.0.1", "selected": 0}, **{g["name"]: {"value": g["name"], "selected": 0} for g in me.gws.values()}}}} if s.path.endswith("filter/get_rule") else \
                     {"alias": {"geoip": {"url": "https://x/?license_key=SEGRETA", "usages": 0, "address_count": me.geo, "timestamp": "2026-12-22T10:00:00"}}} if "get_geo" in s.path else {"ids": {"general": {"enabled": me.ids["enabled"], "mode": {k: {"value": k, "selected": int(k == me.ids["mode"])} for k in ("pcap", "netmap", "divert")}, "interfaces": {k: {"value": k, "selected": int(k in me.ids["interfaces"].split(","))} for k in ("wan", "lan", "opt1")}}}} if "ids/settings/get" in s.path else \
@@ -174,7 +175,11 @@ class EndToEnd(unittest.TestCase):
                 elif "del_item" in p:  # un elenco usato da una regola non si elimina
                     n = me.aliases.get(p[-1], {}).get("name"); used = n and (any(n in (r["source_net"], r["destination_net"], r.get("destination_port")) for r in me.rules.values()) or any(r["source"]["network"] == n for r in me.nat.values()))
                     out = {"result": "failed"} if used else {"result": "deleted" if me.aliases.pop(p[-1], None) else "not found"}
-                elif p[-1] == "reconfigure": out = {"status": "ok"}
+                elif "set_dot" in p:
+                    x = b["dot"]; ok = UUID.fullmatch(p[-1]) and re.fullmatch(r"[\d.]+", x["server"]) and x["verify"] and x["port"].isdigit(); out = {"result": "saved" if ok else "failed"}
+                    if ok: self_ = me.unbound["dots"]; self_["dot"] = {**(self_["dot"] or {}), p[-1]: {**x, "type": {"dot": {"value": "DNS over TLS", "selected": 1}}}}
+                elif "del_dot" in p: out = {"result": "deleted" if (me.unbound["dots"]["dot"] or {}).pop(p[-1], None) else "not found"}
+                elif p[-1] == "reconfigure": me.unboundstarts += "unbound" in p; out = {"status": "ok"}
                 elif "set_dnsbl" in p:  # come Unbound.xml e Unbound.php
                     x = b["blocklist"]; codes = {"ag", "oisd0", "oisd1", "oisd2", *(f"hgz{i:03}" for i in range(1, 23))}; nets = [n for n in x["source_nets"].split(",") if n]
                     ok = all(c in codes for c in x["type"].split(",") if c) and all(re.fullmatch(r"([a-z0-9-]+\.)+[a-z0-9-]+", d) for d in x["wildcards"].split(",") if d) and len({n.partition("/")[2] for n in nets}) < 2 and x["description"]
@@ -1001,6 +1006,37 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual(s.settings(None)["finger"]["total"], len(s.devices({})))
         finally:
             s.stop.set(); th.join(20); fb.shutdown(); fb.server_close()
+
+    def test_cipher(self):
+        # la domanda e la prova cifrata, contro un server vero con un certificato di prova
+        q = cipher.question("example.com"); self.assertEqual(len(q), 29); ok = q[:2] + b"\x81\x80\0\1\0\1\0\0\0\0" + q[12:] + b"\xc0\x0c\0\1\0\1\0\0\0\x3c\0\4\x5d\xb8\xd8\x22"; self.assertTrue(cipher.answered(q, ok)); self.assertFalse(cipher.answered(q, b"zz" + ok[2:])); self.assertFalse(cipher.answered(q, ok[:3] + b"\x82" + ok[4:]))
+        srv = socket.create_server(("127.0.0.1", 0)); port = srv.getsockname()[1]
+        def loop():
+            while True:
+                try: c, _ = srv.accept()
+                except OSError: return
+                try:
+                    with self.tls.wrap_socket(c, server_side=True) as t: d = t.recv(500)[2:]; r = d[:2] + b"\x81\x80\0\1\0\1\0\0\0\0" + d[12:]; t.sendall(struct.pack("!H", len(r)) + r)
+                except OSError: pass
+        threading.Thread(target=loop, daemon=True).start(); good = ssl.create_default_context(cafile=self.cert); self.assertGreaterEqual(cipher.probe("127.0.0.1", "localhost", good, port), 0)
+        for name, ctx in (("altro.example", good), ("localhost", None)): self.assertRaises(OSError, cipher.probe, "127.0.0.1", name, ctx, port)  # nome sbagliato, certificato non fidato
+        srv.close(); s, th = self.controlled(); C = s.cipher; C.patience, asked, alive = .3, [], [True]; C.probe = lambda ip, n: asked.append((ip, n)) or (_ for _ in ()).throw(OSError("chiuso")) if n == "dns.google" else 12; C.lookup = lambda *a: alive[0]; dots = lambda: sorted((x["server"], x["verify"], x["port"], x["forward_first"]) for x in (self.unbound["dots"]["dot"] or {}).values()); done = lambda: wait(lambda: not C.step)
+        try:
+            C.save({"on": True, "provider": "quad9"}); self.assertRaises(rules.RuleError, C.save, {"on": True}) if C.step else None; done(); self.assertEqual((C.error, dots(), C.view()["on"], self.unboundstarts), (None, [("149.112.112.112", "dns.quad9.net", "853", "1"), ("9.9.9.9", "dns.quad9.net", "853", "1")], True, 1))
+            C.save({"provider": "own", "servers": "45.90.28.1", "name": "abc.dns.nextdns.io", "fallback": False}); done(); self.assertEqual(dots(), [("45.90.28.1", "abc.dns.nextdns.io", "853", "0")])
+            for bad in ({"servers": "192.168.1.1", "name": "a.it"}, {"servers": "x", "name": "a.it"}, {"servers": "9.9.9.9", "name": ""}, {"provider": "boh"}): self.assertRaises(rules.RuleError, C.save, {"provider": "own", **bad})
+            # fornitore muto: niente cambia. Casa che non risolve piu': tutto torna com'era
+            C.save({"provider": "google"}); done(); self.assertIn("853", C.error); self.assertEqual((dots()[0][1], C.settings()["provider"]), ("abc.dns.nextdns.io", "own"))
+            C.lookup = lambda *a: "one.one.one.one" not in str(self.unbound); C.save({"provider": "cloudflare"}); done(); self.assertIn("come prima", C.error); self.assertEqual((dots()[0][1], C.settings()["provider"]), ("abc.dns.nextdns.io", "own")); C.lookup = lambda *a: True
+            # chi ha un altro DNS: portato a quello di casa, senza toccare i server DNS della rete
+            C.save({"catch": True}); done(); r = next(iter(self.nat.values())); self.assertEqual((r["destination"]["not"], r["destination"]["port"], r["target"], r["source"]["not"], C.settings()["catch"], C.settings()["on"]), ("1", "53", s.fw_ip, "1", True, True)); self.assertTrue(self.by_name("_dnsfree"))
+            # fornitore caduto: avvisa alla seconda prova
+            C.probe = lambda *a: (_ for _ in ()).throw(OSError("giu'")); C.check(); self.assertFalse([a for a in s.alarms(None) if a["kind"] == "health"]); C.down -= 3600; C.check(); self.assertEqual(len([a for a in s.alarms(None) if a["kind"] == "health"]), 1); self.assertEqual(next(x for x in s.health.view()["parts"] if x["key"] == "cipher")["state"], "bad"); C.probe = lambda *a: 9; C.check(); self.assertFalse(C.view()["down"])
+            C.save({"on": False}); done(); self.assertEqual((dots(), C.settings()["on"]), ([], False))
+            for x in ({"forwarding": {"enabled": "1"}, "dots": {"dot": []}}, {"forwarding": {"enabled": "0"}, "dots": {"dot": {"zz": {"enabled": "1", "domain": "", "type": {"forward": {"selected": 1}}}}}}): self.unbound = x; C.save({"on": True}); done(); self.assertIn("In OPNsense", C.error); self.assertFalse(C.settings()["on"])
+            self.unbound = {"forwarding": {"enabled": "0"}, "dots": {"dot": {"zz": {"enabled": "1", "domain": "casa.lan"}}}}; C.save({"on": True}); done(); self.assertIsNone(C.error); s.control.remove_all(); self.assertEqual((list(self.unbound["dots"]["dot"]), self.nat, self.aliases), (["zz"], {}, {}))
+        finally:
+            s.stop.set(); th.join(20)
 
     def test_census(self):
         C = census; self.assertTrue(1000 < len(C.MANY) < 1300); self.assertFalse(set(C.MANY) & {515, *range(9100, 9108)})
