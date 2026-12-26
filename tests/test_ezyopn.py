@@ -822,9 +822,9 @@ class EndToEnd(unittest.TestCase):
                 if not good: h.send_response(401); h.send_header("WWW-Authenticate", 'Digest realm="F!Box SOAP-Auth",nonce="ABCDEF0123456789",algorithm=MD5,qop="auth"'); h.send_header("Content-Length", "0"); h.end_headers(); return
                 action = h.headers["SOAPAction"].strip('"').split("#")[1]
                 if me.fault: st, x = me.fault
-                elif action.endswith("GetVoIPStatus"): st, x = 200, "<NewX_AVM-DE_VoIPStatus>registered</NewX_AVM-DE_VoIPStatus>"
+                elif action.endswith("GetVoIPStatus"): st, x = 200, "<NewX_AVM-DE_VoIPStatus>" + accounts[int(re.search(r"Index>(\d+)<", body)[1])][1] + "</NewX_AVM-DE_VoIPStatus>"
                 else:
-                    l = "<X_AVM-DE_VoIPAccountList><AccountList>" + "".join(f"<Account><VoIPAccountIndex>{i}</VoIPAccountIndex><VoIPRegistrar>sip.example</VoIPRegistrar><VoIPNumber>{n}</VoIPNumber><VoIPUsername>segreto</VoIPUsername>" + (f"<X_AVM-DE_VoIPStatus>{s}</X_AVM-DE_VoIPStatus>" if s else "") + "</Account>" for i, (n, s) in enumerate(accounts)) + "</AccountList></X_AVM-DE_VoIPAccountList>"
+                    l = "<X_AVM-DE_VoIPAccountList><AccountList>" + "".join(f"<Account><VoIPAccountIndex>{i}</VoIPAccountIndex><VoIPRegistrar>sip.example</VoIPRegistrar><VoIPNumber>{n}</VoIPNumber><VoIPUsername>segreto</VoIPUsername>" + "<X_AVM-DE_VoIPStatus>%d</X_AVM-DE_VoIPStatus></Account>" % {"disabled": 0, "registered": 2}.get(s, 1) for i, (n, s) in enumerate(accounts)) + "</AccountList></X_AVM-DE_VoIPAccountList>"
                     st, x = 200, "<NewX_AVM-DE_VoIPAccountList>" + l.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") + "</NewX_AVM-DE_VoIPAccountList>"
                 raw = f'<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><u:{action}Response xmlns:u="{phone.SERVICE}">{x}</u:{action}Response></s:Body></s:Envelope>'.encode()
                 h.send_response(st); h.send_header("Content-Length", str(len(raw))); h.end_headers(); h.wfile.write(raw)
@@ -833,9 +833,9 @@ class EndToEnd(unittest.TestCase):
         return f.server_port
 
     def test_phone(self):
-        acc = [["0212345678", "registered"], ["0287654321", "not registered"], ["", ""], ["0299999999", "disabled"], ["0211112222", ""]]
+        acc = [["0212345678", "registered"], ["0287654321", "not registered"], ["", ""], ["0299999999", "disabled"], ["0211112222", "novità"]]
         port = self.fritz(acc); F = lambda pw="parola è lunga": phone.Fritz("127.0.0.1", "ezyopn", pw, port)
-        self.assertEqual([(n["number"], n["state"]) for n in F().numbers()], [("0212345678", "ok"), ("0287654321", "bad"), ("0299999999", "off"), ("0211112222", "ok")])
+        self.assertEqual([(n["number"], n["state"]) for n in F().numbers()], [("0212345678", "ok"), ("0287654321", "bad"), ("0299999999", "off"), ("0211112222", "unknown")])
         self.assertIn("<NewVoIPAccountIndex>4<", self.asked[-1][3]); self.assertNotIn("segreto", json.dumps(F().numbers())); self.assertNotIn("parola", json.dumps(self.asked))
         with self.assertRaises(phone.Refused): F("sbagliata").numbers()
         for fault, kind, word in (((500, "<errorCode>606</errorCode>"), phone.Refused, "permesso"), ((500, "<errorCode>820</errorCode>"), phone.PhoneError, "820"), ((404, ""), phone.PhoneError, "applicazioni"), ((200, "<x>"), phone.PhoneError, "valida"), ((200, "<!DOCTYPE a>"), phone.PhoneError, "valida")):

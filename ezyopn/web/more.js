@@ -287,7 +287,7 @@ function lineLamp(h) {
 }
 const vpnLamp = v => lamp("#vpn", "vpn", !v.on ? "off" : v.up ? "ok" : v.busy ? "wait" : "bad", "VPN", !v.on ? "Spenta" : v.up ? "Accesa" : v.busy ? "Si collega…" : "Non risponde",
   !v.on ? ["Tutti escono dalla linea normale"] : [v.up && v.country ? land(v.country) : null, v.up ? v.ip : null, v.all ? (v.free ? "Tutti tranne " + v.free : "Tutta la casa") : v.n === 1 ? "1 dispositivo" : v.n + " dispositivi", v.up ? null : "Chi la usa è senza Internet"]);
-const phoneLamp = p => lamp("#phone", "phone", p.state, "Telefono", p.error ? "Non verificabile" : { ok: "Operativo", bad: p.lost === p.total ? "Non operativo" : "Operativo in parte", wait: "In attesa", off: p.total ? "Disattivato" : "Nessun numero" }[p.state],
+const phoneLamp = p => lamp("#phone", "phone", p.state, "Telefono", p.error ? "Non verificabile" : { ok: "Operativo", bad: p.lost === p.total ? "Non operativo" : "Operativo in parte", wait: p.at ? "Stato sconosciuto" : "In attesa", off: p.total ? "Disattivato" : "Nessun numero" }[p.state],
   [p.error ? "Il FRITZ!Box non dà risposta" : p.lost ? (p.lost === 1 ? "1 numero caduto" : p.lost + " numeri caduti") + " su " + p.total : p.total === 1 ? "1 numero" : p.total ? p.total + " numeri" : null, p.call && !p.error ? "In chiamata" : null]);
 
 // Tailscale: entrare in casa da fuori. L'accesso si fa sul sito di Tailscale, qui non passa nessuna chiave.

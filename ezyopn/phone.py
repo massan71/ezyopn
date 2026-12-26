@@ -78,8 +78,8 @@ class Fritz:
         for a in tree(listed).iter("Account") if listed else ():
             number, i = re.sub(r"[^\d+*#]", "", pick(a, "VoIPNumber"))[:32], pick(a, "VoIPAccountIndex")
             if not number: continue  # posto libero
-            said = pick(a, "X_AVM-DE_VoIPStatus")
-            if not said and i.isdigit(): said = pick(self.call("X_AVM-DE_GetVoIPStatus", NewVoIPAccountIndex=i), "NewX_AVM-DE_VoIPStatus")
+            # nell'elenco i box veri scrivono lo stato come numero («2»), senza spiegarlo: il testo lo da' solo la domanda sul singolo numero
+            said = "" if not i.isdigit() else pick(self.call("X_AVM-DE_GetVoIPStatus", NewVoIPAccountIndex=i), "NewX_AVM-DE_VoIPStatus")
             out[number] = {"number": number, "provider": "".join(c for c in pick(a, "VoIPRegistrar") if c.isprintable())[:80], "state": STATES.get(said.lower(), "unknown")}
         return list(out.values())
 
