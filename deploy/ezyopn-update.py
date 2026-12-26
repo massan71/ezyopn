@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Aggiorna EzyOpn da GitHub. Lo avvia systemd come root quando l'app lascia la richiesta.
+"""Aggiorna EzyOpn all'ultima release pubblicata su GitHub. Lo avvia systemd come root quando l'app lascia la richiesta.
 
 L'app non sceglie che cosa installare: il contenuto della richiesta non viene letto, e il repository e' scritto qui.
 Se la versione nuova non risponde, torna quella di prima.
@@ -26,11 +26,27 @@ def get(url, limit):
 
 
 def download(into):
-    sha = json.loads(get(f"https://api.github.com/repos/{REPO}/commits/main", 5_000_000))["sha"]
+    tag = str(json.loads(get(f"https://api.github.com/repos/{REPO}/releases/latest", 5_000_000))["tag_name"])
+    if not re.fullmatch(r"v?\d{1,5}(\.\d{1,5}){1,3}", tag): raise ValueError("versione non riconosciuta")
+    sha = json.loads(get(f"https://api.github.com/repos/{REPO}/commits/{tag}", 5_000_000))["sha"]
     if not re.fullmatch(r"[0-9a-f]{40}", sha): raise ValueError("versione non riconosciuta")
     with tarfile.open(fileobj=io.BytesIO(get(f"https://codeload.github.com/{REPO}/tar.gz/{sha}", 60_000_000)), mode="r:gz") as t: t.extractall(into, **({"filter": "data"} if hasattr(tarfile, "data_filter") else {}))
     top, = os.listdir(into)
-    return os.path.join(into, top), sha
+    src = os.path.join(into, top)
+    new, now = version(src), version(APP)
+    if new != numbers(tag): raise ValueError("il contenuto non corrisponde alla versione pubblicata")
+    if now and new < now: raise ValueError("la versione installata è già più recente dell'ultima release")
+    return src, sha
+
+
+def numbers(text): return tuple(map(int, text.lstrip("v").split(".")))
+
+
+def version(folder):
+    try:
+        with open(os.path.join(folder, "ezyopn", "events.py"), encoding="utf-8") as f: m = re.search(r'^VERSION = "(\d+(?:\.\d+)*)"', f.read(), re.M)
+        return m and numbers(m[1])
+    except OSError: return None
 
 
 def check(src):

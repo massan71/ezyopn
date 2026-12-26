@@ -1116,11 +1116,14 @@ class EndToEnd(unittest.TestCase):
 
     def test_updates(self):
         import importlib.util
-        d = self.d; A, B = "a" * 40, "b" * 40
-        with open(d + "/REVISION", "w") as f: f.write(A + "\n")
-        commits = [{"sha": B, "commit": {"message": "Nuova cosa\n\ndettagli"}}]
-        u = update.Updates(lambda p: {"commits": commits} if p == f"/compare/{A}...main" else 1 / 0, d + "/req", d + "/state", d + "/unit", d)
-        v = u.view(); self.assertEqual((v["available"], v["news"], v["ready"], v["busy"]), (True, ["Nuova cosa"], False, False))
+        d = self.d; B = "b" * 40
+        rel = {"tag_name": "v99.1", "body": "Testo\n\n- **Nuova** cosa con [guida](https://x.it/a)\n- `altro`\n"}
+        u = update.Updates(lambda p: rel if p == "/releases/latest" else 1 / 0, d + "/req", d + "/state", d + "/unit", d)
+        v = u.view(); self.assertEqual((v["available"], v["news"], v["ready"], v["busy"]), (True, ["Nuova cosa con guida", "altro"], False, False))
+        def seen(tag): rel["tag_name"] = tag; u.at = 0; v = u.view(); return v["available"], v["news"], bool(v["error"])
+        self.assertEqual([seen(x) for x in ("v0.1", "v" + update.VERSION, "v0.9.9", "main")], [(False, [], False)] * 3 + [(False, [], True)])  # mai indietro, e solo versioni vere
+        self.assertLess(update.number("0.9"), update.number("v0.24.1")); self.assertLess(update.number("0.24.1"), update.number("0.25"))
+        u.fetch = lambda p: (_ for _ in ()).throw(urllib.error.HTTPError(p, 404, "x", {}, None)); u.at = 0; self.assertIsNone(u.view()["error"])
         with self.assertRaises(rules.RuleError): u.start()
         open(d + "/unit", "w").close(); u.start(); self.assertTrue(u.view()["busy"])
         with self.assertRaises(rules.RuleError): u.start()
@@ -1129,13 +1132,18 @@ class EndToEnd(unittest.TestCase):
         sp = importlib.util.spec_from_file_location("upd", root + "/deploy/ezyopn-update.py"); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
         from unittest import mock
         app = d + "/app"; m.APP, m.REQUEST, m.STATE = app, d + "/req", d + "/state"
-        def pack(code="x = 1", install=f"echo nuova > {app}/v"):
-            shutil.rmtree(app, ignore_errors=True); shutil.rmtree(app + ".prima", ignore_errors=True); os.mkdir(app); open(app + "/v", "w").write("vecchia\n")
+        def pack(code="x = 1", install=f"echo nuova > {app}/v", ver="99.1", had="0.2"):
+            shutil.rmtree(app, ignore_errors=True); shutil.rmtree(app + ".prima", ignore_errors=True); os.mkdir(app); open(app + "/v", "w").write("vecchia\n"); os.mkdir(app + "/ezyopn"); open(app + "/ezyopn/events.py", "w").write(f'VERSION = "{had}"\n')
             b = io.BytesIO()
             with tarfile.open(fileobj=b, mode="w:gz") as t:
-                for n, c in (("install.sh", install), ("ezyopn/__main__.py", code), ("ezyopn/web/index.html", "EzyOpn")):
+                for n, c in (("install.sh", install), ("ezyopn/__main__.py", code), ("ezyopn/web/index.html", "EzyOpn"), ("ezyopn/events.py", f'VERSION = "{ver}"\n')):
                     i = tarfile.TarInfo(f"ezyopn-{B}/{n}"); i.size = len(c); t.addfile(i, io.BytesIO(c.encode()))
-            return lambda url, limit: json.dumps({"sha": B}).encode() if url.startswith("https://api.github.com/repos/massan71/ezyopn/") else b.getvalue()
+            G = "https://api.github.com/repos/massan71/ezyopn/"
+            def get(url, limit):
+                if url == G + "releases/latest": return b'{"tag_name": "v99.1"}'
+                if url == G + "commits/v99.1": return json.dumps({"sha": B}).encode()
+                self.assertEqual(url, f"https://codeload.github.com/massan71/ezyopn/tar.gz/{B}"); return b.getvalue()
+            return get
         def go(get, health):
             with mock.patch.object(m, "get", get), mock.patch.object(m, "healthy", mock.Mock(side_effect=health)), mock.patch("builtins.print"), mock.patch.object(m.subprocess, "run", wraps=subprocess.run) as run:
                 run.side_effect = lambda a, **k: subprocess.CompletedProcess(a, 0) if a[0] == "systemctl" else mock.DEFAULT
@@ -1146,6 +1154,7 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(go(pack(install=f"echo rotta > {app}/v; exit 3"), [True]), ("failed", "vecchia"))
         self.assertEqual(go(pack(code="def ("), []), ("failed", "vecchia"))  # codice rotto: non si installa nemmeno
         self.assertEqual(go(lambda *a: b"{}", []), ("failed", "vecchia"))
+        self.assertEqual(go(pack(ver="98"), []), ("failed", "vecchia")); self.assertEqual(go(pack(had="99.2"), []), ("failed", "vecchia"))  # contenuto diverso dall'etichetta, o piu' vecchio di quello installato
         # tornare indietro a mano, e cambiare idea
         m.REQUEST = u.request = d + "/update-req"; u.here = app; self.assertRaises(rules.RuleError, u.back)
         for n, v in ((app, "nuova"), (app + ".prima", "vecchia")): shutil.rmtree(n, ignore_errors=True); os.makedirs(n + "/ezyopn"); open(n + "/v", "w").write(v); open(n + "/ezyopn/__main__.py", "w").close(); open(n + "/ezyopn/events.py", "w").write('VERSION = "0.7"\n')

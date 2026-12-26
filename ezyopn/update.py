@@ -1,5 +1,5 @@
-"""Aggiornamenti: guarda se su GitHub c'e' una versione nuova e lascia la richiesta. Installa un servizio a parte, con i suoi permessi."""
-import json, logging, os, re, threading, time, urllib.request
+"""Aggiornamenti: guarda se su GitHub c'e' una release piu' nuova e lascia la richiesta. Installa un servizio a parte, con i suoi permessi."""
+import json, logging, os, re, threading, time, urllib.error, urllib.request
 from .events import VERSION
 from .rules import RuleError
 
@@ -15,13 +15,21 @@ def fetch(path):
         return json.loads(r.read(20_000_000))
 
 
+def number(text):
+    """«v0.24.1» diventa (0, 24, 1); None se non e' una versione."""
+    m = re.fullmatch(r"v?(\d{1,5}(?:\.\d{1,5}){1,3})", str(text))
+    return tuple(map(int, m[1].split("."))) if m else None
+
+
+def notes(body):
+    """Le novita' della release: i punti elenco, senza formattazione."""
+    out = [re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", m[1]).replace("**", "").replace("`", "").strip()[:200] for m in re.finditer(r"^[-*] +(.+)$", str(body or ""), re.M)]
+    return [x for x in out if x][:12]
+
+
 class Updates:
     def __init__(self, fetch=fetch, request=REQUEST, state=STATE, unit=UNIT, here=HERE):
         self.fetch, self.request, self.state, self.unit, self.here = fetch, request, state, unit, here
-        try:
-            with open(os.path.join(here, "REVISION")) as f: v = f.read().strip()
-        except OSError: v = ""
-        self.revision = v if re.fullmatch(r"[0-9a-f]{40}", v) else None
         self.latest, self.news, self.error, self.at, self.lock = None, [], None, 0, threading.Lock()
 
     def check(self, force=False):
@@ -29,18 +37,16 @@ class Updates:
             if time.time() - self.at < (60 if force else 6 * 3600): return
             self.at = time.time()
             try:
-                if self.revision:
-                    r = self.fetch(f"/compare/{self.revision}...main")
-                    cs = r["commits"]
-                    self.latest = cs[-1]["sha"] if cs else self.revision
-                    self.news = [str(c["commit"]["message"]).splitlines()[0][:160] for c in reversed(cs)][:20]
-                else: self.latest, self.news = self.fetch("/commits/main")["sha"], []
-                self.error = None
+                r = self.fetch("/releases/latest")  # solo release pubblicate: ne' bozze ne' versioni di prova
+                if not number(r["tag_name"]): raise ValueError("versione non riconosciuta")
+                self.latest, self.news, self.error = r["tag_name"].lstrip("v"), notes(r.get("body")), None
+            except urllib.error.HTTPError as e:
+                self.error = None if e.code == 404 else str(e)  # 404: nessuna release
             except Exception as e:
                 log.info("aggiornamenti: %s", e)
                 self.error = str(e)
 
-    def available(self): return bool(self.latest and self.latest != self.revision)
+    def available(self): return bool(self.latest and number(self.latest) > number(VERSION))
 
     def progress(self):
         try:
@@ -52,7 +58,7 @@ class Updates:
         p = self.progress()
         waiting = os.path.exists(self.request) or os.path.exists(self.request.replace("update-", "rollback-"))
         busy = waiting or bool(p and p["step"] not in DONE and time.time() - p["ts"] < 900)
-        return {"revision": self.revision and self.revision[:7], "latest": self.latest and self.latest[:7], "available": self.available(), "news": self.news, "error": self.error, "checked": self.at,
+        return {"latest": self.latest, "available": self.available(), "news": self.news if self.available() else [], "error": self.error, "checked": self.at,
                 "version": VERSION, "previous": self.previous(), "ready": os.path.exists(self.unit), "busy": busy, "last": {"step": "wait", "text": "In attesa di partire"} if waiting else p}
 
     def previous(self):

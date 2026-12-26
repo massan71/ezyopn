@@ -829,7 +829,8 @@ Object.assign(pages, {
     return [back("Impostazioni", "#settings"), el("h1", {}, "Aggiornamento"),
       l?.step === "failed" ? el("div", { class: "warn" }, l.text) : null, l?.step === "done" && !u.available ? el("div", { class: "card pale" }, `Aggiornato ${when(l.ts)}.`) : null,
       el("div", { class: "card" }, el("b", {}, u.error ? "Non riesco a controllare su GitHub" : u.available ? "C'è una nuova versione" : "Hai l'ultima versione"),
-        el("div", { class: "mute" }, u.error || `Installata ${u.revision || "non nota"}` + (u.available ? `, disponibile ${u.latest}` : "")),
+        el("div", { class: "mute" }, u.error || `Installata la ${u.version}` + (u.available ? `, disponibile la ${u.latest}` : "")),
+        u.available ? el("a", { href: "https://github.com/massan71/ezyopn/releases", target: "_blank", rel: "noopener noreferrer" }, "Note della versione") : null,
         u.news.length ? el("ul", {}, ...u.news.map(t => el("li", {}, t))) : null, say,
         !u.ready ? el("div", { class: "mute" }, "Per attivare l'aggiornamento da qui, aggiorna una volta dalla shell di Proxmox.")
           : u.available ? act("Aggiorna adesso", "main", async () => { await api("/api/update", { ok: true }); await show(); }, say) : null,

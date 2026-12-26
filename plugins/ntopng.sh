@@ -6,7 +6,7 @@
 #   toglie:    aggiungi  -- remove
 set -euo pipefail
 
-RAW=https://raw.githubusercontent.com/massan71/ezyopn/main
+REPO=massan71/ezyopn
 CONF=/etc/ezyopn-ntopng.conf UNIT=/etc/systemd/system/ezyopn-mirror.service BIN=/usr/local/sbin/ezyopn-mirror
 trap 'echo "Interrotto alla riga $LINENO: $BASH_COMMAND" >&2' ERR
 die() { echo "Errore: $*" >&2; exit 1; }
@@ -95,7 +95,10 @@ done
 [ -n "$CREATED" ] || die "container non creato: il motivo è nelle righe qui sopra"
 undo() { echo "Installazione non riuscita. OPNsense non è stato toccato. Per ripartire da capo: pct stop $CT; pct destroy $CT" >&2; }
 trap 'echo "Interrotto alla riga $LINENO: $BASH_COMMAND" >&2; undo' ERR
-get() { if [ -r "plugins/$1" ]; then cat "plugins/$1"; else curl -fsSL "$RAW/plugins/$1"; fi; }
+# i pezzi del plugin vengono dall'ultima release, come l'app
+TAG=$(curl -fsSL -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest"); TAG=${TAG##*/}
+[[ "$TAG" =~ ^v[0-9]+(\.[0-9]+)+$ ]] || die "nessuna release trovata su GitHub"
+get() { if [ -r "plugins/$1" ]; then cat "plugins/$1"; else curl -fsSL "https://raw.githubusercontent.com/$REPO/$TAG/plugins/$1"; fi; }
 pct start "$CT"
 for i in $(seq 30); do
   pct exec "$CT" -- sh -c "ip -4 addr show eth0 | grep -q 'inet '" 2>/dev/null && break

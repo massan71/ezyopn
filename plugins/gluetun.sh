@@ -6,7 +6,7 @@
 #   toglie:    aggiungi  -- remove
 set -euo pipefail
 
-RAW=https://raw.githubusercontent.com/massan71/ezyopn/main
+REPO=massan71/ezyopn
 CONF=/etc/ezyopn-gluetun.conf NETFILE=/etc/network/interfaces.d/ezyopn-vpn MODS=/etc/modules-load.d/ezyopn-gluetun.conf
 BR=ezyvpn OPN_IP=172.31.77.1 CT_IP=172.31.77.2
 trap 'echo "Interrotto alla riga $LINENO: $BASH_COMMAND" >&2' ERR
@@ -132,7 +132,10 @@ for DEB in 13 12; do
   if pct status "$CT" >/dev/null 2>&1; then CREATED=1; die "creazione interrotta"; fi
 done
 [ -n "$CREATED" ] || die "container non creato: il motivo è nelle righe qui sopra"
-get() { if [ -r "plugins/$1" ]; then cat "plugins/$1"; else curl -fsSL "$RAW/plugins/$1"; fi; }
+# i pezzi del plugin vengono dall'ultima release, come l'app
+TAG=$(curl -fsSL -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest"); TAG=${TAG##*/}
+[[ "$TAG" =~ ^v[0-9]+(\.[0-9]+)+$ ]] || die "nessuna release trovata su GitHub"
+get() { if [ -r "plugins/$1" ]; then cat "plugins/$1"; else curl -fsSL "https://raw.githubusercontent.com/$REPO/$TAG/plugins/$1"; fi; }
 pct start "$CT"
 for i in $(seq 30); do
   pct exec "$CT" -- sh -c "ip -4 addr show eth0 | grep -q 'inet '" 2>/dev/null && break

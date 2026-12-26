@@ -6,7 +6,6 @@
 set -euo pipefail
 
 REPO=massan71/ezyopn
-BRANCH_SRC=main
 AUTO=
 trap 'echo "Interrotto alla riga $LINENO: $BASH_COMMAND" >&2' ERR
 die() { echo "Errore: $*" >&2; exit 1; }
@@ -18,12 +17,18 @@ prefer() { # prefer "nomi preferiti" disponibili...: il primo preferito che esis
   echo "${1:-}"
 }
 
-deploy() { # scarica l'ultima versione e la installa nel container $1
-  local tmp; tmp=$(mktemp -d)
+latest() { # etichetta dell'ultima release pubblicata, per esempio v0.24.1
+  local t; t=$(curl -fsSL -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest") || die "GitHub non risponde"
+  t=${t##*/}; [[ "$t" =~ ^v[0-9]+(\.[0-9]+)+$ ]] || die "nessuna release trovata"
+  echo "$t"
+}
+
+deploy() { # scarica l'ultima release e la installa nel container $1
+  local tmp tag; tag=$(latest); tmp=$(mktemp -d)
   # shellcheck disable=SC2064
   trap "rm -rf '$tmp'" EXIT
-  echo "Scarico EzyOpn..."
-  curl -fsSL "https://github.com/$REPO/archive/refs/heads/$BRANCH_SRC.tar.gz" -o "$tmp/e.tar.gz" || die "download non riuscito"
+  echo "Scarico EzyOpn ${tag#v}..."
+  curl -fsSL "https://github.com/$REPO/archive/refs/tags/$tag.tar.gz" -o "$tmp/e.tar.gz" || die "download non riuscito"
   pct exec "$1" -- sh -c 'rm -rf /root/ezyopn-src && mkdir -p /root/ezyopn-src'
   pct push "$1" "$tmp/e.tar.gz" /root/ezyopn-src/e.tar.gz
   pct exec "$1" -- sh -c 'cd /root/ezyopn-src && tar xzf e.tar.gz --strip-components=1 && ./install.sh && cd / && rm -rf /root/ezyopn-src'
@@ -107,5 +112,5 @@ echo
 echo "Plugin facoltativo: quali app usa ogni dispositivo. Usa un container di servizio con 2 GB di memoria."
 echo "Se non ti interessa premi Invio: EzyOpn funziona ugualmente e puoi aggiungerlo quando vuoi."
 read -rp "Installo anche questo plugin? (s/N): " MORE
-case "$MORE" in s|S|si|SI|sì) bash -c "$(curl -fsSL "https://raw.githubusercontent.com/$REPO/$BRANCH_SRC/plugins/ntopng.sh")" || echo "Plugin non installato. EzyOpn funziona comunque." ;; esac
+case "$MORE" in s|S|si|SI|sì) bash -c "$(curl -fsSL "https://raw.githubusercontent.com/$REPO/$(latest)/plugins/ntopng.sh")" || echo "Plugin non installato. EzyOpn funziona comunque." ;; esac
 echo "Container $ID. Per rifare la configurazione: pct exec $ID -- /usr/local/sbin/ezyopn --setup"
