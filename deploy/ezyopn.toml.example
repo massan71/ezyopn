@@ -82,6 +82,11 @@ enabled = false
 [nuclei]                       # controllo dei dispositivi: attiva con "ezyopn --enable-nuclei"
 enabled = false
 
+[console]                      # terminale SSH di OPNsense nell'app, solo dalla rete di casa: lo attiva «ezyopn --enable-console»
+enabled = false
+user = "root"
+port = 22
+
 [gluetun]                      # plugin della VPN, facoltativo: lo compila plugins/gluetun.sh
 enabled = false
 url = ""

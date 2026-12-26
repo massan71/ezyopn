@@ -1,7 +1,7 @@
 import argparse, getpass, hashlib, json, logging, os, queue, signal, socket, ssl, sys, threading, time, tomllib
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from . import api, apps, auth, backup, control, detective, dns, ettore, events, filterlog, fingerbank, habits, health, household, inventory, line, lookout, mcp, notify, nuclei, protect, rules, sites, speed, stats, tail, traffic, tunnel, update, watch
+from . import api, apps, auth, backup, console, control, detective, dns, ettore, events, filterlog, fingerbank, habits, health, household, inventory, line, lookout, mcp, notify, nuclei, protect, rules, sites, speed, stats, tail, traffic, tunnel, update, watch
 from .opnsense import Opnsense, OpnError
 from .siem import Sender
 from .store import Store
@@ -84,8 +84,11 @@ class Service:
         ha = (secret("EZYOPN_HA_TOKEN"), self.ha_read, self.ha_write) if cfg.get("ha", {}).get("enabled") else None
         m = mcp.Server(self)
         tools = (secret("EZYOPN_MCP_TOKEN"), m.handle, m.seen) if cfg.get("mcp", {}).get("enabled") else None
+        x = cfg.get("console", {})
+        self.console = console.Console(x, self.fw.host, self.login, self.audit, self.stop) if x.get("enabled") else None
+        x = cfg.get("access", {})
         reads["/api/claude"] = lambda q: self.claude(m)
-        self.web = [api.make(a.get("bind", "127.0.0.1"), a.get("port", 8787), token, self.login, reads, writes, guarded=guard, ha=ha, mcp=tools,
+        self.web = [api.make(a.get("bind", "127.0.0.1"), a.get("port", 8787), token, self.login, reads, writes, guarded=guard, ha=ha, mcp=tools, console=self.console,
                              tls=(a["cert_file"], a["key_file"]) if a.get("cert_file") else None)]
         if x.get("enabled"):  # senza configurazione completa il servizio non parte: mai un tunnel senza controllo
             check = auth.Access(x.get("team", ""), x.get("aud", ""), x.get("emails", []))
@@ -152,7 +155,7 @@ class Service:
         return {"control": bool(c), "control_error": c.error if c and not c.ready else None, "ai": self.ettore.model if self.ettore else None,
                 "ai_cloud": bool(self.ettore and self.ettore.cloud), "ai_auto": bool(self.ettore and self.ettore.auto), "detective": self.detective.view() if self.detective else None, "nets": c.nets() if c and c.ready else {},
                 "proposals": self.store.one("SELECT COUNT(*) n FROM proposals WHERE state='in attesa' AND ts>?", (time.time() - 86400,))["n"], "update": self.updates.available(), "traffic": bool(self.traffic), "line": bool(self.line),
-                "notify": bool(self.notify.sinks), "nuclei": bool(self.nuclei), "apps": bool(self.apps), "ha": bool(self.cfg.get("ha", {}).get("enabled")), "mcp": bool(self.cfg.get("mcp", {}).get("enabled"))}
+                "notify": bool(self.notify.sinks), "nuclei": bool(self.nuclei), "apps": bool(self.apps), "console": bool(self.console), "ha": bool(self.cfg.get("ha", {}).get("enabled")), "mcp": bool(self.cfg.get("mcp", {}).get("enabled"))}
 
     def investigate(self, b):
         if not self.detective: raise rules.RuleError("Le indagini non sono attive. Nel container esegui: ezyopn --enable-claude")
@@ -554,6 +557,7 @@ def main():
              "enable_fingerbank": "riconosce il tipo dei dispositivi con Fingerbank", "disable_fingerbank": "spegne il riconoscimento e cancella i risultati",
              "enable_nuclei": "controllo dei dispositivi con Nuclei", "disable_nuclei": "toglie Nuclei",
              "enable_gluetun": "collega il plugin della VPN (lo fa il suo script di installazione)", "disable_gluetun": "scollega il plugin della VPN e libera la sua scheda in OPNsense",
+             "enable_console": "console SSH di OPNsense nell'app, solo dalla rete di casa", "disable_console": "toglie la console",
              "enable_ntopng": "collega il plugin delle app usate (lo fa il suo script di installazione)", "disable_ntopng": "scollega il plugin delle app usate"}
     for k, v in extra.items(): ap.add_argument("--" + k.replace("_", "-"), action="store_true", help=v)
     ap.add_argument("--restore", metavar="FILE", help="rimette una copia di sicurezza")

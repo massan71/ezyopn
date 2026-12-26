@@ -2,7 +2,7 @@ import base64, hashlib, http.client, io, json, os, re, shutil, socket, sqlite3, 
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from datetime import datetime
-from ezyopn import apps, auth, backup, control, detective, dhcp, dns, fingerbank, doctor, ettore, habits, household, line, lookout, mcp, notify, protect, rules, scanner, setup, signs, sites, speed, tunnel, update, events, filterlog, inventory, traffic, watch
+from ezyopn import apps, auth, backup, console, control, detective, dhcp, dns, fingerbank, doctor, ettore, habits, household, line, lookout, mcp, notify, protect, rules, scanner, setup, signs, sites, speed, tunnel, update, events, filterlog, inventory, traffic, watch
 from ezyopn.__main__ import Service
 from ezyopn.store import Store
 from ezyopn.opnsense import Opnsense, OpnError
@@ -1150,6 +1150,48 @@ class EndToEnd(unittest.TestCase):
         m.REQUEST = u.request = d + "/update-req"; u.here = app; self.assertRaises(rules.RuleError, u.back)
         for n, v in ((app, "nuova"), (app + ".prima", "vecchia")): shutil.rmtree(n, ignore_errors=True); os.makedirs(n + "/ezyopn"); open(n + "/v", "w").write(v); open(n + "/ezyopn/__main__.py", "w").close(); open(n + "/ezyopn/events.py", "w").write('VERSION = "0.7"\n')
         self.assertEqual(u.previous(), "0.7"); u.back(); self.assertTrue(u.view()["busy"]); self.assertEqual(go(None, [True]), ("done", "vecchia")); self.assertFalse(u.view()["busy"]); u.back(); self.assertEqual(go(None, [False, True]), ("failed", "vecchia")); u.back(); self.assertEqual(go(None, [True]), ("done", "nuova"))
+
+    def test_console(self):
+        auth.write_password(self.d + "/pw", "password-di-prova")
+        for u in ("-oProxyCommand=x", "a b", "", "root;id", "x" * 40): self.assertRaises(ValueError, console.command, u, "10.0.0.1", 22)
+        real = console.command("root", "10.0.0.1", 22); self.assertIn("StrictHostKeyChecking=yes", real); self.assertIn("EscapeChar=none", real); self.assertEqual(real[-2:], ["--", "10.0.0.1"])
+        sh = ["setsid", "-c", "sh", "-c", "stty -echo; echo pronta; while read x; do case $x in env) env; echo fine;; dim) stty size; echo fine;; via) exit;; *) echo hai=$x; echo fine;; esac; done"]
+        os.environ["EZYOPN_SEGRETO"] = "non-deve-uscire"
+        with unittest.mock.patch.object(console, "command", lambda *a: sh):
+            s, th = self.service(console={"enabled": True}, access={"enabled": True, "port": 0, "team": "t.cloudflareaccess.com", "aud": "aud1", "emails": ["max@esempio.it"]})
+            try:
+                local, tun = (w.server_port for w in s.web); H = {"Content-Type": "application/json"}
+                def go(m, p, b=None, port=local, **h):
+                    c = http.client.HTTPConnection("127.0.0.1", port, timeout=10); c.request(m, p, json.dumps(b) if b is not None else None, {**H, **h}); return c.getresponse()
+                for p in ("/api/console", "/api/console/stream"): self.assertEqual(go("GET", p).status, 401)
+                self.assertEqual(go("GET", "/api/console", Authorization="Bearer " + TOKEN).status, 401)  # il token dell'app non basta
+                self.assertEqual(go("POST", "/api/console/open", {"password": "password-di-prova"}).status, 401)
+                k = {"Cookie": go("POST", "/api/login", {"password": "password-di-prova"}).getheader("Set-Cookie").split(";")[0]}
+                r = go("GET", "/console", **k); self.assertIn("style-src 'self' 'unsafe-inline'", r.getheader("Content-Security-Policy")); self.assertNotIn("unsafe", go("GET", "/").getheader("Content-Security-Policy"))
+                self.assertEqual(go("GET", "/api/console", **k).status, 200)
+                with unittest.mock.patch.object(auth.Access, "email", lambda *a: "max@esempio.it"):  # ingresso di Cloudflare: non esiste
+                    for m, p in (("GET", "/console"), ("GET", "/xterm.js"), ("GET", "/api/console"), ("POST", "/api/console/open")): self.assertEqual(go(m, p, {"password": "password-di-prova"} if m == "POST" else None, tun, **k).status, 404, p)
+                r = go("POST", "/api/console/open", {"password": "sbagliata"}, **k); self.assertEqual((r.status, "errata" in r.read().decode(), s.console.now), (422, True, None))
+                self.assertEqual(go("POST", "/api/console/open", {"password": "password-di-prova"}, **k, Origin="https://altro.it").status, 403)
+                x = json.loads(go("POST", "/api/console/open", {"password": "password-di-prova", "cols": 90, "rows": 30}, **k).read())["id"]
+                self.assertEqual(go("GET", "/api/console/stream", **k, **{"X-Console": "altro"}).status, 422)
+                r = go("GET", "/api/console/stream", **k, **{"X-Console": x})
+                def until(t):
+                    b = b""
+                    while t.encode() not in b: b += r.read1(4096) or self.fail(b)
+                    return b.decode()
+                until("pronta"); say = lambda d: self.assertEqual(go("POST", "/api/console/input", {"id": x, "data": d}, **k).status, 200)
+                say("ciao è\n"); self.assertIn("hai=ciao è", until("fine")); say("dim\n"); self.assertIn("30 90", until("fine"))
+                go("POST", "/api/console/size", {"id": x, "cols": 40, "rows": 12}, **k); say("dim\n"); self.assertIn("12 40", until("fine"))
+                say("env\n"); out = until("fine"); self.assertIn("TERM=xterm-256color", out); self.assertNotIn("non-deve-uscire", out); self.assertNotIn("EZYOPN", out)
+                p1 = s.console.now.p; y = json.loads(go("POST", "/api/console/open", {"password": "password-di-prova"}, **k).read())["id"]  # la seconda chiude la prima
+                self.assertIsNotNone(p1.poll()); self.assertEqual(go("POST", "/api/console/input", {"id": x, "data": "a"}, **k).status, 422); self.assertNotEqual(x, y)
+                r = go("GET", "/api/console/stream", **k, **{"X-Console": y}); until("pronta"); x = y; say("via\n"); self.assertEqual(r.read().strip(b"\r\n\0"), b""); self.assertTrue(wait(lambda: s.console.now is None))
+                json.loads(go("POST", "/api/console/open", {"password": "password-di-prova"}, **k).read()); n = s.console.now; now = time.monotonic()
+                self.assertEqual([bool(n.late(now + t)) for t in (5, 40)], [False, True]); n.heard = now + 700; self.assertIn("dieci minuti", n.late(now + 700)); n.typed = n.heard = now + 15000; self.assertIn("quattro ore", n.late(now + 15000))
+                n.heard = n.typed = now - 1000; self.assertTrue(wait(lambda: s.console.now is None and n.p.poll() is not None))
+                a = json.dumps(s.store.rows("SELECT * FROM audit"), ensure_ascii=False); self.assertIn("Console di OPNsense aperta", a); self.assertIn("dieci minuti", a); self.assertNotIn("ciao", a)
+            finally: s.stop.set(); th.join(20)
 
     def test_speed(self):
         from http.server import ThreadingHTTPServer

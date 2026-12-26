@@ -121,6 +121,7 @@ EXTRA = {"control": '\n[control]\nenabled = false\nwan = "wan"\ntimezone = "Euro
          "notify": '\n[notify]\nenabled = false\nurl = "https://ntfy.sh"\ntopic = ""\nprivate = false\nwebhook = ""\napp_url = ""\n',
          "ha": '\n[ha]\nenabled = false\n', "mcp": '\n[mcp]\nenabled = false\n', "fingerbank": '\n[fingerbank]\nenabled = false\n', "claude": '\n[claude]\nenabled = false\nmodel = ""\nlimit = 5\n', "nuclei": '\n[nuclei]\nenabled = false\n', "ntopng": '\n[ntopng]\nenabled = false\nurl = ""\nfingerprint = ""\nmac = ""\n',
          "gluetun": '\n[gluetun]\nenabled = false\nurl = ""\nfingerprint = ""\nmac = ""\nnic = ""\n',
+         "console": '\n[console]\nenabled = false\nuser = "root"\nport = 22\n',
          "access": '\n[access]\nenabled = false\nport = 8788\nteam = ""\naud = ""\nemails = []\n'}
 
 
@@ -441,6 +442,48 @@ def disable_fingerbank(config):
 def _memory():
     """MB di memoria del container."""
     with open("/proc/meminfo") as f: return int(re.search(r"MemTotal:\s+(\d+)", f.read())[1]) // 1024
+
+
+def enable_console(config):
+    from .console import HOSTS, USER
+    text, c = _load(config)
+    host = Opnsense(c["opnsense"]["url"], "x", "x").host
+    print(f"""
+La console apre nell'app un terminale SSH su OPNsense ({host}). Chi la usa puo' cambiare tutto nel firewall.
+Si apre solo dalla rete di casa, mai da Cloudflare, e ogni volta chiede la password dell'app e poi quella di OPNsense.
+
+Prima, in OPNsense, System, Settings, Administration, Secure Shell:
+  - Secure Shell Server: acceso, con Listen Interfaces solo LAN
+  - Login: serve un accesso con password. Per root anche «Permit root user login»
+Lascia chiusa la porta SSH verso Internet.
+""")
+    if not yes("Procedo?"): return print("Nessuna modifica.")
+    user = ask("Utente di OPNsense", c.get("console", {}).get("user", "root"))
+    port = ask("Porta SSH", str(c.get("console", {}).get("port", 22)))
+    if not USER.fullmatch(user) or not port.isdigit() or not 0 < int(port) < 65536: raise SystemExit("Utente o porta non validi.")
+    if not shutil.which("ssh"):
+        print("Installo il client ssh...")
+        subprocess.run("apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends openssh-client >/dev/null", shell=True, check=True)
+    r = subprocess.run(["ssh-keyscan", "-T", "8", "-p", port, "--", host], capture_output=True, text=True)
+    keys = [l.split(" ", 1)[1] for l in r.stdout.splitlines() if l and not l.startswith("#") and len(l.split()) == 3]
+    if not keys: raise SystemExit(f"OPNsense non risponde in SSH su {host}, porta {port}. Accendi Secure Shell come sopra e ripeti.")
+    lines = "".join(f"opnsense {k}\n" for k in keys)
+    print("\nImpronte di OPNsense:\n")
+    print(subprocess.run(["ssh-keygen", "-lf", "-"], input=lines, capture_output=True, text=True).stdout)
+    print("Sono le stesse che mostra la console di OPNsense, nella macchina virtuale in Proxmox, alla voce SSH.")
+    if not yes("Coincidono?"): return print("Nessuna modifica.")
+    write(HOSTS, lines, 0o640)
+    _store(config, text, "console", {"enabled": True, "user": user, "port": int(port)})
+    print("Fatto. Nell'app apri Avanzate.")
+
+
+def disable_console(config):
+    from .console import HOSTS
+    text, c = _load(config)
+    if os.path.exists(HOSTS): os.remove(HOSTS)
+    if not c.get("console", {}).get("enabled"): return print("La console non è attiva.")
+    _store(config, text, "console", {"enabled": False})
+    print("Console tolta. Se non ti serve ad altro, spegni anche Secure Shell in OPNsense.")
 
 
 def enable_nuclei(config):

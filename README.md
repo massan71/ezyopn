@@ -50,6 +50,7 @@ Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsen
 - **Protezione:** blocca indirizzi pericolosi noti, avvisa se un dispositivo fa scansioni e legge gli avvisi di Suricata su malware e falle note.
 - **Regole:** una procedura guidata in cinque passi. Ogni regola parte in prova e si spegne da sola se non la confermi. EzyOpn segnala quelle inutili o in conflitto.
 - **Entrare da fuori con Tailscale:** accendi, colleghi l'account e scegli le reti dall'app, senza aprire porte. Usa il plugin `os-tailscale` di OPNsense ([schermata](docs/vpn.png)).
+- **Console di OPNsense:** un terminale SSH nell'app, facoltativo e solo dalla rete di casa.
 - **Uscire da una VPN:** con il plugin facoltativo scegli provider, paese e dispositivi, o tutta la casa, senza lasciare l'app. Se la VPN cade, nessuno esce dalla linea normale. In alternativa usi una VPN già configurata in OPNsense.
 
 **Collegare**
@@ -196,6 +197,14 @@ Per ripristinare: `pct push 105 copia.bak /root/copia.bak` e poi `pct exec 105 -
 
 **Tailscale.** Installa in OPNsense il plugin della comunità `os-tailscale` e dai all'utente `ezyopn` il permesso `Tailscale`. Poi apri VPN nell'app: accendi, accedi al tuo account con il link e approva le reti su login.tailscale.com. Nessuna chiave passa da EzyOpn. Chi entra si presenta alla rete come OPNsense, quindi le regole per dispositivo di EzyOpn non lo riconoscono: gli accessi si limitano da Tailscale. Quando lo spegni, EzyOpn toglie le reti che ha aggiunto e riporta com'erano le impostazioni che ha cambiato.
 
+**Console di OPNsense.** In Avanzate, un terminale SSH su OPNsense dentro l'app. È spenta all'inizio e si attiva solo dalla shell di Proxmox:
+
+```bash
+pct exec 105 -- /usr/local/sbin/ezyopn --enable-console
+```
+
+Prima accendi Secure Shell in OPNsense (System, Settings, Administration), in ascolto solo sulla LAN e con accesso tramite password. Il comando mostra l'impronta di OPNsense da confrontare: se in seguito cambia, la console non si collega. Si apre dalla rete di casa o con Tailscale, mai dall'ingresso di Cloudflare. Ogni volta chiede la password dell'app, poi quella di OPNsense, che EzyOpn non conserva. Se ne apre una alla volta e si chiude dopo dieci minuti senza tasti. Apertura e chiusura restano nella cronologia, i comandi no. Chi la usa può cambiare tutto nel firewall, senza le protezioni di EzyOpn. Per toglierla: `--disable-console`.
+
 **VPN creata a mano.** Con il [plugin](#plugin-vpn) questo passo non serve. Senza, crea prima in OPNsense la VPN, il suo gateway e la regola NAT in uscita. Se il gateway cade, OPNsense usa la linea normale; per evitarlo attiva «Skip rules when gateway is down» in Firewall, Settings, Advanced. Una regola «Consenti» creata nell'app viene prima e fa uscire dalla linea normale.
 
 **Traffico e linea.** Il traffico si calcola ogni 30 secondi dai collegamenti di OPNsense: quelli brevissimi possono sfuggire. La linea si misura con un collegamento a `1.1.1.1` e `8.8.8.8`; si cambiano o si spengono in `[line]`. La prova di velocità parte ogni quattro ore, o quando la chiedi; quella automatica si spegne in Linea Internet, ed è già spenta se hai impostato un limite di dati mensile. Usa i server di Cloudflare e può consumare fino a 3 GB.
@@ -304,6 +313,7 @@ Dentro il container:
 | `ezyopn --restore FILE` | Rimette una copia di sicurezza |
 | `ezyopn --enable-claude` | Indagini sugli avvisi con Claude; `--disable-claude` le toglie |
 | `ezyopn --enable-cloudflare` | Accesso da fuori casa |
+| `ezyopn --enable-console` | Console SSH di OPNsense, dalla rete di casa |
 | `ezyopn --enable-nuclei` | Controllo dei dispositivi |
 | `ezyopn --enable-notify` | Notifiche sul telefono |
 | `ezyopn --enable-fingerbank` | Riconosce il tipo dei dispositivi |
@@ -373,4 +383,4 @@ curl -k -H "Authorization: Bearer $EZYOPN_APP_TOKEN" https://127.0.0.1:8787/api/
 
 ## Licenza
 
-[MIT](LICENSE). Il carattere Hanken Grotesk ha la sua licenza, in [font-LICENSE.txt](ezyopn/web/font-LICENSE.txt). Nuclei, ntopng, Suricata e gli altri programmi che EzyOpn può usare si scaricano dai rispettivi progetti e restano sotto le loro licenze.
+[MIT](LICENSE). Il carattere Hanken Grotesk ha la sua licenza, in [font-LICENSE.txt](ezyopn/web/font-LICENSE.txt); il terminale è [xterm.js](https://github.com/xtermjs/xterm.js), anch'esso MIT ([licenza](ezyopn/web/xterm-LICENSE.txt)). Nuclei, ntopng, Suricata e gli altri programmi che EzyOpn può usare si scaricano dai rispettivi progetti e restano sotto le loro licenze.

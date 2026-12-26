@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#0F2A3D">
+<title>Console di OPNsense</title>
+<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/xterm.css">
+<link rel="stylesheet" href="/console.css">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<script src="/xterm.js" defer></script>
+<script src="/addon-fit.js" defer></script>
+<script src="/console.js" defer></script>
+</head>
+<body class="console">
+<header><a class="btn" href="/#advanced">Indietro</a><b id="what">Console di OPNsense</b><button id="end" class="stop" hidden>Chiudi</button></header>
+<form id="ask">
+<label for="pw">Password di EzyOpn</label>
+<input id="pw" type="password" autocomplete="current-password" required>
+<button class="main">Apri la console</button>
+<div id="say" role="alert"></div>
+<p>Poi il terminale ti chiede la password dell'utente di OPNsense. EzyOpn non la conserva.</p>
+</form>
+<div id="term" hidden></div>
+<div id="keys" hidden></div>
+</body>
+</html>

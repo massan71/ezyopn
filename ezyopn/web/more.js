@@ -698,6 +698,17 @@ Object.assign(pages, {
     return [...top, el("h2", {}, "Far uscire i dispositivi da una VPN"), v.module ? null : el("details", { class: "card" }, el("summary", {}, el("b", {}, "Con il modulo VPN"), el("div", { class: "mute" }, "Facoltativo: scegli provider, paese e dispositivi da qui")), el("div", {}, el("div", {}, "Aggiunge un container con gluetun, che conosce più di venti provider, e una scheda di rete a OPNsense. Se la VPN cade, i dispositivi scelti restano senza Internet invece di uscire dalla linea normale."), el("div", {}, "Nella shell di Proxmox:"), el("pre", {}, PLUGIN_VPN))),
       v.module ? el("div", { class: "card" }, "Per usare il modulo VPN scegli prima «Nessuna VPN» qui sotto e salva.") : null, ...mine];
   },
+  async advanced() {
+    await getCaps();
+    const c = caps.console ? await api("/api/console").catch(() => null) : null, head = [back("Home", "#home"), el("h1", {}, "Avanzate"), el("h2", {}, "Console di OPNsense")];
+    if (caps.console && !c) return [...head, el("div", { class: "card" }, el("b", {}, "Solo dalla rete di casa"), el("div", {}, "Sei collegato da fuori, tramite Cloudflare: da qui la console non si apre."))];
+    if (!c) return [...head, el("div", { class: "card" }, el("div", {}, "Un terminale SSH su OPNsense, qui nell'app. È spenta: chi la usa può cambiare tutto nel firewall, quindi si attiva solo dalla shell di Proxmox, con l'ID del container al posto di ID:"), el("pre", {}, "pct exec ID -- /usr/local/sbin/ezyopn --enable-console"),
+      el("div", { class: "mute" }, "Si apre solo dalla rete di casa e chiede ogni volta la password dell'app e quella di OPNsense."))];
+    return [...head, el("div", { class: "card" }, el("div", { class: "row1" }, el("div", {}, el("b", {}, `${c.user}@${c.host}`), el("div", { class: "mute" }, c.open ? "Aperta adesso: aprendola qui si chiude l'altra" : "SSH, porta " + c.port)), ico("advanced")),
+      el("a", { class: "btn main center", href: "/console" }, "Apri la console")),
+      el("div", { class: "card warn" }, el("b", {}, "Qui niente si annulla da solo"), el("div", {}, "I comandi agiscono subito sul firewall, fuori dalle protezioni di EzyOpn. Un errore può togliere Internet alla casa: fai prima una copia di OPNsense.")),
+      el("div", { class: "mute" }, "Si chiude dopo dieci minuti senza usarla, o entro mezzo minuto da quando lasci la pagina. Apertura e chiusura restano nella cronologia; i comandi no.")];
+  },
   async countries() {
     await getCaps();
     if (!caps.control) return [back("Home", "#home"), el("h1", {}, "Paesi"), off("--enable-control")];

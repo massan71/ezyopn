@@ -1,0 +1,4 @@
+body.console{display:flex;flex-direction:column;height:100dvh;background:#0F2A3D;color:#fff}
+header{display:flex;align-items:center;gap:12px;padding:calc(8px + env(safe-area-inset-top)) 12px 8px}header b{flex:1;min-width:0;overflow-wrap:anywhere}header .btn{color:#B9D3FF;padding:0 4px}header button{min-height:40px}
+#ask{width:min(100%,420px);margin:auto;padding:16px}#ask p,#say{font-size:14px;color:#B5C8D5;margin:4px 0}#say:not(:empty){color:#FFB48A}
+#term{flex:1;min-height:0;padding:4px 8px;overflow:hidden}#keys{display:flex;gap:6px;overflow-x:auto;padding:8px 8px calc(8px + env(safe-area-inset-bottom))}#keys button{flex:none;min-width:46px;min-height:44px;padding:0 12px;background:#1D3F57;color:#fff;font-size:14px}#keys [aria-pressed=true]{background:#6FA8FF;color:#0F1F2B}

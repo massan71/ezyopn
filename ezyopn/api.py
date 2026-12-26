@@ -18,9 +18,14 @@ FILES = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", 
 HEAD = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
         "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"}
 COOKIE = "ezyopn"
+# il terminale scrive da se' i propri stili: lo permette solo la sua pagina
+TERM_HEAD = {**HEAD, "Content-Security-Policy": HEAD["Content-Security-Policy"] + "; style-src 'self' 'unsafe-inline'"}
+TERM = {"/console": ("console.html", "text/html; charset=utf-8"), "/console.js": ("console.js", "text/javascript; charset=utf-8"), "/console.css": ("console.css", "text/css; charset=utf-8"), "/xterm.js": ("xterm.js", "text/javascript; charset=utf-8"),
+        "/xterm.css": ("xterm.css", "text/css; charset=utf-8"), "/addon-fit.js": ("addon-fit.js", "text/javascript; charset=utf-8")}
 
 
-def make(bind, port, token, login, reads, writes, access=None, tls=None, guarded=(), ha=None, mcp=None):
+def make(bind, port, token, login, reads, writes, access=None, tls=None, guarded=(), ha=None, mcp=None, console=None):
+    if access or not tls and bind != "127.0.0.1": console = None  # mai da Internet, mai in chiaro
     class H(BaseHTTPRequestHandler):
         server_version, sys_version, timeout = "EzyOpn", "", 15
 
@@ -49,6 +54,13 @@ def make(bind, port, token, login, reads, writes, access=None, tls=None, guarded
             if u.path in FILES:
                 name, kind = FILES[u.path]
                 with open(os.path.join(WEB, name), "rb") as f: return self.out(200, f.read(), kind)
+            if u.path in TERM and console:
+                name, kind = TERM[u.path]
+                with open(os.path.join(WEB, name), "rb") as f: return self.out(200, f.read(), kind, head=TERM_HEAD)
+            if u.path.startswith("/api/console") and console:  # serve l'accesso dall'app: il token non basta
+                if not login.valid(self.session()): return self.out(401, {"error": "accesso richiesto"})
+                if u.path == "/api/console": return self.out(200, console.view())
+                return self.pour() if u.path == "/api/console/stream" else self.out(404, {"error": "non trovato"})
             query = {k: x[0] for k, x in parse_qs(u.query).items()}
             if u.path == "/api/ha" and ha: return self.reply(ha[1], query) if self.bearer(ha[0]) else self.out(401, {"error": "token non valido"})
             if u.path == "/mcp": return self.out(405, {"error": "solo POST"})
@@ -83,6 +95,8 @@ def make(bind, port, token, login, reads, writes, access=None, tls=None, guarded
                 if isinstance(r, int): return self.out(429, {"error": f"Troppi tentativi. Riprova tra {r} secondi"})
                 return self.out(200, {"ok": True}, cookie=self.cookie(r, 7 * 86400))
             if not login.valid(self.session()): return self.out(401, {"error": "accesso richiesto"})
+            if console and self.path in ("/api/console/open", "/api/console/input", "/api/console/size", "/api/console/close"):
+                return self.reply(lambda b: getattr(console, self.path.rpartition("/")[2])(b, self.session()), body)
             if self.path == "/api/logout":
                 login.logout(self.session())
                 return self.out(200, {"ok": True}, cookie=self.cookie("", 0))
@@ -99,6 +113,20 @@ def make(bind, port, token, login, reads, writes, access=None, tls=None, guarded
         def cookie(self, v, age):
             return f"{COOKIE}={v}; Path=/; Max-Age={age}; HttpOnly; SameSite=Strict" + ("; Secure" if access or tls else "")
 
+        def pour(self):
+            try: parts = console.stream(self.headers.get("X-Console", ""))
+            except RuleError as e: return self.out(422, {"error": str(e)})
+            try:
+                self.send_response(200)
+                for k, v in HEAD.items(): self.send_header(k, v)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.end_headers()
+                for b in parts:
+                    self.wfile.write(b)
+                    self.wfile.flush()
+            except OSError: pass  # la pagina si e' chiusa
+            finally: parts.close()
+
         def reply(self, fn, arg):
             try: r = fn(arg)
             except (RuleError, AiError) as e: return self.out(422, {"error": str(e)})
@@ -110,10 +138,10 @@ def make(bind, port, token, login, reads, writes, access=None, tls=None, guarded
             if isinstance(r, tuple): return self.out(200, r[1], "application/octet-stream", name=r[0])
             self.out(200, r) if r is not None else self.out(404, {"error": "non trovato"})
 
-        def out(self, code, data, kind="application/json; charset=utf-8", cookie=None, name=None):
+        def out(self, code, data, kind="application/json; charset=utf-8", cookie=None, name=None, head=HEAD):
             b = data if isinstance(data, bytes) else json.dumps(data, ensure_ascii=False).encode()
             self.send_response(code)
-            for k, v in HEAD.items(): self.send_header(k, v)
+            for k, v in head.items(): self.send_header(k, v)
             self.send_header("Content-Type", kind)
             self.send_header("Content-Length", str(len(b)))
             if cookie: self.send_header("Set-Cookie", cookie)
