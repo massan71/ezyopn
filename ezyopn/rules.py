@@ -20,9 +20,9 @@ class RuleError(Exception):
 
 class World:
     """Cio' che serve per giudicare una regola: dispositivi, reti e indirizzi da proteggere."""
-    def __init__(self, devices, nets, firewall_ip, my_mac="", my_net="", resolve=None, v6=None):
+    def __init__(self, devices, nets, firewall_ip, my_mac="", my_net="", resolve=None, v6=None, lists=None):
         self.devices = {d["mac"]: d for d in devices}
-        self.v6 = v6 or {}
+        self.v6, self.lists = v6 or {}, lists or {}  # elenchi: {chiave: {name, sites, nets, ports}}
         self.nets, self.firewall_ip, self.my_mac, self.my_net = nets, firewall_ip, my_mac, my_net
         self.resolve = resolve or (lambda h: {a[4][0] for a in socket.getaddrinfo(h, None)})
 
@@ -90,6 +90,10 @@ def check(spec, w):
                 raise RuleError("Questi dispositivi sono già in quella rete: il loro traffico interno non passa da OPNsense.")
             what = {"type": "network", "net": what["net"]}
         elif what["type"] == "address": what = {"type": "address", "list": _addresses(what["list"], block, w)}
+        elif what["type"] == "list":
+            if not block: raise RuleError("Con un elenco si può solo bloccare. Per lasciar passare un sito usa «Consenti» in Siti visitati.")
+            if what["list"] not in w.lists: raise RuleError("Elenco non trovato.")
+            what, spec = {"type": "list", "list": what["list"]}, {**spec, "ports": "all"}  # le porte le decide l'elenco
         else: raise RuleError("Scegli la destinazione.")
         if when:
             days = sorted({int(d) for d in when["days"]})
@@ -115,7 +119,7 @@ def sentence(s, w):
     who = f"la rete {w.nets.get(s['who']['net'], s['who']['net'])}" if s["who"]["type"] == "network" else \
         ", ".join(names[:3]) + (f" e altri {len(names) - 3}" if len(names) > 3 else "")
     x = s["what"]
-    what = "Internet" if x["type"] == "internet" else f"la rete {w.nets.get(x['net'], x['net'])}" if x["type"] == "network" else \
+    what = "Internet" if x["type"] == "internet" else f"la rete {w.nets.get(x['net'], x['net'])}" if x["type"] == "network" else f"«{w.lists.get(x['list'], {}).get('name', 'elenco eliminato')}»" if x["type"] == "list" else \
         ", ".join(x["list"][:2]) + (f" e altri {len(x['list']) - 2}" if len(x["list"]) > 2 else "")
     p = {"all": "", "web": " (solo web)", "dns": " (solo DNS)"}.get(s["ports"], f" (porta {s['ports']})")
     d = s["when"]
@@ -152,6 +156,13 @@ def effects(s, w):
     n = len(s["who"].get("macs", []))
     if n: out.append(f"Un elenco con {n} dispositiv{'o' if n == 1 else 'i'}, riconosciut{'o' if n == 1 else 'i'} dal MAC")
     if s["what"]["type"] == "address": out.append("Un elenco con " + ", ".join(s["what"]["list"][:4]))
+    if s["what"]["type"] == "list":
+        x = w.lists.get(s["what"]["list"], {})
+        if x.get("sites"): out.append("Un filtro DNS solo per chi hai scelto: vale per i siti e i loro sottodomini, e cambia entro un paio di minuti")
+        if x.get("nets"): out.append(f"Una regola che ferma {len(x['nets'])} indirizz{'o' if len(x['nets']) == 1 else 'i'}" + (", porte " + ", ".join(x["ports"]) if x.get("ports") else ""))
+        if s["when"]: out.append("EzyOpn accende e spegne il blocco agli orari scelti")
+        if x.get("sites"): out.append("Chi usa un DNS diverso da OPNsense lo aggira: blocca anche «Aggiramento»")
+        return out
     if s["ports"] != "all": out.append("Porte " + ", ".join(PORTS.get(s["ports"]) or [s["ports"]]) + ", TCP e UDP")
     out.append(("Una regola di blocco" if s["action"] == "block" else "Una regola che consente") + ", valutata prima di quelle delle singole reti")
     if s["when"]: out.append("EzyOpn la accende e la spegne agli orari scelti")

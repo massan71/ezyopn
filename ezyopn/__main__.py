@@ -67,12 +67,13 @@ class Service:
                  "/api/rule/toggle": lambda b: self.need().toggle(b["id"], b["on"] is True), "/api/rule/delete": lambda b: self.need().delete(b["id"])}
         guard |= {"/api/group/save": self.group_save, "/api/group/delete": self.group_delete, "/api/group/pause": self.group_pause, "/api/group/extra": self.group_extra,
                   "/api/mode": self.mode_set, "/api/mode/save": self.mode_save, "/api/settings": self.settings_save, "/api/filters": lambda b: self.need() and self.filters.save(b),
-                  "/api/vpn": self.vpn_save, **{f"/api/vpn/{k}": (lambda b, k=k: getattr(self.module(), k)(b)) for k in ("setup", "attempt", "who", "never", "power", "another", "rotation", "update")}, "/api/backup": self.backup.save, "/api/address": lambda b: self.address.save(b), "/api/update/back": self.update_back, "/api/investigate": self.investigate, "/api/brain": self.claude_save, "/api/tailscale": lambda b: self.need() and self.tail.save(b), "/api/countries": self.countries_save, "/api/protection": self.protect.save, "/api/protection/block": self.protect.block, "/api/apps": lambda b: self.ntopng().save(b), "/api/apps/update": lambda b: self.ntopng().update(b), "/api/scan": lambda b: self.scanner().start(b), "/api/scan/stop": lambda b: self.scanner().stop(b), "/api/sites": lambda b: self.need() and self.sites.save(b), "/api/site": lambda b: self.need() and self.filters.choose(b), "/api/watch": lambda b: self.need() and self.lookout.save(b), "/api/list/save": lambda b: self.need() and self.lookout.list_save(b), "/api/list/delete": lambda b: self.need() and self.lookout.list_delete(b), "/api/update": self.update_start, "/api/countries/confirm": self.countries_end, "/api/accept": self.accept, "/api/proposal": self.decide}
+                  "/api/vpn": self.vpn_save, **{f"/api/vpn/{k}": (lambda b, k=k: getattr(self.module(), k)(b)) for k in ("setup", "attempt", "who", "never", "power", "another", "rotation", "update")}, "/api/backup": self.backup.save, "/api/address": lambda b: self.address.save(b), "/api/update/back": self.update_back, "/api/investigate": self.investigate, "/api/brain": self.claude_save, "/api/tailscale": lambda b: self.need() and self.tail.save(b), "/api/countries": self.countries_save, "/api/protection": self.protect.save, "/api/protection/block": self.protect.block, "/api/apps": lambda b: self.ntopng().save(b), "/api/apps/update": lambda b: self.ntopng().update(b), "/api/scan": lambda b: self.scanner().start(b), "/api/scan/stop": lambda b: self.scanner().stop(b), "/api/sites": lambda b: self.need() and self.sites.save(b), "/api/site": lambda b: self.need() and self.filters.choose(b), "/api/watch": lambda b: self.need() and self.lookout.save(b), "/api/list/save": lambda b: self.need() and self.lookout.list_save(b), "/api/list/add": lambda b: self.need() and self.lookout.list_add(b), "/api/list/delete": lambda b: self.need() and self.lookout.list_delete(b), "/api/update": self.update_start, "/api/countries/confirm": self.countries_end, "/api/accept": self.accept, "/api/proposal": self.decide}
         writes |= guard | {"/api/notify/test": self.notify_test, "/api/habits": self.habits.save, "/api/mute": self.mute, "/api/verify": self.verify, "/api/speed": lambda b: self.speed.start(), "/api/speed/auto": self.speed.save, "/api/brief/read": self.brief_read}
         c = cfg.get("control", {})
         self.control = control.Control(c, self.fw, self.store, self.world, self.audit, self.house) if c.get("enabled") else None
         if self.control and self.tunnel: self.control.plug_mac = self.tunnel.plugin.mac
         self.filters = dns.Filters(self.fw, self.store, self.house, self.control, self.audit, self.stop) if self.control else None
+        if self.control: self.control.touched = self.filters.wake.set
         self.fw_ip = socket.gethostbyname(self.fw.host)
         x = cfg.get("ai", {})
         self.ettore = ettore.Ettore(x, os.environ.get("EZYOPN_AI_KEY", "")) if x.get("enabled") else None
@@ -127,7 +128,7 @@ class Service:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.connect((self.fw_ip, 9))
             me = self.by_ip.get(s.getsockname()[0], {})
-        return rules.World(self.store.rows("SELECT * FROM devices"), self.control.nets() if self.control and self.control.ready else {}, self.fw_ip, me.get("mac", ""), me.get("interface", ""), v6=self.v6)
+        return rules.World(self.store.rows("SELECT * FROM devices"), self.control.nets() if self.control and self.control.ready else {}, self.fw_ip, me.get("mac", ""), me.get("interface", ""), v6=self.v6, lists=self.lookout.catalog())
 
     def metered(self): return bool(self.habits.settings()["plan"])
 
@@ -137,6 +138,7 @@ class Service:
 
     def alarm(self, kind, mac, text, page=None, mute="", about=None):
         """Allarme nell'app, evento al SIEM e avviso sul telefono."""
+        if kind in ("threat", "strange") and about and self.lookout.trusted(about): return  # resta nello storico
         self.store.insert("INSERT INTO alarms(ts,kind,mac,message,mute,about) VALUES(?,?,?,?,?,?)", (time.time(), kind, mac or "", text, mute, json.dumps(about) if about else ""))
         if kind == "site": return self.notify.push(kind, "Siti", "C'è un avviso sui siti. Aprilo in EzyOpn.")  # il sito e il dispositivo restano qui: niente SIEM, ntfy o webhook
         if kind == "threat" and about and self.rep: self.rep.later(about)
@@ -178,7 +180,7 @@ class Service:
         self.need()
         w = self.world()
         s = rules.check(b["spec"], w)
-        return {"sentence": rules.sentence(s, w), "effects": rules.effects(s, w)}
+        return {"sentence": rules.sentence(s, w), "effects": rules.effects(s, w), "trial": control.trial(s) // 60}
 
     def ask(self, b):
         if not self.ettore: raise ettore.AiError("Ettore non è attivo. Nel container esegui: ezyopn --enable-ai")

@@ -919,6 +919,37 @@ class EndToEnd(unittest.TestCase):
         finally:
             s.stop.set(); th.join(20)
 
+    def test_lists(self):
+        N = lookout.Nets(["203.0.113.0/24", "198.51.100.7", "2001:db8::/32"]); self.assertEqual([x in N for x in ("203.0.113.9", "203.0.114.9", "198.51.100.7", "198.51.100.8", "2001:db8::1", "x")], [True, False, True, False, True, False])
+        s, th = self.controlled(); L, F, c = s.lookout, s.filters, s.control; web = {"tor": "# nota\n203.0.114.1\n8.8.4.4\n192.168.0.0/16\n0.0.0.0/0\n10.0.0.1\n1.1.0.0/16\n", "misto": "cattivo.example\n9.9.9.0/24 ; SBL1\n"}
+        L.fetch = lambda u: iter(next(v for k, v in web.items() if k in u).splitlines(True)); dns = lambda: {x["description"]: x for x in self.dnsbl.values()}; al = lambda: [a["message"] for a in s.alarms(None)]
+        try:
+            i = L.list_save({"name": "Giochi miei", "domains": "gioco.example 93.184.216.34, 9.9.8.0/24", "ports": "80, 5000-5010"})["id"]; x = L.custom()[0]; self.assertEqual((x["domains"], x["nets"], x["ports"]), (["gioco.example"], ["93.184.216.34", "9.9.8.0/24"], ["80", "5000-5010"]))
+            for bad in ("127.0.0.1", "127.0.0.0/8", "0.0.0.0/0"): self.assertRaises(rules.RuleError, L.list_save, {"name": "Z", "domains": bad})
+            self.assertRaises(rules.RuleError, L.list_save, {"name": "Z", "domains": "a.it", "ports": "0"})
+            # regola su un elenco: i siti al DNS, gli indirizzi al firewall, solo per la TV
+            spec = {"action": "block", "who": {"type": "devices", "macs": [self.TV]}, "what": {"type": "list", "list": i}, "ports": "dns", "when": None}; tv = s.store.one("SELECT ip FROM devices WHERE mac=?", (self.TV,))["ip"]
+            p = s.preview({"spec": spec}); self.assertEqual((p["sentence"], p["trial"]), ("Blocca «Giochi miei» per TV", 6)); self.assertRaises(rules.RuleError, rules.check, {**spec, "action": "pass"}, s.world()); self.assertRaises(rules.RuleError, rules.check, {**spec, "what": {"type": "list", "list": "boh"}}, s.world())
+            n = c.add(spec)["id"]; rid = c._id(f"rule:r{n}"); r = self.rules[rid]; self.assertEqual((r["enabled"], r["sequence"], r["protocol"], self.by_name("_l1n")["content"], self.by_name("_l1p")["content"], self.by_name(f"_r{n}_src")["content"]), ("1", str(1000 + n), "TCP/UDP", "93.184.216.34\n9.9.8.0/24", "80\n5000:5010", self.TV))
+            self.assertTrue(wait(lambda: f"EzyOpn: regola {n}" in dns())); x = dns()[f"EzyOpn: regola {n}"]; self.assertEqual((x["wildcards"], x["source_nets"]), ("gioco.example", tv)); self.assertFalse(c.list()[0]["missing"]); self.assertGreater(c.list()[0]["trial_left"], 300)
+            with self.assertRaises(rules.RuleError): L.list_delete({"id": i})
+            # fuori orario si spegne da entrambe le parti; l'elenco che cambia arriva da solo
+            c.confirm(n); c.toggle(n, False); self.assertEqual(self.rules[rid]["enabled"], "0"); self.assertTrue(wait(lambda: not self.dnsbl)); c.toggle(n, True); c.confirm(n)
+            L.list_add({"id": i, "item": "_.Nuovo.example."}); L.list_add({"id": i, "item": "93.184.216.35"}); c.tick(); self.assertEqual(self.by_name("_l1n")["content"], "93.184.216.34\n9.9.8.0/24\n93.184.216.35"); self.assertTrue(wait(lambda: dns().get(f"EzyOpn: regola {n}", {}).get("wildcards") == "gioco.example,nuovo.example")); k = len(self.posts); c.tick(); self.assertEqual(len([p for p in self.posts[k:] if "set_" in p[0]]), 0)
+            # OPNsense rifiuta: nessun residuo
+            self.refuse, m = True, len(c.list()); self.assertRaises(OpnError, c.add, {**spec, "who": {"type": "network", "net": "opt1"}}); self.refuse = False; self.assertEqual(len(c.list()), m); c.tick(); self.assertEqual(len([r for r in self.rules.values() if int(r["sequence"]) >= 1000]), 1)
+            # elenchi scaricati: via le reti private. Bloccato per la casa e per un gruppo
+            j = L.list_save({"name": "Misto", "url": "https://elenchi.example/misto.txt"})["id"]; self.assertTrue(wait(lambda: s.store.meta("lists", {}).get(j, {}).get("ip") == 1)); g = s.group_save({"name": "Casa", "macs": [self.TV], "daily": None, "when": None})
+            F.save({"scope": "all", "on": ["tor", j]}); F.save({"scope": "1", "on": [j]}); L.wake.set(); self.assertTrue(wait(lambda: s.store.meta("lists", {}).get("tor", {}).get("ip"))); self.assertEqual(L.addresses("tor"), ["1.1.0.0/16", "203.0.114.1", "8.8.4.4"]); c.tick()
+            self.assertEqual(sorted((r["source_net"].split("_")[-1], r["destination_net"].split("_")[-1]) for r in self.rules.values() if r["sequence"].startswith("75")), [("any", "l2n"), ("any", "ltorn"), ("lg1", "l2n")]); self.assertTrue(wait(lambda: "EzyOpn: tutta la casa" in dns())); self.assertEqual(dns()["EzyOpn: tutta la casa"]["lists"], "https://elenchi.example/misto.txt")
+            # avvisi: anche per gli indirizzi, e niente se la persona si fida
+            L.save({"on": [i, "tor"]}); self.assertTrue(wait(lambda: "tor" in L.nets and i in L.nets)); L.touch(self.CAM, "9.9.8.3"); L.touch(self.CAM, "9.9.8.4"); L.touch(self.CAM, "5.5.5.5"); self.assertEqual([a for a in al() if "contattato" in a], ["Giochi miei: ha contattato 9.9.8.3"])
+            L.save({"quiet": [i]}); self.assertEqual((L.settings()["on"], L.settings()["quiet"]), (["tor"], [i])); k = len(al()); s.protect.record("malware", self.TV, "9.9.8.3", "Prova", about={"ip": "9.9.8.3"}); s.protect.record("malware", self.TV, "", "Prova due", about={"site": "a.gioco.example"}); self.assertEqual(len(al()), k); s.protect.record("malware", self.TV, "9.9.7.3", "Prova tre", about={"ip": "9.9.7.3"}); self.assertEqual(len(al()), k + 1)
+            q = L.list_add({"name": "Nuovo", "item": "sito.example"})["id"]; v = {l["key"]: l for l in L.view()["lists"]}; self.assertEqual((v[q]["domains"], v[i]["ruled"], v[i]["quiet"], v["tor"]["ip"] > 0), (["sito.example"], True, True, True)); self.assertRaises(rules.RuleError, L.list_add, {"id": j, "item": "x.it"})
+            c.delete(n); F.save({"scope": "all", "on": []}); F.save({"scope": "1", "on": []}); c.tick(); self.assertEqual([r for r in self.rules.values() if int(r["sequence"]) >= 1000], []); self.assertEqual([a["name"] for a in self.aliases.values() if re.search(r"_l\w+[np]$|_lg", a["name"])], []); c.add(spec); c.remove_all(); self.assertEqual((self.rules, self.aliases), ({}, {}))
+        finally:
+            s.stop.set(); th.join(20)
+
     def test_tailscale(self):
         s, th = self.controlled(); T = s.tail; msgs = lambda: [a["message"] for a in s.alarms(None) if a["kind"] == "vpn"]
         try:

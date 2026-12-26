@@ -1,5 +1,5 @@
 """Modifiche a OPNsense: pausa, blocco e regole. Tocca solo oggetti creati da EzyOpn."""
-import json, logging, secrets, threading, time, uuid
+import hashlib, json, logging, secrets, threading, time, uuid
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from . import rules
@@ -9,6 +9,11 @@ from .opnsense import OURS, OpnError
 log = logging.getLogger("control")
 SINGLE = 24  # paesi con una regola ciascuno
 TRIAL = 120  # secondi per confermare una regola nuova
+
+
+def trial(spec): return 3 * TRIAL if spec["what"]["type"] == "list" else TRIAL  # i filtri DNS impiegano un paio di minuti ad arrivare
+
+
 NOBODY = "02:00:00:00:00:00"  # mai usato: tiene viva la tabella quando l'elenco e' vuoto
 
 
@@ -17,6 +22,7 @@ class Control:
         self._codes = {}
         self.fw, self.store, self.world, self.audit, self.home = fw, store, world, audit, home
         self.applied, self.was, self.vpn_error, self.vpn_applied, self.geo_error, self.geo_applied = {"block": None, "pause": None}, None, None, None, None, None
+        self.lists_error, self.touched = None, lambda: None
         self.plug_mac = ""  # scheda di casa del container di gluetun
         self.wan, self.tz = cfg.get("wan", "wan"), ZoneInfo(cfg.get("timezone", "Europe/Rome"))
         self.lock, self.ready, self.error, self._nets = threading.RLock(), False, None, (0, {})
@@ -158,7 +164,7 @@ class Control:
             s = json.loads(r["spec"])
             out.append({"id": r["id"], "sentence": rules.sentence(s, w), "active": bool(r["active"]), "running": bool(r["applied"]),
                         "scheduled": bool(s["when"]), "by_mode": not r["active"] and bool(r["applied"]), "action": s["action"], "trial_left": max(0, int(r["trial_until"] - time.time())) if r["trial_until"] else None,
-                        "missing": bool(live) and self._id(f"rule:r{r['id']}") not in live})
+                        "missing": s["what"]["type"] != "list" and bool(live) and self._id(f"rule:r{r['id']}") not in live})
         return out
 
     def add(self, spec, who="app"):
@@ -170,8 +176,20 @@ class Control:
             text = json.dumps(spec, sort_keys=True)
             if self.store.one("SELECT 1 FROM rules WHERE spec=?", (text,)): raise rules.RuleError("Questa regola esiste già.")
             n = self.store.insert("INSERT INTO rules(spec,active,applied,trial_until,created) VALUES(?,0,0,NULL,?)", (text, time.time()))
-            aliases, body = self._names(n, spec)
             on = rules.in_window(spec["when"], datetime.now(self.tz))
+            if spec["what"]["type"] == "list":
+                self.store.write("UPDATE rules SET active=1, applied=?, trial_until=? WHERE id=?", (int(on), time.time() + trial(spec), n))
+                try: self._lists(w)
+                except OpnError:
+                    self.store.write("DELETE FROM rules WHERE id=?", (n,))
+                    try: self._lists(w)
+                    except OpnError as e: log.error("regola %s non ripulita: %s", n, e)
+                    raise
+                self.touched()
+                self.audit("Regola creata: " + rules.sentence(spec, w), who)
+                if on: self._close(self._who(spec, w), w)
+                return {"ok": True, "id": n, "trial": trial(spec)}
+            aliases, body = self._names(n, spec)
             try:
                 for a in aliases: self._alias(*a, f"regola {n}")
                 if aliases: self._reload()
@@ -209,7 +227,7 @@ class Control:
             if on: rules.check(s, w)  # dispositivi e reti possono essere cambiati
             run = on and rules.in_window(s["when"], datetime.now(self.tz)) or r["id"] in self._by_mode()
             self._switch(r, s, run, w)
-            self.store.write("UPDATE rules SET active=?, trial_until=? WHERE id=?", (int(on), time.time() + TRIAL if on else None, r["id"]))
+            self.store.write("UPDATE rules SET active=?, trial_until=? WHERE id=?", (int(on), time.time() + trial(s) if on else None, r["id"]))
             self.audit(f"Regola {'accesa' if on else 'spenta'}: " + rules.sentence(s, w), who)
             return {"ok": True}
 
@@ -220,7 +238,18 @@ class Control:
         k, _ = self.home.mode(s=s)
         return s["modes"][k]["rules"] if k else ()
 
+    def _who(self, s, w): return s["who"].get("macs", [])  # per una rete intera i collegamenti aperti si lasciano finire
+
     def _switch(self, r, s, run, w):
+        if s["what"]["type"] == "list":
+            self.store.write("UPDATE rules SET applied=? WHERE id=?", (int(run), r["id"]))
+            try: self._lists(w)
+            except OpnError:
+                self.store.write("UPDATE rules SET applied=? WHERE id=?", (r["applied"], r["id"]))
+                raise
+            self.touched()
+            if run: self._close(self._who(s, w), w)
+            return
         self.fw.save(f"/api/firewall/filter/toggle_rule/{self._id('rule:r%d' % r['id'])}/{int(run)}", {}, ok=("Enabled", "Disabled"))
         self._apply()
         self.store.write("UPDATE rules SET applied=? WHERE id=?", (int(run), r["id"]))
@@ -230,9 +259,14 @@ class Control:
         with self.lock:
             self._need()
             r, s = self._get(n)
-            self._twin_off(r["id"])
-            self._drop(f"r{r['id']}", [a[0] for a in self._names(r["id"], s)[0]])
+            if s["what"]["type"] != "list":
+                self._twin_off(r["id"])
+                self._drop(f"r{r['id']}", [a[0] for a in self._names(r["id"], s)[0]])
             self.store.write("DELETE FROM rules WHERE id=?", (r["id"],))
+            if s["what"]["type"] == "list":
+                self.touched()
+                try: self._lists(self.world())
+                except OpnError as e: self.lists_error = str(e)  # ci riprova tick()
             self.audit("Regola eliminata: " + rules.sentence(s, self.world()), "app")
             return {"ok": True}
 
@@ -240,7 +274,9 @@ class Control:
         """Toglie da OPNsense tutto cio' che EzyOpn ha creato."""
         with self.lock:
             self._vpn_off()
+            self._lists(None)
             for r in self.store.rows("SELECT * FROM rules"):
+                if json.loads(r["spec"])["what"]["type"] == "list": continue
                 self._drop(f"r{r['id']}", [a[0] for a in self._names(r["id"], json.loads(r["spec"]))[0]])
             if self.store.meta("feeds_made", False):
                 from .protect import FEEDS
@@ -293,6 +329,12 @@ class Control:
                 if str(e) != self.geo_error: log.warning("paesi: %s", e)
                 self.geo_error = str(e)
             try:
+                self._lists(w)
+                self.lists_error = None
+            except OpnError as e:
+                if str(e) != self.lists_error: log.warning("elenchi: %s", e)
+                self.lists_error = str(e)
+            try:
                 self._vpn(w)
                 self.vpn_error = None
             except OpnError as e:
@@ -308,6 +350,65 @@ class Control:
             before = self.was.get(i, (name, None))[1] if self.was is not None else why
             if bool(why) != bool(before) and "a mano" not in (why, before): self.audit(f"Internet {'in pausa' if why else 'di nuovo attivo'} per {name}", why or before)
         self.was = now
+
+    # --- elenchi della persona: la parte con gli indirizzi. Quella con i siti la fanno i filtri DNS
+    def _lists_want(self, w):
+        """({nome: (tipo, contenuto, descrizione)}, {nome: (regola, posto, descrizione, accesa)})"""
+        A, R, s = {}, {}, self.home.settings()
+        base = {"action": "block", "quick": "1", "interfacenot": "1", "interface": self.wan, "direction": "in", "ipprotocol": "inet46", "source_not": "0", "destination_not": "0", "log": "1"}
+        safe = {w.my_mac} | {m for m, d in w.devices.items() if d["ip"] == w.firewall_ip}
+        def body(k, source):
+            x, n = w.lists[k], f"{self.tag}_l{k.removeprefix('mio')}"
+            A[n + "n"] = ("network", x["nets"], "elenco " + x["name"])
+            if x["ports"]: A[n + "p"] = ("port", [p.replace("-", ":") for p in x["ports"]], "porte dell'elenco " + x["name"])
+            return {**base, "source_net": source, "destination_net": n + "n", "protocol": "TCP/UDP" if x["ports"] else "any", "destination_port": n + "p" if x["ports"] else ""}
+        def people(name, macs, about):
+            A[name] = ("mac", sorted(set(macs) & set(w.devices) - safe) or [NOBODY], about)
+            return name
+        groups, i = {str(g["id"]): g for g in self.home.groups()}, 0
+        for scope, keys in sorted(s["filters"].items()):
+            for k in keys:
+                if not w.lists.get(k, {}).get("nets") or scope != "all" and scope not in groups: continue
+                source = "any" if scope == "all" else people(f"{self.tag}_lg{scope}", groups[scope]["macs"], "gruppo " + groups[scope]["name"])
+                R[f"l{k.removeprefix('mio')}_{scope}"] = (body(k, source), 75000 + i, f"elenco {w.lists[k]['name']}, " + ("tutta la casa" if scope == "all" else groups[scope]["name"]), True)
+                i += 1
+        for r in self.store.rows("SELECT * FROM rules ORDER BY id"):
+            x = json.loads(r["spec"])
+            if x["what"]["type"] != "list" or not w.lists.get(x["what"]["list"], {}).get("nets"): continue
+            n, who = r["id"], x["who"]
+            source = who["net"] if who["type"] == "network" else people(f"{self.tag}_r{n}_src", who["macs"], f"regola {n}")
+            R[f"r{n}"] = (body(x["what"]["list"], source), 1000 + n, rules.sentence(x, w), bool(r["applied"]))
+        return A, R
+
+    def _lists(self, w):
+        """Porta OPNsense agli elenchi voluti, scrivendo solo cio' che cambia. Senza w toglie tutto."""
+        if not self.home: return
+        A, R = self._lists_want(w) if w else ({}, {})
+        sign = lambda x: hashlib.sha256(json.dumps(x, sort_keys=True).encode()).hexdigest()[:16]
+        want = {**{"a:" + k: sign(v) for k, v in A.items()}, **{"r:" + k: sign(v) for k, v in R.items()}}
+        have = self.store.meta("lists_fw") or {}
+        if want == have: return
+        note = lambda: self.store.set_meta("lists_fw", have)
+        new = [k for k in want if want[k] != have.get(k)]
+        have |= {k: "?" for k in new}  # se si interrompe, si sa comunque cosa c'e' da riscrivere o togliere
+        note()
+        lists, laws = [k[2:] for k in new if k[0] == "a"], [k[2:] for k in new if k[0] == "r"]
+        for k in lists: self._alias(k, *A[k])
+        if lists: self.fw.save("/api/firewall/alias/reconfigure", {}, ok=("ok",), timeout=170)
+        for k in laws:
+            b, seq, about, on = R[k]
+            self._rule(k, b, seq, about, on)
+        gone = [k for k in have if k not in want]
+        for k in gone:
+            if k[0] == "r": self.fw.save(f"/api/firewall/filter/del_rule/{self._id('rule:' + k[2:])}", {}, ok=("deleted", "not found"))
+        if laws or any(k[0] == "r" for k in gone): self._apply()
+        dead = [k[2:] for k in gone if k[0] == "a"]
+        for k in dead: self.fw.save(f"/api/firewall/alias/del_item/{self._id('alias:' + k)}", {}, ok=("deleted", "not found"))
+        if dead: self._reload()
+        if w: self.fw.arp()  # OPNsense risponde ancora?
+        have.clear()
+        have.update(want)
+        note()
 
     # --- blocco per paese, per tutta la casa
     def geo_codes(self):
@@ -463,7 +564,7 @@ class Control:
     def reason_codes(self):
         """Regola -> motivo del blocco, per le statistiche."""
         out = {self._id(f"rule:bad_{k}"): "feeds" for k in ("rp", "drop", "c2", "et", "crowd", "mine")} | {k: "geo" for k in self.geo_codes()}
-        return out | {self._id(f"rule:r{r['id']}"): "rule" for r in self.store.rows("SELECT id FROM rules")} | {self._id("rule:block"): "hold", self._id("rule:pause"): "hold", self._id("rule:vpnstop"): "vpn", self._id("rule:vpnout"): "vpn", self._id("rule:vpndns6"): "vpn"}
+        return out | {self._id(f"rule:r{r['id']}"): "rule" for r in self.store.rows("SELECT id FROM rules")} | {self._id("rule:" + k[2:]): "rule" for k in self.store.meta("lists_fw") or {} if k.startswith("r:l")} | {self._id("rule:block"): "hold", self._id("rule:pause"): "hold", self._id("rule:vpnstop"): "vpn", self._id("rule:vpnout"): "vpn", self._id("rule:vpndns6"): "vpn"}
 
     def feed_codes(self, feeds): return {self._id(f"rule:bad_{k}"): k for k in feeds}
 

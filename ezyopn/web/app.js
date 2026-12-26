@@ -164,7 +164,7 @@ const pages = {
           : !x.mac ? act("Segna come visto", "", async () => { await api("/api/alarm", { id: x.id }); show(); }) : el("div", { class: caps.control && !x.hold ? "two" : "" },
           caps.control && !x.hold ? act("Blocca", "stop", async () => { await hold(x.mac, "block"); await api("/api/alarm", { id: x.id }); show(); }) : null,
           act(caps.control && !x.hold ? "Ignora allarme" : "Segna come visto", "", async () => { await api("/api/alarm", { id: x.id }); show(); })),
-        verified(x),
+        verified(x), x.kind !== "vpn" && x.about && caps.control && !x.handled ? keepIn(x.about.site || x.about.ip) : null,
         x.mute && !x.handled ? act(x.mac ? "Ignora sempre su questo dispositivo" : "Ignora sempre", "", async () => { await api("/api/mute", { id: x.id }); show(); }) : null,
         investigateButton(x)))
         : [el("div", { class: "card" }, "Nessun allarme. Ti avviso qui di dispositivi nuovi, comportamenti insoliti e interruzioni.")])];
@@ -216,13 +216,13 @@ function trial(r, end_, undo = "Annulla regola") {
 
 // --- procedura guidata
 let draft = null;
-const blank = () => ({ step: 0, action: "block", who: "devices", macs: [], net: "", to: "internet", toNet: "", list: "", ports: "all", port: "", timed: false, days: [0, 1, 2, 3, 4, 5, 6], from: "22:00", until: "07:00" });
+const blank = () => ({ step: 0, action: "block", who: "devices", macs: [], net: "", to: "internet", toNet: "", list: "", key: "", ports: "all", port: "", timed: false, days: [0, 1, 2, 3, 4, 5, 6], from: "22:00", until: "07:00" });
 const toSpec = d => ({ action: d.action, who: d.who === "devices" ? { type: "devices", macs: d.macs } : { type: "network", net: d.net },
-  what: d.to === "internet" ? { type: "internet" } : d.to === "network" ? { type: "network", net: d.toNet } : { type: "address", list: d.list.split(/[\s,]+/).filter(Boolean) },
+  what: d.to === "internet" ? { type: "internet" } : d.to === "network" ? { type: "network", net: d.toNet } : d.to === "list" ? { type: "list", list: d.key } : { type: "address", list: d.list.split(/[\s,]+/).filter(Boolean) },
   ports: d.ports === "custom" ? d.port.trim() : d.ports, when: d.timed ? { days: d.days, from: d.from, to: d.until } : null });
 function fromSpec(s) {
   const known = ["all", "web", "dns"].includes(s.ports), w = s.when;
-  return { ...blank(), step: 4, action: s.action, who: s.who.type, macs: s.who.macs || [], net: s.who.net || "", to: s.what.type, toNet: s.what.net || "", list: (s.what.list || []).join("\n"),
+  return { ...blank(), step: 4, action: s.action, who: s.who.type, macs: s.who.macs || [], net: s.who.net || "", to: s.what.type, toNet: s.what.net || "", list: s.what.type === "address" ? s.what.list.join("\n") : "", key: s.what.type === "list" ? s.what.list : "",
     ports: known ? s.ports : "custom", port: known ? "" : s.ports, timed: !!w, ...(w && { days: w.days, from: w.from, until: w.to }) };
 }
 function opts(items, cur, set) { return el("div", { class: "opts" }, ...items.map(([v, t]) => el("button", { type: "button", "aria-pressed": String(Array.isArray(cur) ? cur.includes(v) : v === cur), onclick: () => { set(v); show(); } }, t))); }
@@ -246,15 +246,19 @@ async function wizard() {
     }
   }
   if (d.step === 2) {
-    const kind = [["internet", "Internet"], ["network", "Un'altra rete"], ["address", "Siti o indirizzi"]];
+    const kind = [["internet", "Internet"], ["network", "Un'altra rete"], ["address", "Siti o indirizzi"], ...(d.action === "block" ? [["list", "Un elenco"]] : [])];
+    if (d.to === "list" && d.action !== "block") d.to = "internet";
+    const lists = d.to === "list" ? (await api("/api/watch")).lists : [];
     body.push(el("div", { class: "card" }, opts(kind, d.to, v => d.to = v),
       d.to === "network" ? opts(nets.filter(([k]) => d.who !== "network" || k !== d.net), d.toNet, v => d.toNet = v) : null,
       d.to === "address" ? el("label", { for: "ad" }, "Uno per riga: IP, rete o nome del sito") : null,
-      d.to === "address" ? el("textarea", { id: "ad", autocapitalize: "none", spellcheck: "false", oninput: e => { d.list = e.target.value; next.disabled = !d.list.trim(); } }, d.list) : null));
-    body.push(el("div", { class: "card" }, el("b", {}, "Porte"), opts([["all", "Tutte"], ["web", "Web"], ["dns", "DNS"], ["custom", "Altra"]], d.ports, v => d.ports = v),
+      d.to === "address" ? el("textarea", { id: "ad", autocapitalize: "none", spellcheck: "false", oninput: e => { d.list = e.target.value; next.disabled = !d.list.trim(); } }, d.list) : null,
+      d.to === "list" ? opts(lists.map(l => [l.key, l.name]), d.key, v => d.key = v) : null,
+      d.to === "list" ? el("div", { class: "mute" }, "Gli elenchi si creano e si modificano in Allarmi, Scegli, Siti da controllare.") : null));
+    if (d.to !== "list") body.push(el("div", { class: "card" }, el("b", {}, "Porte"), opts([["all", "Tutte"], ["web", "Web"], ["dns", "DNS"], ["custom", "Altra"]], d.ports, v => d.ports = v),
       d.ports === "custom" ? el("label", { for: "po" }, "Numero o intervallo, per esempio 5000-5010") : null,
       d.ports === "custom" ? el("input", { id: "po", inputmode: "numeric", value: d.port, oninput: e => { d.port = e.target.value; } }) : null));
-    ready = d.to === "internet" || (d.to === "network" ? !!d.toNet : !!d.list.trim());
+    ready = d.to === "internet" || (d.to === "network" ? !!d.toNet : d.to === "list" ? !!d.key : !!d.list.trim());
   }
   if (d.step === 3) body.push(el("div", { class: "card" }, opts([[false, "Sempre"], [true, "A orari"]], d.timed, v => d.timed = v), ...(d.timed ? [
     opts(["Lun", "Mar", "Mer", "Gio", "Ven", "Sab", "Dom"].map((t, i) => [i, t]), d.days, v => { d.days = d.days.includes(v) ? d.days.filter(x => x !== v) : [...d.days, v]; }),
@@ -266,7 +270,7 @@ async function wizard() {
     try {
       const p = await api("/api/rule/preview", { spec: toSpec(d) });
       body.push(el("div", { class: "card" }, el("b", {}, p.sentence)), el("div", { class: "card pale" }, el("b", {}, "Cosa cambia in OPNsense"), el("ul", {}, ...p.effects.map(t => el("li", {}, t)))),
-        el("div", { class: "mute" }, "La regola parte in prova: se non la confermi entro 2 minuti si spegne da sola."));
+        el("div", { class: "mute" }, `La regola parte in prova: se non la confermi entro ${p.trial} minuti si spegne da sola.`));
     } catch (x) { if (x instanceof NeedLogin) throw x; ready = false; body.push(el("div", { class: "warn", role: "alert" }, x.message)); }
   }
   const next = last ? act("Applica in prova", "main", async () => { await api("/api/rule/add", { spec: toSpec(d) }); draft = null; location.hash = "rules"; }, say)

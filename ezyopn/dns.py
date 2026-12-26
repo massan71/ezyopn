@@ -1,5 +1,5 @@
 """Filtri DNS per categoria, con gli elenchi di Unbound in OPNsense. Tocca solo quelli creati da EzyOpn."""
-import logging, re, threading, time
+import json, logging, re, threading, time
 from .opnsense import OpnError
 from .rules import RuleError
 from .sites import domain
@@ -20,13 +20,18 @@ CATEGORIES = {
     "adult": ("Adulti", "Siti per adulti", ["oisd2"], []),
     "gambling": ("Scommesse", "Gioco d'azzardo", ["hgz021"], []),
     "piracy": ("Pirateria", "Streaming, download e torrent illegali", ["hgz018"], []),
+    "new": ("Siti appena nati", "Registrati negli ultimi sette giorni e dal nome casuale, tipici dei malware. Sono 600.000: bloccarli occupa memoria in OPNsense", [], []),
+    "relay": ("Private Relay di Apple", "Nasconde i siti visitati con Safari. I filtri non lo vedono", [], ["mask.icloud.com", "mask-h2.icloud.com", "mask-api.icloud.com"]),
+    "tor": ("Rete Tor", "Indirizzi della rete anonima, fermati dal firewall", [], []),
     "bypass": ("Aggiramento", "DNS cifrati, VPN e proxy usati per evitare i filtri", ["hgz014"], []),
 }
+
+WEB = {"new": "https://raw.githubusercontent.com/hagezi/nrd/main/domains/dga7.txt"}  # pronti, ma non tra quelli di OPNsense
 
 
 def categories(lists):
     """Le categorie pronte e gli elenchi aggiunti da te: nome, spiegazione, elenchi di OPNsense, domini, indirizzo."""
-    return {**{k: (*v, None) for k, v in CATEGORIES.items()}, **{x["id"]: (x["name"], "Elenco tuo", [], x.get("domains") or [], x.get("url")) for x in lists}}
+    return {**{k: (*v, WEB.get(k)) for k, v in CATEGORIES.items()}, **{x["id"]: (x["name"], "Elenco tuo", [], x.get("domains") or [], x.get("url")) for x in lists}}
 
 
 class Filters(threading.Thread):
@@ -44,14 +49,26 @@ class Filters(threading.Thread):
         free = ",".join(rf"(.*\.)?{re.escape(x)}$" for x in d["allow"])  # OPNsense confronta dall'inizio del nome
         ip = {d["mac"]: d["ip"] for d in self.store.rows("SELECT mac, ip FROM devices")}
         groups = {str(g["id"]): g for g in self.home.groups()}
+        only = {k for k, m in self.store.meta("lists", {}).items() if m.get("ip") and not m.get("n")}  # solo indirizzi: li ferma il firewall
+        def put(scope, cats, mine, nets, about):
+            x = {"type": ",".join(x for c in cats for x in C[c][2]), "lists": ",".join(C[c][4] for c in cats if C[c][4] and c not in only), "wildcards": ",".join(dict.fromkeys([x for c in cats for x in C[c][3]] + mine))}
+            if any(x.values()): out[scope] = {"enabled": "1", **x, "allowlists": free, "source_nets": ",".join(nets), "description": "EzyOpn: " + about}
         for scope, cats in f.items():
             cats = [c for c in C if c in cats]
             mine = d["block"] if scope == "all" else []
             if not (cats or mine) or (scope != "all" and scope not in groups): continue
             nets = [] if scope == "all" else sorted({ip[m] for m in groups[scope]["macs"] if ip.get(m) and ":" not in ip[m]})
             if scope != "all" and not nets: continue  # vuoto vorrebbe dire "tutti"
-            out[scope] = {"enabled": "1", "type": ",".join(x for c in cats for x in C[c][2]), "lists": ",".join(C[c][4] for c in cats if C[c][4]), "wildcards": ",".join(dict.fromkeys([x for c in cats for x in C[c][3]] + mine)), "allowlists": free,
-                          "source_nets": ",".join(nets), "description": "EzyOpn: " + ("tutta la casa" if scope == "all" else groups[scope]["name"])}
+            put(scope, cats, mine, nets, "tutta la casa" if scope == "all" else groups[scope]["name"])
+        # le regole su un elenco: accese e spente dagli orari, valgono solo per chi e' stato scelto
+        for r in self.store.rows("SELECT id, spec FROM rules WHERE applied=1"):
+            x = json.loads(r["spec"])
+            if x["what"]["type"] != "list" or x["what"]["list"] not in C: continue
+            who = x["who"]
+            if who["type"] == "devices": macs = who["macs"]
+            else: macs = [d["mac"] for d in self.store.rows("SELECT mac FROM devices WHERE interface=?", (self.control.nets().get(who["net"], ""),))]
+            nets = sorted({ip[m] for m in macs if ip.get(m) and ":" not in ip[m]})
+            if nets: put(f"r{r['id']}", [x["what"]["list"]], [], nets, f"regola {r['id']}")
         return out
 
     def _id(self, scope): return self.control._id("dns:" + scope)

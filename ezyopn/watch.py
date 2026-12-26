@@ -25,6 +25,7 @@ def covers(a, b, w):
     x, y = a["what"], b["what"]
     if x["type"] == "internet": what = y["type"] == "internet" or (y["type"] == "address" and all(outside(i) for i in y["list"]))
     elif x["type"] == "network": what = y == x
+    elif "list" in (x["type"], y["type"]): what = x == y
     else: what = y["type"] == "address" and set(y["list"]) <= set(x["list"])
     return who and what and a["ports"] in ("all", b["ports"]) and (a["when"] is None or a["when"] == b["when"])
 

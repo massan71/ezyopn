@@ -47,6 +47,7 @@ class Health(threading.Thread):
             part("sites", "Siti visitati e avvisi", on, on and why, "sites" if s.sites.settings()["on"] else "watch", fix="In OPNsense, Reporting, Unbound DNS, scheda delle impostazioni: metti la spunta su Enabled" if S.off else UNBOUND if S.error else "")
             broken = [n for k, n in L.names().items() if (self.store.meta("lists", {}).get(k) or {}).get("error") and (k in L.settings()["on"] or k.startswith("mio"))]
             if broken: add("watchlists", "Elenchi di siti", "warn", "Non aggiornati: " + ", ".join(broken), "", "watch")
+            if c.lists_error: add("lists_fw", "Elenchi con indirizzi", "bad", c.lists_error, "", "watch")
             part("geo", "Blocco dei paesi", h["geo"]["on"], c.geo_error, "countries")
             v, T = h["vpn"], s.tunnel
             own = v["gateway"] == NAME

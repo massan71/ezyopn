@@ -31,6 +31,7 @@ class Traffic(threading.Thread):
             if not dev or not outside(there): continue
             # il primo valore e' il verso di chi ha aperto il collegamento
             self.svc.protect.contact(dev["mac"], there)
+            self.svc.lookout.touch(dev["mac"], there)
             up, down = (int(b[0]), int(b[1])) if r.get("direction") == "in" else (int(b[1]), int(b[0]))
             key = (r["id"], r.get("iface"))
             now[key] = (up, down)

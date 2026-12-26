@@ -353,10 +353,23 @@ function investigateButton(x) {
   if (x.inquiry) return el("a", { class: "btn plain", href: "#inquiry/" + x.id }, x.inquiry === "running" ? "Indagine in corso" : "Vedi l'indagine");
   return caps.detective && !x.handled ? act("Indaga", "main", () => investigate(x.id)) : null;
 }
+// «Aggiungi a un elenco»: tra quelli scritti a mano, o in uno nuovo
+function keepIn(item) {
+  if (!item) return null;
+  const say = saying(), box = el("div", { class: "stack" });
+  const put = b => async () => { await api("/api/list/add", { item, ...b }); box.replaceChildren(el("div", { class: "mute", role: "status" }, `${item} è nell'elenco.`)); };
+  return el("details", { class: "keep", ontoggle: async e => {
+    if (!e.currentTarget.open || box.childElementCount) return;
+    try {
+      const mine = (await api("/api/watch")).lists.filter(l => l.mine && !l.url), name = el("input", { "aria-label": "Nome del nuovo elenco", placeholder: "Nuovo elenco", maxlength: 40 });
+      box.replaceChildren(...mine.map(l => act(l.name, "", put({ id: l.key }), say)), name, act("Crea e aggiungi", "", async () => { if (!name.value.trim()) throw new Error("Scrivi un nome per l'elenco."); await put({ name: name.value })(); }, say), say);
+    } catch (x) { box.replaceChildren(say); fail(x, say); }
+  } }, el("summary", {}, "Aggiungi a un elenco"), el("div", { class: "mute" }, item), box);
+}
 function siteAlarm(x) {
   const done = async () => { await api("/api/alarm", { id: x.id }); await show(); }, a = x.about || {};
-  return el("div", { class: "stack" }, caps.control && a.site && !a.blocked ? el("div", { class: "two" },
-      act("Blocca il sito", "stop", async () => { if (!askBlock(a.site)) return show(); await api("/api/site", { domain: a.site, what: "block" }); await done(); }),
+  return el("div", { class: "stack" }, caps.control && (a.site || a.ip) && !a.blocked ? el("div", { class: "two" },
+      !a.site ? null : act("Blocca il sito", "stop", async () => { if (!askBlock(a.site)) return show(); await api("/api/site", { domain: a.site, what: "block" }); await done(); }),
       act("Blocca l'elenco", "stop", async () => { if (await blockList(a.list, a.name, true) === false) return show(); await done(); })) : null,
     act("Segna come visto", "", done));
 }
@@ -410,7 +423,7 @@ Object.assign(pages, {
       s.devices.length > 1 ? el("details", { class: "card" }, el("summary", {}, el("b", {}, look.mac ? who.get(look.mac === "-" ? "" : look.mac) || "Un dispositivo" : "Tutti i dispositivi")), opts([[null, "Tutti"], ...s.devices.map(d => [d.mac || "-", who.get(d.mac)])], look.mac, v => { look.mac = v; if (mac) location.hash = "sites"; })) : null,
       el("div", { class: "card" }, opts([["", "Tutti i siti"], ["blocked", "Solo bloccati"]], look.only, v => look.only = v), find),
       s.sites.length ? el("div", { class: "card list" }, ...s.sites.map(g => { const all = g.blocked === g.n; return el("details", { class: "row site" }, el("summary", {}, el("b", {}, g.site), el("small", {}, [when(g.ts), look.mac ? "" : g.macs.length > 2 ? g.macs.length + " dispositivi" : g.macs.map(m => who.get(m)).join(", "), g.blocked ? (all ? "bloccato" : `${times(g.blocked)} su ${num(g.n)} bloccato`) : times(g.n)].filter(Boolean).join(", "))),
-        el("div", {}, g.shared ? el("div", { class: "mute" }, "Ospita contenuti di molti siti diversi: scegli i singoli nomi.") : !all && !mark(g.site) && g.hosts.some(h => h.host !== g.site) ? act(`Blocca tutto ${g.site}`, "stop", block(g.site), say) : null,
+        el("div", {}, g.shared ? el("div", { class: "mute" }, "Ospita contenuti di molti siti diversi: scegli i singoli nomi.") : !all && !mark(g.site) && g.hosts.some(h => h.host !== g.site) ? act(`Blocca tutto ${g.site}`, "stop", block(g.site), say) : null, g.shared ? null : keepIn(g.site),
           ...g.hosts.map(h => el("div", { class: "row" }, el("div", {}, el("b", {}, h.host), el("small", {}, times(h.n) + (h.blocked ? (h.why ? `, elenco: ${h.why}` : ", bloccato") : ""))), button(h.host, h.blocked, h.why, h.ours))))); }))
         : el("div", { class: "card" }, look.find || look.only || look.mac ? "Nessun sito con questi criteri." : "Ancora nessun sito. I primi arrivano entro un paio di minuti."),
       s.more ? el("div", { class: "mute" }, `Altri ${num(s.more)} siti: usa la ricerca o scegli un dispositivo.`) : null, s.gap ? el("div", { class: "mute" }, "Nell'ultima ora le richieste sono state tantissime: qualcuna può mancare.") : null,
@@ -618,14 +631,16 @@ Object.assign(pages, {
   async watch() {
     await getCaps();
     if (!caps.control) return [back("Allarmi", "#habits"), el("h1", {}, "Siti da controllare"), off("--enable-control")];
-    const w = await api("/api/watch"), say = saying(), on = w.lists.filter(l => l.warn).map(l => l.key);
+    const w = await api("/api/watch"), say = saying(), on = w.lists.filter(l => l.warn).map(l => l.key), quiet = w.lists.filter(l => l.quiet).map(l => l.key);
     if (w.busy || w.lists.some(l => l.loading)) setTimeout(() => location.hash === "#watch" && refresh(), 4000);
     const toggle = (t, pressed, fn) => el("button", { type: "button", "aria-pressed": String(pressed), onclick: async e => { e.currentTarget.disabled = true; try { if (await fn() === false) return show(); await show(); } catch (x) { fail(x, say); } } }, t);
     const row = l => el("div", { class: "row watch" }, el("div", {}, el("b", {}, l.name),
-        el("small", {}, [l.about || (l.url ? l.url.split("/")[2] : "Scritto da te"), l.loading ? "lo sto scaricando" : l.n ? num(l.n) + (l.n === 1 ? " sito" : " siti") : ""].filter(Boolean).join(", ")),
+        el("small", {}, [l.about || (l.url ? l.url.split("/")[2] : "Scritto da te"), l.loading ? "lo sto scaricando" : [l.n ? num(l.n) + (l.n === 1 ? " sito" : " siti") : "", l.ip ? num(l.ip) + (l.ip === 1 ? " indirizzo" : " indirizzi") : ""].filter(Boolean).join(" e ")].filter(Boolean).join(", ")),
+        l.heavy ? el("small", { class: "bad" }, "Troppi indirizzi per il firewall: solo avvisi") : null, l.ruled ? el("small", {}, "Usato da una regola") : null,
         l.groups.length ? el("small", {}, "Bloccato per: " + l.groups.join(", ")) : null, l.error ? el("small", { class: "bad" }, l.error) : null),
       el("div", { class: "opts" }, toggle("Avvisami", l.warn, () => api("/api/watch", { on: l.warn ? on.filter(k => k !== l.key) : [...on, l.key] })),
         toggle(l.block ? "Bloccato" : "Blocca", l.block, () => blockList(l.key, l.name, !l.block)),
+        l.mine ? toggle("Mi fido", l.quiet, () => api("/api/watch", { quiet: l.quiet ? quiet.filter(k => k !== l.key) : [...quiet, l.key] })) : null,
         l.mine ? el("a", { class: "btn", href: "#list/" + l.key }, "Modifica") : null));
     const mine = w.lists.filter(l => l.mine);
     return [back("Allarmi", "#habits"), el("h1", {}, "Siti da controllare"), say,
@@ -638,7 +653,7 @@ Object.assign(pages, {
       el("div", { class: "card list" }, ...w.lists.filter(l => !l.mine).map(row)),
       el("h2", {}, "Elenchi tuoi"), mine.length ? el("div", { class: "card list" }, ...mine.map(row)) : null, el("a", { class: "btn main", href: "#list" }, "Aggiungi un elenco"),
       el("details", { class: "card" }, el("summary", {}, el("b", {}, w.macs.length ? `Avvisi per ${w.macs.length === 1 ? "un dispositivo" : w.macs.length + " dispositivi"}` : "Avvisi per tutti i dispositivi")), el("div", {}, el("div", { class: "mute" }, "Nessuna scelta vuol dire tutti." + (w.free ? " Chi hai escluso dal registro dei siti resta escluso anche qui." : "")), await devicePicks(w.macs, v => w.macs = v), act("Salva", "", async () => { await api("/api/watch", { macs: w.macs }); await show(); }, say))),
-      el("div", { class: "mute" }, "«Blocca» vale per tutta la casa. Per un solo gruppo usa la pagina Filtri. Un avviso al giorno per dispositivo e per elenco; si cancellano dopo sette giorni."),
+      el("div", { class: "mute" }, "«Blocca» vale per tutta la casa. Per un gruppo usa la pagina Filtri; per un dispositivo o a orari crea una regola. «Mi fido» spegne gli avvisi di protezione che riguardano quell'elenco: restano solo nello storico. Un avviso al giorno per dispositivo e per elenco; si cancellano dopo sette giorni."),
       el("div", { class: "mute" }, "Il confronto si fa qui. Sul telefono arriva solo «C'è un avviso sui siti»: il nome del sito e il dispositivo non vanno a Ettore, a Claude o al SIEM. A volte è un'app o una pubblicità a chiedere un sito, non una persona.")];
   },
   async list(id) {
@@ -647,17 +662,18 @@ Object.assign(pages, {
     if (form?.key !== "l" + (id || "")) {
       const l = id && (await api("/api/watch")).lists.find(l => l.key === id && l.mine);
       if (id && !l) return [back("Siti", "#watch"), el("h1", {}, "Elenco non trovato")];
-      form = { key: "l" + (id || ""), id, name: l?.name || "", web: !l || !!l.url, url: l?.url || "", domains: (l?.domains || []).join("\n") };
+      form = { key: "l" + (id || ""), id, name: l?.name || "", web: !l || !!l.url, url: l?.url || "", domains: [...(l?.domains || []), ...(l?.nets || [])].join("\n"), ports: (l?.ports || []).join(", ") };
     }
     const f = form, say = saying();
     return [back("Siti", "#watch"), el("h1", {}, id ? "Modifica elenco" : "Nuovo elenco"),
       el("div", { class: "card" }, el("label", { for: "ln" }, "Nome"), el("input", { id: "ln", maxlength: 40, value: f.name, placeholder: "Per esempio: Giochi online", oninput: e => f.name = e.target.value }),
-        opts([[true, "Da un indirizzo web"], [false, "Scrivo i siti"]], f.web, v => f.web = v),
-        f.web ? el("label", { for: "lu" }, "Indirizzo dell'elenco") : el("label", { for: "ld" }, "Siti, uno per riga"),
+        opts([[true, "Da un indirizzo web"], [false, "Lo scrivo io"]], f.web, v => f.web = v),
+        f.web ? el("label", { for: "lu" }, "Indirizzo dell'elenco") : el("label", { for: "ld" }, "Siti, indirizzi o reti, uno per riga"),
         f.web ? el("input", { id: "lu", type: "url", value: f.url, placeholder: "https://", autocapitalize: "none", autocomplete: "off", spellcheck: "false", oninput: e => f.url = e.target.value })
-          : el("textarea", { id: "ld", rows: 8, placeholder: "esempio.it", autocapitalize: "none", spellcheck: "false", oninput: e => f.domains = e.target.value }, f.domains),
-        el("div", { class: "mute" }, f.web ? "Un file di testo con un sito per riga, oppure un file hosts. Si aggiorna ogni giorno. Lo scaricano EzyOpn e, se lo blocchi, OPNsense, che ferma solo i nomi scritti: per i sottodomini serve *.esempio.it." : "Valgono anche i sottodomini.")), say,
-      act("Salva", "main", async () => { await api("/api/list/save", { id: f.id, name: f.name, ...(f.web ? { url: f.url.trim() || "https://" } : { domains: f.domains }) }); form = null; location.hash = "watch"; }, say),
+          : el("textarea", { id: "ld", rows: 8, placeholder: "esempio.it\n203.0.113.7\n198.51.100.0/24", autocapitalize: "none", spellcheck: "false", oninput: e => f.domains = e.target.value }, f.domains),
+        el("div", { class: "mute" }, f.web ? "Un file di testo con un sito o un indirizzo per riga, oppure un file hosts. Si aggiorna ogni giorno. Lo scaricano EzyOpn e, se lo blocchi, OPNsense, che ferma solo i nomi scritti: per i sottodomini serve *.esempio.it." : "Valgono anche i sottodomini. I siti li ferma il DNS, gli indirizzi il firewall."),
+        el("label", { for: "lp" }, "Solo queste porte, facoltativo"), el("input", { id: "lp", value: f.ports, placeholder: "80, 443, 5000-5010", autocomplete: "off", oninput: e => f.ports = e.target.value }), el("div", { class: "mute" }, "Le porte contano per gli indirizzi, non per i siti.")), say,
+      act("Salva", "main", async () => { await api("/api/list/save", { id: f.id, name: f.name, ...(f.web ? { url: f.url.trim() || "https://" } : { domains: f.domains }), ports: f.ports }); form = null; location.hash = "watch"; }, say),
       id ? act("Elimina elenco", "stop", async () => { if (!confirm(`Eliminare «${f.name}»?\n\nFiniscono anche i suoi avvisi e i suoi blocchi.`)) return show(); await api("/api/list/delete", { id }); form = null; location.hash = "watch"; }, say) : null];
   },
   async filters() {
