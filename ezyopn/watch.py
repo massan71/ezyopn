@@ -171,6 +171,10 @@ class Watch(threading.Thread):
         if self.svc.filters: add("ok" if "threats" in f else "info", "Filtro siti pericolosi " + ("attivo" if "threats" in f else "spento"), "" if "threats" in f else "Lo accendi in Filtri.")
         if self.svc.exposed and not c.get("access", {}).get("enabled"): add("info", "App nella rete locale", "Si apre solo da casa. Non inoltrare mai la sua porta da Internet.")
         optional("Dispositivi IPv6", "Diagnostics: NDP Table", lambda: fw.get(NDP) and None)
+        risks = {}
+        for m, name, port, why in self.svc.census.risks(): risks.setdefault(m, []).append((name, port, why))
+        for m, f in risks.items():
+            if m in w.devices: add("warn", f"{w.name(m)}: {f[0][0]} aperto", f"Porta {f[0][1]}. {f[0][2]}" + (f". E altri {len(f) - 1} servizi da vedere" if len(f) > 1 else "") + ". Dettagli in Scansione della rete.")
         if self.svc.nuclei:
             for m, f in self.svc.nuclei.open(): add("warn", f"{w.name(m) if m in w.devices else 'Un dispositivo'}: " + ("un problema" if len(f) == 1 else f"{len(f)} problemi"), f[0]["name"] + (" e altri" if len(f) > 1 else "") + ". I dettagli sono nella pagina del dispositivo, Controllo di sicurezza.")
         order = {"warn": 0, "info": 1, "ok": 2}

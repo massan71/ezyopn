@@ -2,7 +2,7 @@ import base64, hashlib, http.client, io, json, os, re, shutil, socket, sqlite3, 
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from datetime import datetime
-from ezyopn import apps, auth, backup, console, control, detective, dhcp, dns, fingerbank, doctor, ettore, habits, household, line, lookout, mcp, notify, protect, reputation, rules, scanner, setup, signs, sites, speed, tunnel, update, events, filterlog, inventory, traffic, watch
+from ezyopn import apps, auth, backup, census, console, control, detective, dhcp, dns, fingerbank, doctor, ettore, habits, household, line, lookout, mcp, notify, protect, reputation, rules, scanner, setup, signs, sites, speed, tunnel, update, events, filterlog, inventory, traffic, watch
 from ezyopn.__main__ import Service
 from ezyopn.store import Store
 from ezyopn.opnsense import Opnsense, OpnError
@@ -1001,6 +1001,46 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual(s.settings(None)["finger"]["total"], len(s.devices({})))
         finally:
             s.stop.set(); th.join(20); fb.shutdown(); fb.server_close()
+
+    def test_census(self):
+        C = census; self.assertTrue(1000 < len(C.MANY) < 1300); self.assertFalse(set(C.MANY) & {515, *range(9100, 9108)})
+        # riconoscimento, con servizi veri su questa macchina
+        def serve(first=b"", answer=None):
+            srv = socket.create_server(("127.0.0.1", 0))
+            def loop():
+                while True:
+                    try: x, _ = srv.accept()
+                    except OSError: return
+                    with x:
+                        x.settimeout(2)
+                        try:
+                            if first: x.sendall(first)
+                            if (got := x.recv(500)) and answer: x.sendall(answer(got))
+                        except OSError: pass
+            threading.Thread(target=loop, daemon=True).start(); return srv, srv.getsockname()[1]
+        page = lambda b: b"HTTP/1.1 200 OK\r\nServer: x\r\nContent-Length: 40\r\n\r\n<html><title>Tele\x07camera &amp; C</title></h" if b.startswith(b"GET") else b""
+        made = [serve(b"SSH-2.0-OpenSSH_9.6\r\n"), serve(b"\xff\xfd\x18"), serve(b"220 (vsFTPd 3.0)\r\n"), serve(b"", page), serve()]
+        try:
+            got = [C.identify("127.0.0.1", p) for _, p in made]; self.assertEqual([(g["name"], g["info"], bool(g["risk"])) for g in got[:3]], [("SSH", "OpenSSH_9.6", False), ("Telnet", "", True), ("FTP", "(vsFTPd 3.0)", True)]); self.assertEqual(got[3]["name"], "Pagina web"); self.assertNotIn("\x07", got[3]["info"]); self.assertEqual(got[4]["name"], "Servizio non riconosciuto")
+            self.assertEqual(C.knock("127.0.0.1", made[0][1]), 1); made[0][0].close(); time.sleep(.1); self.assertEqual(C.knock("127.0.0.1", made[0][1]), 0)
+            with unittest.mock.patch.object(C, "_talk", lambda ip, p, say=b"", wait=1: {6379: b"+PONG\r\n", 1883: b"\x20\x02\x00\x00", 6380: b"-NOAUTH"}[p]): self.assertEqual([bool(C.identify("x", p)["risk"]) for p in (6379, 1883, 6380)], [True, True, False])
+        finally:
+            for x, _ in made: x.close()
+        s, th = self.controlled(); X = s.census; ip = {m: s.store.one("SELECT ip FROM devices WHERE mac=?", (m,))["ip"] for m in (self.TV, self.CAM)}; open_ = {ip[self.CAM]: {80, 23}, ip[self.TV]: set()}; seen = []; done = lambda: wait(lambda: not X.now)
+        X.knock = lambda i, p, w=0: seen.append(i) or (1 if p in open_.get(i, ()) else 0 if i == ip[self.CAM] else None); X.identify = lambda i, p: {"port": p, "name": {80: "Pagina web", 23: "Telnet"}.get(p, "SSH"), "info": "", "risk": "Rischio" if p == 23 else ""}
+        try:
+            self.assertRaises(rules.RuleError, X.save, {"start": True, "deep": True}); X.save({"start": True}); self.assertTrue(done()); v = {d["mac"]: d for d in X.view()["devices"]}
+            self.assertEqual(([p["port"] for p in v[self.CAM]["ports"]], v[self.CAM]["new"], v[self.TV]["ports"], v[self.CAM]["alive"], v[self.TV]["alive"]), ([23, 80], [], [], True, False)); self.assertNotIn("127.0.0.1", seen); self.assertEqual(X.view()["devices"][0]["mac"], self.CAM); self.assertFalse([a for a in s.alarms(None) if "porta" in a["message"]])
+            self.assertTrue(any("Telnet aperto" in x["title"] for x in s.watch.security()))
+            # la seconda volta avvisa solo di cio' che e' nuovo, e una volta sola
+            open_[ip[self.CAM]] = {80, 22}; X.save({"start": True}); done(); al = [a["message"] for a in s.alarms(None) if "porta" in a["message"]]; self.assertEqual(al, ["Ha una porta aperta che prima non c'era: SSH (22)"]); open_[ip[self.CAM]] = {80, 22, 23}; X.save({"start": True}); done(); self.assertEqual(len([a for a in s.alarms(None) if "porta" in a["message"]]), 1)
+            X.save({"free": [self.CAM]}); seen.clear(); X.save({"start": True}); done(); self.assertNotIn(ip[self.CAM], seen); self.assertRaises(rules.RuleError, X.save, {"free": ["zz"]}); X.save({"free": [], "weekly": True}); self.assertTrue(X.settings()["weekly"])
+            # si ferma a meta', e non ne partono due
+            X.knock = lambda i, p, w=0: time.sleep(.02) or 0; X.save({"start": True}); self.assertRaises(rules.RuleError, X.save, {"start": True}); X.save({"stop": True}); self.assertTrue(done()); self.assertTrue(X.view()["runs"][-1]["stopped"])
+            # le falle solo dove c'e' qualcosa di aperto, una alla volta
+            asked = []; s.nuclei = type("N", (), {"now": None, "open": lambda z: [], "stop": lambda z, b: None, "start": lambda z, b: asked.append((b["mac"], b["logins"]))})(); X.knock = lambda i, p, w=0: 1 if p in open_.get(i, ()) else 0; X.save({"start": True, "deep": True, "logins": True}); done(); self.assertEqual(asked, [(self.CAM, True)]); s.nuclei = None
+        finally:
+            s.stop.set(); th.join(20)
 
     def test_nuclei(self):
         path, calls, hold = self.d + "/scan.sock", [], threading.Event()

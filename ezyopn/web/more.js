@@ -486,6 +486,31 @@ Object.assign(pages, {
       s.scans.length > 1 ? el("details", { class: "card" }, el("summary", {}, el("b", {}, "Controlli precedenti")), el("div", {}, ...s.scans.slice(1).map(x => info(when(x.ts), x.state === "failed" ? x.error || "" : `${x.ports.length} porte aperte`, x.state === "failed" ? "Non completato" : x.found.length ? num(x.found.length) + " problemi" : "A posto")))) : null,
       el("div", { class: "mute" }, "Un risultato pulito non vuol dire sicuro: trova solo problemi già noti. Le descrizioni sono in inglese, come le scrive Nuclei. I controlli si aggiornano da soli ogni settimana.")];
   },
+  async census() {
+    await getCaps();
+    const c = await api("/api/census"), r = c.running, say = saying(), last = c.runs.at(-1), top = [back("Sicurezza", "#security"), el("h1", {}, "Scansione della rete")];
+    if (r) setTimeout(() => location.hash === "#census" && !document.querySelector("dialog, details[open]") && show(), 3000);
+    const names = new Map((r || c.free.length ? await api("/api/devices") : []).map(d => [d.mac, name(d)])), many = (n, a, b) => num(n) + " " + (n === 1 ? a : b);
+    const go = (deep, logins) => async () => {
+      if (!confirm(`Controllare ${many(c.targets, "dispositivo", "dispositivi")}?\n\n` + (deep ? "Dura da pochi minuti a più di un'ora, e gira in sottofondo." : "Di solito dura meno di un quarto d'ora, in sottofondo.") + " Un apparecchio vecchio può bloccarsi: potresti doverlo riavviare. Un antivirus può segnalare EzyOpn: è normale." + (logins ? "\n\nProvo anche le password di fabbrica: alcuni apparecchi, dopo troppi tentativi, bloccano l'accesso per qualche minuto." : ""))) return show();
+      await api("/api/census", { start: true, deep, logins }); await show();
+    };
+    const line = p => el("div", { class: "row" }, el("div", {}, el("b", {}, p.name || "Porta aperta"), p.info ? el("small", {}, p.info) : null, p.risk ? el("small", { class: "bad" }, p.risk) : null), el("div", { class: "num" }, p.port));
+    const card = d => { const risky = d.ports.filter(p => p.risk), what = [many(d.ports.length, "porta aperta", "porte aperte"), d.new.length ? many(d.new.length, "nuova", "nuove") : "", risky.length ? many(risky.length, "da vedere", "da vedere") : "", d.holes ? many(d.holes, "problema trovato", "problemi trovati") : ""].filter(Boolean).join(", ");
+      return el("details", { class: "card" + (risky.length || d.holes ? " warn" : "") }, el("summary", {}, el("b", {}, name(d)), el("small", {}, " " + what)),
+        el("div", {}, ...d.ports.slice().sort((a, b) => !!b.risk - !!a.risk || a.port - b.port).map(line), el("div", { class: "mute" }, "Controllato " + when(d.ts)), el("a", { class: "btn", href: "#scan/" + encodeURIComponent(d.mac) }, d.holes ? "Vedi i problemi" : "Cerca le falle"), el("a", { class: "btn", href: "#device/" + encodeURIComponent(d.mac) }, "Apri il dispositivo"))); };
+    const some = c.devices.filter(d => d.ports.length), none = c.devices.filter(d => !d.ports.length);
+    return [...top, say,
+      r ? el("div", { class: "card", role: "status" }, el("b", {}, r.phase === "ports" ? "Cerco le porte aperte" : "Cerco le falle note"), el("progress", { max: Math.max(1, r.total), value: r.done, "aria-label": "Avanzamento" }), el("div", { class: "mute" }, `${r.done} di ${r.total}` + (r.who.length ? ", ora " + r.who.map(m => names.get(m) || "un dispositivo").join(" e ") : "")), act("Ferma", "", async () => { await api("/api/census", { stop: true }); await new Promise(x => setTimeout(x, 1500)); await show(); }, say))
+        : el("div", { class: "card" }, el("div", {}, `Prova ${num(c.count)} porte su ogni dispositivo collegato, a ritmo lento, e riconosce il servizio che risponde.`), act("Cerca le porte aperte", "main", go(false, false), say),
+          c.nuclei ? act("Porte e falle note", "", go(true, false), say) : null, c.nuclei ? act("Porte, falle e password di fabbrica", "", go(true, true), say) : el("div", { class: "mute" }, "Per cercare anche falle note e password di fabbrica attiva Nuclei: ezyopn --enable-nuclei")),
+      last && !r ? el("div", { class: "mute" }, `Ultima ${last.stopped ? "interrotta" : "completata"} ${when(last.ts)}: ${many(last.total, "dispositivo", "dispositivi")} in ${last.secs < 90 ? last.secs + " secondi" : Math.round(last.secs / 60) + " minuti"}.`) : null,
+      ...some.map(card),
+      none.length ? el("details", { class: "card ok" }, el("summary", {}, el("b", {}, many(none.length, "dispositivo", "dispositivi") + " senza porte aperte")), el("div", {}, ...none.map(d => el("div", { class: "row" }, el("div", {}, el("b", {}, name(d)), el("small", {}, d.alive ? "Risponde, ma non offre servizi" : "Non risponde: è protetto, spento o in un'altra rete"))))))  : null,
+      el("details", { class: "card" }, el("summary", {}, el("b", {}, "Impostazioni")), el("div", {}, el("div", { class: "row1" }, el("div", {}, el("b", {}, "Ogni settimana, di notte"), el("div", { class: "mute" }, "Solo le porte. Ti avviso se ne compare una nuova")), el("button", { type: "button", role: "switch", class: "switch", "aria-checked": String(c.weekly), "aria-label": "Ogni settimana, di notte", onclick: async () => { try { await api("/api/census", { weekly: !c.weekly }); await show(); } catch (x) { fail(x, say); } } })),
+        el("b", {}, "Non controllare mai"), el("div", { class: "mute" }, "Per esempio un apparecchio medico o uno che si blocca."), await devicePicks(c.free, v => c.free = v), act("Salva esclusi", "", async () => { await api("/api/census", { free: c.free }); await show(); }, say))),
+      el("div", { class: "mute" }, "Controlla le porte TCP più usate, non tutte. OPNsense, EzyOpn e le porte delle stampanti restano fuori. Ciò che è visibile da Internet è nella pagina Sicurezza.")];
+  },
   async stats(tab) {
     const fw = tab === "firewall", say = saying(), bar = (n, max) => el("progress", { max, value: n, "aria-hidden": "true" }), pc = (a, b) => b ? dec(100 * a / b) + "%" : "0%";
     const top = [back("Home", "#home"), el("h1", {}, "Statistiche"), el("div", { class: "opts" }, ...[["dns", "DNS"], ["firewall", "Firewall"]].map(([k, t]) => el("button", { type: "button", "aria-pressed": String((k === "firewall") === fw), onclick: () => location.hash = "stats/" + k }, t))), say];
@@ -730,6 +755,7 @@ Object.assign(pages, {
   async security() {
     const [list] = await Promise.all([api("/api/security"), getCaps()]), bad = list.filter(x => x.level === "warn").length, tag = { warn: "Da vedere", info: "Consiglio", ok: "A posto" };
     return [back("Home", "#home"), el("div", {}, el("h1", {}, "Sicurezza"), el("div", { class: "mute" }, bad ? (bad === 1 ? "Una cosa da vedere" : bad + " cose da vedere") : "Niente di urgente")),
+      el("a", { class: "card row1", href: "#census" }, el("div", {}, el("b", {}, "Scansione della rete"), el("div", { class: "mute" }, "Porte aperte e servizi di tutti i dispositivi")), "›"),
       ...list.map(x => el("div", { class: "card " + x.level }, el("div", {}, el("div", { class: "tag" }, tag[x.level]), el("b", {}, x.title), x.detail ? el("div", { class: "mute" }, x.detail) : null))),
       caps.ai && bad ? el("button", { onclick: () => askEttore("Ho questi avvisi di sicurezza, da dove comincio? " + list.filter(x => x.level === "warn").map(x => x.title + ". " + x.detail).join(" ")) }, "Chiedi a Ettore") : null];
   },
