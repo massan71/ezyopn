@@ -38,7 +38,8 @@ let range = "hour", span = "day";
 const distinct = x => name(x) + (x.custom_name || x.name || !x.vendor || !x.ip ? "" : " ." + x.ip.split(".").pop());
 const speed = b => b >= 1e9 ? dec(b / 1e9) + " Gbit/s" : b >= 1e6 ? dec(b / 1e6) + " Mbit/s" : dec(Math.round(b / 1e3)) + " kbit/s";
 // Ogni dispositivo tiene il suo colore finché la pagina resta aperta, anche se cambia posto in classifica.
-const colours = new Map(), flags = new Map();
+const colours = new Map(), flags = new Map(), apColours = new Map();
+let airBand = "";
 function slots(macs, colours_ = colours) {
   for (const m of [...colours_.keys()]) if (!macs.includes(m)) colours_.delete(m);
   for (const m of macs) if (!colours_.has(m)) colours_.set(m, [1, 2, 3, 4, 5].find(n => ![...colours_.values()].includes(n)));
@@ -63,9 +64,9 @@ async function follow() {
 const nice = v => { const p = 10 ** Math.floor(Math.log10(Math.max(v, 1))); return [1, 1.5, 2, 3, 4, 5, 6, 8, 10].map(k => k * p).find(k => k >= v); };
 
 // Linee o barre impilate. Toccando il grafico, o con le frecce, la riga sopra mostra i valori di quel momento.
-function plot({ kind, xs, series, show: fmt, label, gap, step = 3600, stamp = hour, total = "Totale 24 ore" }) {
+function plot({ kind, xs, series, show: fmt, label, gap, step = 3600, stamp = hour, total = "Totale 24 ore", max }) {
   const NS = "http://www.w3.org/2000/svg", W = 320, H = 130, n = xs.length, stack = kind === "stack", sum = i => series.reduce((a, s) => a + s.values[i], 0);
-  const top = nice(Math.max(1, ...(stack ? xs.map((_, i) => sum(i)) : series.flatMap(s => s.values)))), y = v => H - H * v / top;
+  const top = max || nice(Math.max(1, ...(stack ? xs.map((_, i) => sum(i)) : series.flatMap(s => s.values.filter(v => v != null))))), y = v => H - H * v / top;
   const x = i => stack ? (i + .5) * W / n : W * (xs[i] - xs[0]) / Math.max(1, xs[n - 1] - xs[0]);
   const node = (t, a) => { const e = document.createElementNS(NS, t); for (const [k, v] of Object.entries(a)) e.setAttribute(k, v); return e; };
   const svg = node("svg", { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: "none", class: "plot", role: "img", "aria-label": `${label}. Scala fino a ${fmt(top)}`, tabindex: 0 });
@@ -73,7 +74,7 @@ function plot({ kind, xs, series, show: fmt, label, gap, step = 3600, stamp = ho
   if (stack) xs.forEach((_, i) => { let base = 0; for (const s of series) { const v = s.values[i]; if (!v) continue; svg.append(node("rect", { x: i * W / n + 1, width: W / n - 2, y: y(base + v), height: Math.max(.5, H * v / top), class: "seg " + s.cls, "data-i": i })); base += v; } });
   else for (const s of series) {
     let d = ""; // la linea si interrompe dove mancano le misure
-    s.values.forEach((v, i) => { d += (i && xs[i] - xs[i - 1] <= gap ? "L" : "M") + x(i).toFixed(1) + " " + y(v).toFixed(1); });
+    let last = -1; s.values.forEach((v, i) => { if (v == null) return; const joined = last >= 0 && xs[i] - xs[last] <= gap; last = i; d += (joined ? "L" : "M") + x(i).toFixed(1) + " " + y(v).toFixed(1); });
     svg.append(node("path", { d, class: "path " + s.cls }));
   }
   const mark = node("line", { y1: 0, y2: H, class: "mark", visibility: "hidden" }); svg.append(mark);
@@ -86,7 +87,7 @@ function plot({ kind, xs, series, show: fmt, label, gap, step = 3600, stamp = ho
       ...series.map(s => el("div", { class: "row1" }, el("span", { class: "key" }, el("i", { class: s.cls }), s.name), el("b", {}, fmt(i < 0 ? s.values.reduce((a, v) => a + v, 0) : s.values[i])))));
     if (i < 0) return say.replaceChildren(el("span", { class: "mute" }, "Tocca il grafico per i valori"));
     mark.setAttribute("x1", x(i)); mark.setAttribute("x2", x(i));
-    say.replaceChildren(el("span", { class: "mute" }, hour(xs[i])), ...series.map(s => el("span", { class: "key" }, el("i", { class: "ln " + s.cls }), el("b", {}, fmt(s.values[i])))));
+    say.replaceChildren(el("span", { class: "mute" }, hour(xs[i])), ...series.map(s => el("span", { class: "key" }, el("i", { class: "ln " + s.cls }), el("b", {}, s.values[i] == null ? "n.d." : fmt(s.values[i])))));
   };
   const move = e => { const b = svg.getBoundingClientRect(), p = W * (e.clientX - b.left) / b.width; let k = 0; for (let i = 1; i < n; i++) if (Math.abs(x(i) - p) < Math.abs(x(k) - p)) k = i; pick(k); };
   svg.addEventListener("pointermove", move); svg.addEventListener("pointerdown", move); svg.addEventListener("pointerleave", e => { if (e.pointerType === "mouse") pick(-1); });
@@ -95,7 +96,7 @@ function plot({ kind, xs, series, show: fmt, label, gap, step = 3600, stamp = ho
   const ticks = [0, 1, 2, 3].map(k => stack ? stamp(xs[Math.round(k * (n - 1) / 3)]) : hour(xs[0] + k * (xs[n - 1] - xs[0]) / 3));
   return el("div", { class: "fig" }, say, el("div", { class: "scale" }, fmt(top)), svg, el("div", { class: "axis" }, ...ticks.map(t => el("span", {}, t))),
     el("details", {}, el("summary", { class: "mute" }, "Vedi i numeri"), el("div", { class: "scroll" }, el("table", {}, el("thead", {}, el("tr", {}, el("th", {}, "Ora"), ...series.map(s => el("th", {}, s.name)))),
-      el("tbody", {}, ...xs.map((t, i) => el("tr", {}, el("td", {}, stamp(t)), ...series.map(s => el("td", {}, fmt(s.values[i])))))))))) ;
+      el("tbody", {}, ...xs.map((t, i) => el("tr", {}, el("td", {}, stamp(t)), ...series.map(s => el("td", {}, s.values[i] == null ? "n.d." : fmt(s.values[i])))))))))) ;
 }
 
 // Siti scelti a mano: valgono per tutta la casa e contano più delle categorie.
@@ -290,6 +291,9 @@ const vpnLamp = v => lamp("#vpn", "vpn", !v.on ? "off" : v.up ? "ok" : v.busy ? 
 const phoneLamp = p => lamp("#phone", "phone", p.state, "Telefono", p.error ? "Non verificabile" : { ok: "Operativo", bad: p.lost === p.total ? "Non operativo" : "Operativo in parte", wait: p.at ? "Stato sconosciuto" : "In attesa", off: p.total ? "Disattivato" : "Nessun numero" }[p.state],
   [p.error ? "Il FRITZ!Box non dà risposta" : p.lost ? (p.lost === 1 ? "1 numero caduto" : p.lost + " numeri caduti") + " su " + p.total : p.total === 1 ? "1 numero" : p.total ? p.total + " numeri" : null, p.call && !p.error ? "In chiamata" : null]);
 
+const WIFI = { best: ["ok", "Ottimo"], good: ["ok", "Buono"], fair: ["wait", "Discreto"], bad: ["bad", "Da vedere"], none: ["off", "Nessuno collegato"], wait: ["wait", "Sconosciuto"] };
+const wifiLamp = w => lamp("#omada", "omada", WIFI[w.word][0], "Wi-Fi", WIFI[w.word][1], [w.error ? "Omada non dà risposta" : w.why[0], w.why[1], w.why.length || w.error ? null : w.n === 1 ? "1 dispositivo" : num(w.n) + " dispositivi"]);
+
 // Tailscale: entrare in casa da fuori. L'accesso si fa sul sito di Tailscale, qui non passa nessuna chiave.
 let tailForm = null;
 async function tailCards() {
@@ -350,6 +354,13 @@ function spotCard(d) {
   return el("a", { class: "card row1" + (w.weak ? " warn" : ""), href: "#omada" }, el("div", {}, el("b", {}, w.wifi ? `Wi-Fi: ${w.at || "access point sconosciuto"}` : `Via cavo: ${w.at || "switch sconosciuto"}` + (w.port ? `, porta ${w.port}` : "")),
     w.wifi ? el("div", { class: "mute" }, [w.ssid ? `Rete «${w.ssid}»` : null, w.rssi ? `segnale ${signal(w.rssi)} (${w.rssi} dBm)` : null, w.band || null].filter(Boolean).join(", ")) : null,
     w.weak ? el("div", {}, "Se va piano, il motivo può essere questo.") : w.busy ? el("div", { class: "mute" }, `Il canale è occupato al ${w.busy}%: può rallentare.`) : null), "›");
+}
+function wifiHelp(d) {
+  if (!d.spot?.wifi || !d.online) return null;
+  const say = saying();
+  return el("details", { class: "card" }, el("summary", {}, el("b", {}, "Il Wi-Fi va male?")), el("div", {}, el("div", {}, "Ricollegalo: si stacca per pochi secondi e sceglie di nuovo l'access point migliore."),
+    act("Ricollega", "main", async () => { await api("/api/omada/reconnect", { mac: d.mac }); throw new Error("Fatto: torna tra pochi secondi."); }, say), say,
+    el("a", { href: "#omada/" + d.spot.node }, `Non basta? Riavvia «${d.spot.at}»`)));
 }
 function banCard(d) {
   const say = saying(), set = on => async () => { await api("/api/omada/exclude", { mac: d.mac, on }); await show(); };
@@ -880,17 +891,52 @@ Object.assign(pages, {
       test, fl && fluidCard(fl), el("h2", {}, "Interruzioni"),
       l.outages.length ? el("div", { class: "card list" }, ...l.outages.map(o => info(when(o.start), "", o.stop ? mins(Math.max(1, Math.round((o.stop - o.start) / 60))) : "In corso"))) : el("div", { class: "card" }, "Nessuna da quando EzyOpn misura la linea.")];
   },
-  async omada() {
-    const o = await api("/api/omada"), top = [back("Home", "#home"), el("h1", {}, "Wi-Fi e switch")];
+  async omada(id) {
+    const o = await api("/api/omada"), top = [back("Home", "#home"), el("h1", {}, "Wi-Fi e switch")], say = saying();
     if (o.none) return [...top, off("--enable-omada")];
-    const word = { ok: "Collegato", bad: "Non raggiungibile", busy: "Si riavvia", unknown: "Sconosciuto" }, dot = { ok: "ok", bad: "bad", busy: "wait", unknown: "wait" };
-    const group = (title, t) => { const l = o.devices.filter(d => t.includes(d.type)); return l.length ? [el("h2", {}, title), el("div", { class: "card list" }, ...l.map(d => { const full = d.air.filter(r => r.busy >= o.crowded);
-      return el("div", { class: "row" }, el("div", {}, el("b", { class: "key" }, el("i", { class: "dot " + dot[d.state] }), d.name), el("small", {}, [d.model, d.state === "ok" && d.clients != null ? (d.clients === 1 ? "1 dispositivo" : num(d.clients) + " dispositivi") : null, d.since ? "da " + when(d.since) : null].filter(Boolean).join(", ")),
-        d.air.length ? el("small", {}, d.air.map(r => `${r.band}: canale ${r.channel}` + (r.busy == null ? "" : `, occupato al ${r.busy}%`)).join(" · ")) : null, full.length ? el("small", {}, `Canale affollato a ${full.map(r => r.band).join(" e ")}: prova a cambiarlo in Omada.`) : null), el("div", { class: "num state-" + dot[d.state] }, word[d.state])); }))] : []; };
-    return [...top, o.error ? el("div", { class: "warn" }, `Non riesco a leggere Omada: ${o.error}. Il Wi-Fi può funzionare lo stesso.`) : null, o.partial ? el("div", { class: "warn" }, o.partial) : null,
-      o.at && !o.error && !o.partial ? el("div", { class: "card two" }, el("div", {}, el("div", { class: "mute" }, "Sul Wi-Fi"), el("div", { class: "big" }, num(o.wifi))), el("div", {}, el("div", { class: "mute" }, "Via cavo"), el("div", { class: "big" }, num(o.wired)))) : null,
-      !o.at && !o.error ? el("div", { class: "card" }, "In attesa della prima lettura.") : null,
+    const word = { ok: "Collegato", bad: "Non raggiungibile", busy: "Si riavvia", unknown: "Sconosciuto" }, dot = { ok: "ok", bad: "bad", busy: "wait", unknown: "wait" }, fw = o.firmware, busyFw = Object.keys(fw.run)[0];
+    if (id) {
+      const d = o.devices.find(x => x.mac === decodeURIComponent(id)), up = d && fw.found[d.mac];
+      if (!d) return [back("Wi-Fi", "#omada"), el("h1", {}, "Apparecchio non trovato")];
+      if (busyFw === d.mac || d.state === "busy") setTimeout(() => location.hash === "#omada/" + id && show(), 10000);
+      return [back("Wi-Fi", "#omada"), el("div", {}, el("h1", {}, d.name), el("div", { class: "mute" }, [d.model, word[d.state], d.since ? "da " + when(d.since) : null].filter(Boolean).join(", "))),
+        busyFw === d.mac ? el("div", { class: "card pale", role: "status" }, el("b", {}, `Si aggiorna alla ${fw.run[d.mac].to}…`), el("div", { class: "mute" }, "Dura di solito meno di dieci minuti. Non togliere corrente. Ti avviso quando ha finito.")) : null,
+        el("div", { class: "card list" }, ...d.air.map(r => info(r.band, "Canale " + r.channel, r.busy == null ? "n.d." : `occupato al ${r.busy}%`)), info("Versione", "", d.version || "n.d.")),
+        up && busyFw !== d.mac ? el("div", { class: "card" }, el("b", {}, `Aggiornamento pronto: ${up.last}`), up.notes.length ? el("details", {}, el("summary", {}, "Cosa cambia"), el("div", {}, ...up.notes.map(n => el("div", {}, n)))) : null,
+          act("Aggiorna", "main", async () => { if (!confirm(`Aggiornare «${d.name}»?\n\n` + (d.type === "switch" ? "Tutto ciò che è collegato a questo switch resta senza rete per qualche minuto. Se ci passano OPNsense o EzyOpn, si ferma anche l'app." : "Chi è su questo access point passa agli altri, o resta senza Wi-Fi per qualche minuto."))) return show(); await api("/api/omada/firmware", { mac: d.mac }); await show(); }, say)) : null,
+        d.type === "ap" && d.state === "ok" && busyFw !== d.mac ? el("div", { class: "card" }, el("b", {}, "Riavvia"), el("div", { class: "mute" }, "Utile se il Wi-Fi qui va male per più dispositivi. Dura un paio di minuti."),
+          act("Riavvia l'access point", "", async () => { if (!confirm(`Riavviare «${d.name}»?\n\nChi è collegato qui resta senza Wi-Fi per un paio di minuti.`)) return show(); await api("/api/omada/reboot", { mac: d.mac }); await show(); }, say)) : null, say,
+        el("h2", {}, "Collegati qui"), d.users.length ? el("div", { class: "card list" }, ...d.users.sort((a, b) => (b.rssi || 0) - (a.rssi || 0)).map(u => el("a", { class: "row", href: "#device/" + encodeURIComponent(u.mac) }, el("div", {}, el("b", {}, u.name), u.rssi ? el("small", {}, "Segnale " + signal(u.rssi)) : null), u.rssi ? el("div", { class: "num" }, u.rssi + " dBm") : null))) : el("div", { class: "card" }, "Nessuno.")];
+    }
+    const V = o.verdict, W = WIFI[V.word], C = o.charts, pc = v => num(v) + "%", names = ["Ottimo", "Buono", "Discreto", "Debole"], slot = slots(o.devices.filter(d => d.type === "ap").map(d => d.mac).slice(0, 5), apColours);
+    const lines = c => c.aps.filter(a => slot.has(a.mac)).map(a => ({ name: a.name, cls: "c" + slot.get(a.mac), values: a.values })), key = s => el("div", { class: "read" }, ...s.map(x => el("span", { class: "key" }, el("i", { class: "ln " + x.cls }), x.name)));
+    const fig = (c, label) => { const s = lines(c); return c.xs.length > 1 && s.length ? [key(s), plot({ kind: "line", xs: c.xs, gap: 2800, max: 100, series: s, show: pc, label })] : [el("div", { class: "mute" }, "Il grafico compare dopo una mezz'ora.")]; };
+    const bands = Object.keys(C.air), band = bands.includes(airBand) ? airBand : bands[0], aps = o.devices.filter(d => d.type === "ap" && d.air.length), T = o.tune, G = o.guest;
+    const flip = (path, body) => async e => { e.currentTarget.disabled = true; try { await api(path, body); await show(); } catch (x) { fail(x, say); } };
+    const split = () => { const NS = "http://www.w3.org/2000/svg", s = document.createElementNS(NS, "svg"); let x = 0;
+      for (const [k, v] of Object.entries({ viewBox: "0 0 100 10", preserveAspectRatio: "none", class: "split", role: "img", "aria-label": V.parts.map((n, i) => `${names[i]}: ${n}`).join(", ") })) s.setAttribute(k, v);
+      V.parts.forEach((n, i) => { if (!n) return; const r = document.createElementNS(NS, "rect"), w = 100 * n / V.n; for (const [k, v] of Object.entries({ x, y: 0, width: w, height: 10, class: "seg q" + i })) r.setAttribute(k, v); s.append(r); x += w; }); return s; };
+    const group = (title, t) => { const l = o.devices.filter(d => t.includes(d.type)); return l.length ? [el("h2", {}, title), el("div", { class: "card list" }, ...l.map(d => el("a", { class: "row", href: "#omada/" + encodeURIComponent(d.mac) }, el("div", {}, el("b", { class: "key" }, el("i", { class: "dot " + dot[d.state] }), d.name), el("small", {}, [d.model, d.state === "ok" && d.clients != null ? (d.clients === 1 ? "1 dispositivo" : num(d.clients) + " dispositivi") : null, d.since ? "da " + when(d.since) : null].filter(Boolean).join(", ")),
+        busyFw === d.mac ? el("small", { class: "fix" }, "Si sta aggiornando") : fw.found[d.mac] ? el("small", { class: "fix" }, "Aggiornamento pronto: " + fw.found[d.mac].last) : null), el("div", { class: "num state-" + dot[d.state] }, word[d.state]))))] : []; };
+    return [...top, o.error ? el("div", { class: "warn" }, `Non riesco a leggere Omada: ${o.error}. Il Wi-Fi può funzionare lo stesso.`) : null, o.partial ? el("div", { class: "warn" }, o.partial) : null, !o.at && !o.error ? el("div", { class: "card" }, "In attesa della prima lettura.") : null, say,
+      o.at ? el("div", { class: "card" }, el("div", { class: "row1" }, el("b", { class: "key" }, el("i", { class: "dot " + W[0] }), "Qualità del Wi-Fi"), el("div", { class: "mute" }, V.n ? (V.n === 1 ? "1 dispositivo" : num(V.n) + " dispositivi") : "")), el("div", { class: "big" }, W[1]), ...V.why.map(t => el("div", {}, t)),
+        V.n ? split() : null, V.n ? el("div", { class: "read" }, ...V.parts.map((n, i) => el("span", { class: "key" }, el("i", { class: "q" + i }), names[i], el("b", {}, num(n))))) : null) : null,
+      o.at ? el("div", { class: "card" }, el("b", {}, "Segnale, 24 ore"), el("div", { class: "mute" }, "Media di chi è collegato a ogni access point. 100% vuol dire vicinissimo"), ...fig(C.signal, "Qualità del segnale per access point")) : null,
+      o.at ? el("div", { class: "card" }, el("b", {}, "Canali, 24 ore"), el("div", { class: "mute" }, `Quanto è occupato ogni canale, anche dai vicini. Sopra il ${o.crowded}% il Wi-Fi rallenta`), bands.length > 1 ? opts(bands.map(b => [b, b]), band, v => airBand = v) : null, ...fig(C.air[band] || { xs: [], aps: [] }, "Occupazione dei canali per access point"),
+        ...aps.flatMap(d => d.air.filter(r => r.band === band).map(r => el("div", {}, el("div", { class: "row1" }, el("span", {}, `${d.name}, canale ${r.channel}`), el("b", {}, r.busy == null ? "n.d." : pc(r.busy))), r.busy == null ? null : el("progress", { max: 100, value: r.busy, "aria-hidden": "true" })))),
+        ...V.twins.filter(t => t.band === band).map(t => el("div", { class: "mute" }, `${t.aps.slice(0, -1).join(", ")} e ${t.aps.at(-1)} usano lo stesso canale: se sono vicini si disturbano.`)),
+        T.run ? el("div", { class: "card pale", role: "status" }, "Omada sta cercando i canali migliori: può servire una decina di minuti.") : act("Ottimizza adesso", "", async () => { if (!confirm("Ottimizzare i canali adesso?\n\nIl Wi-Fi può interrompersi per qualche momento. Omada può cambiare canale, larghezza e potenza, anche dove li hai scelti tu.")) return show(); await api("/api/omada/tune", {}); await show(); }, say),
+        !T.run && T.ts ? el("div", { class: "mute" }, T.ok ? `Ultima volta ${when(T.ts)}` + (T.before != null && T.after != null ? `: punteggio di Omada da ${T.before} a ${T.after} su 100` : "") : `Quella del ${when(T.ts)} non è finita`) : null,
+        el("div", { class: "row1" }, el("div", {}, el("b", {}, "Ottimizzazione automatica"), el("div", { class: "mute" }, "Tra le 3 e le 5 di notte, solo se un canale è stato affollato a lungo e al massimo ogni tre giorni")), el("button", { type: "button", role: "switch", class: "switch", "aria-checked": String(o.auto), "aria-label": "Ottimizzazione automatica", onclick: flip("/api/omada/auto", { on: !o.auto }) }))) : null,
+      G.nets.length ? el("div", { class: "card" }, el("b", { class: "key" }, G.found ? el("i", { class: "dot " + (G.on ? "ok" : "off") }) : null, "Rete ospiti"),
+        G.found ? el("div", {}, `«${G.ssid}» è ` + (!G.on ? "spenta" : (G.on < G.total ? `accesa su ${G.on} access point di ${G.total}` : "accesa") + (G.until ? ` fino a ${when(G.until)}` : ", senza scadenza"))) : el("div", { class: "mute" }, "Scegli quale delle tue reti è quella degli ospiti: potrai accenderla solo quando serve."),
+        G.due && G.on ? el("div", { class: "warn" }, "Non sono riuscito a spegnerla dappertutto: riprovo ogni minuto.") : null, G.special.length ? el("div", { class: "warn" }, `${G.special.join(", ")}: impostazioni diverse dagli altri. Lì accendi e spegni la rete da Omada.`) : null,
+        G.found && G.isolated === false ? el("div", { class: "warn" }, "In Omada non risulta come «Guest Network»: gli ospiti potrebbero vedere gli altri dispositivi di casa.") : null,
+        G.found ? el("div", { class: "opts" }, ...[[2, "2 ore"], [4, "4 ore"], [8, "8 ore"], [24, "24 ore"], [0, "Senza scadenza"]].map(([h, t]) => act(t, "", async () => { await api("/api/omada/guest", { on: true, hours: h }); await show(); }, say))) : null,
+        G.found && G.on ? act("Spegni", "stop", async () => { await api("/api/omada/guest", { on: false }); await show(); }, say) : null,
+        el("details", { class: "keep" }, el("summary", {}, G.found ? "Cambia rete" : "Scegli la rete"), el("div", {}, el("div", { class: "mute" }, "Non scegliere quella che usi tu: spegnendola perderesti il collegamento."), el("div", { class: "opts" }, ...G.nets.map(n => el("button", { type: "button", "aria-pressed": String(n === G.ssid), onclick: flip("/api/omada/guest", { pick: n }) }, n)))))) : null,
       ...group("Access point", ["ap"]), ...group("Switch", ["switch"]), ...group("Altri", ["gateway", "other"]),
+      o.at ? el("div", { class: "row1" }, el("div", { class: "mute" }, fw.at ? `Aggiornamenti cercati ${when(fw.at)}. Si ripete ogni giorno` : "Aggiornamenti non ancora cercati"), act("Cerca", "", async () => { await api("/api/omada/firmware", {}); await show(); }, say)) : null,
       o.out.length ? el("h2", {}, "Esclusi dal Wi-Fi") : null, o.out.length ? el("div", { class: "card list" }, ...o.out.map(x => el("a", { class: "row", href: "#device/" + encodeURIComponent(x.mac) }, el("div", {}, el("b", {}, x.name), el("small", {}, "da " + when(x.since))), el("div", { class: "num" }, "›")))) : null,
       o.weak.length ? el("h2", {}, "Segnale debole") : null, o.weak.length ? el("div", { class: "card list" }, ...o.weak.map(w => el("a", { class: "row", href: "#device/" + encodeURIComponent(w.mac) }, el("div", {}, el("b", {}, w.name), el("small", {}, w.at)), el("div", { class: "num" }, w.rssi + " dBm")))) : null,
       o.at ? el("div", { class: "mute" }, "Ultima lettura riuscita: " + when(o.at) + ". Si ripete ogni minuto; l'avviso parte dopo tre letture negative di fila. Chi è via cavo si vede solo se passa da uno switch Omada.") : null];

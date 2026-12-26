@@ -288,9 +288,13 @@ pct exec 105 -- /usr/local/sbin/ezyopn --enable-omada
 
 Per chi ha access point o switch TP-Link Omada con un controller in casa, software oppure hardware. EzyOpn legge ogni minuto, senza passare dal cloud di TP-Link, a quale access point o switch è collegato ogni dispositivo, segnale, canali occupati e stato degli apparecchi.
 
-Nel controller apri Settings, Platform Integration, Open API e crea un'app in modo «Client» con ruolo **Viewer**, limitata al sito di casa. Per escludere dispositivi dal Wi-Fi serve invece **Administrator**: chi avesse quella chiave potrebbe cambiare la configurazione di Omada, quindi dallo solo se ti serve. La procedura chiede indirizzo, Client ID e Client Secret, e ti fa confrontare l'impronta del certificato.
+Nel controller apri Settings, Platform Integration, Open API e crea un'app in modo «Client» con ruolo **Viewer**, limitata al sito di casa. Per escludere dispositivi, usare la rete ospiti, riavviare, aggiornare e ottimizzare serve invece **Administrator**: chi avesse quella chiave potrebbe cambiare la configurazione di Omada, quindi dallo solo se ti serve. La procedura chiede indirizzo, Client ID e Client Secret, e ti fa confrontare l'impronta del certificato.
 
-- **Avvisi:** dopo tre letture negative di fila, e quando l'apparecchio torna. Segnale debole e canali affollati si vedono nella pagina, senza avvisi.
+- **Avvisi:** dopo tre letture negative di fila, e quando l'apparecchio torna. Segnale debole e canali affollati si vedono nella pagina, senza avvisi. Un riavvio chiesto da EzyOpn non fa scattare l'allarme.
+- **Qualità e canali:** quanti dispositivi prendono bene o male, l'andamento nelle 24 ore per ogni access point, quanto è occupato ogni canale e quali access point usano lo stesso. Lo storico resta otto giorni nel container.
+- **Ottimizzazione dei canali:** a mano, oppure automatica: tra le 3 e le 5 di notte, solo se un canale è stato affollato a lungo e al massimo ogni tre giorni. Usa la funzione di Omada, che può cambiare canale, larghezza e potenza, anche dove li hai scelti tu.
+- **Rete ospiti:** scegli quale rete è quella degli ospiti, poi la accendi per un tempo o senza scadenza. Se un access point ha nome, password o VLAN diversi dagli altri, EzyOpn non lo tocca. Se EzyOpn è spento alla scadenza, la rete si spegne quando riparte.
+- **Riavvio e firmware:** un access point o uno switch alla volta. EzyOpn cerca versioni nuove una volta al giorno e avvisa; l'installazione parte solo da te.
 - **Escludi dal Wi-Fi:** dalla pagina di un dispositivo collegato al Wi-Fi di Omada. Resta fuori da tutta la rete, non solo da Internet, finché non lo riammetti; l'accesso d'emergenza non lo riammette. Chi cambia indirizzo Wi-Fi privato può rientrare. EzyOpn riammette solo chi ha escluso lui.
 - **Se il controller è spento** lo stato è sconosciuto, non «guasto»: gli access point continuano a lavorare da soli.
 - **Dati:** il Client Secret resta nel container. Nomi degli access point e segnale possono arrivare a Ettore e a Claude, se li hai collegati.

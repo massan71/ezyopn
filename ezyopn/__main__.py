@@ -43,7 +43,7 @@ class Service:
         x = cfg.get("phone", {})
         self.phone = phone.Phone(phone.Fritz(phone.address(x["host"]), x["user"], base64.b64decode(secret("EZYOPN_PHONE_PASSWORD")).decode().rstrip("\n")), self.store, self.stop, self.phone_changed, lambda: bool(self.line and self.line.down)) if x.get("enabled") else None
         x = cfg.get("omada", {})
-        self.omada = omada.Omada(omada.Controller(omada.address(x["host"]), int(x["port"]), x["fingerprint"], x["controller"], x["client"], secret("EZYOPN_OMADA_SECRET"), x["site"]), self.store, self.stop, self.omada_changed) if x.get("enabled") else None
+        self.omada = omada.Omada(omada.Controller(omada.address(x["host"]), int(x["port"]), x["fingerprint"], x["controller"], x["client"], secret("EZYOPN_OMADA_SECRET"), x["site"]), self.store, self.stop, self.omada_changed, self.omada_said, self.tz) if x.get("enabled") else None
         self.traffic = traffic.Traffic(self) if cfg.get("traffic", {}).get("enabled", True) else None
         self.updates = update.Updates()
         self.protect, self.habits = protect.Protect(self), habits.Habits(self)
@@ -65,7 +65,7 @@ class Service:
         self.watch, self.speed = watch.Watch(self), speed.Speed(self.store, self.stop)
         reads = {"/api/status": lambda q: self.status(), "/api/home": self.home, "/api/devices": self.devices,
                  "/api/device": self.device, "/api/alarms": self.alarms}
-        writes = {"/api/alarm": self.handle_alarm, "/api/device": self.rename, "/api/omada/exclude": self.omada_exclude, "/api/rule/preview": self.preview, "/api/ask": self.ask}
+        writes = {"/api/alarm": self.handle_alarm, "/api/device": self.rename, "/api/omada/exclude": self.omada_exclude, **{f"/api/omada/{k}": (lambda b, k=k: self.omada_do(k, b)) for k in ("guest", "reconnect", "reboot", "firmware", "tune", "auto")}, "/api/rule/preview": self.preview, "/api/ask": self.ask}
         reads |= {"/api/caps": self.caps, "/api/phone": self.phone_page, "/api/omada": self.omada_page, "/api/rules": self.rules_page, "/api/people": self.people, "/api/settings": self.settings, "/api/filters": lambda q: self.filters.view() if self.filters else self.need(),
                   "/api/traffic": lambda q: self.traffic.day(q.get("mac")) if self.traffic else None, "/api/line": lambda q: {**(self.line.view() if self.line else {"off": True}), "test": self.speed.view(self.metered())},
                   "/api/security": lambda q: self.watch.security(), "/api/vpn": self.vpn, "/api/vpn/providers": lambda q: self.module().providers(q), "/api/vpn/places": lambda q: self.module().places(q), "/api/health": lambda q: self.health.view(), "/api/address": lambda q: self.address.view(), "/api/census": lambda q: self.census.view(), "/api/cipher": lambda q: self.need() and self.cipher.view(), "/api/fluid": lambda q: self.need() and self.fluid.view(), "/api/clock": lambda q: self.clock.view(), "/api/ready": lambda q: self.need() and self.lookout.ready(), "/api/fixed": lambda q: self.need() and self.fixed.view(str(q["mac"])), "/api/opnsense": lambda q: self.need() and self.upgrade.view(), "/api/backup": lambda q: self.backup.view(), "/api/backup/file": self.backup.read, "/api/inquiry": lambda q: self.detective and self.detective.get(q), "/api/brain": lambda q: self.claude_ai.view() if self.claude_ai else {"off": True}, "/api/tailscale": lambda q: self.need() and self.tail.view(), "/api/countries": self.countries, "/api/habits": lambda q: self.habits.view(), "/api/sites": self.sites.view, "/api/watch": lambda q: self.need() and self.lookout.view(), "/api/scan": lambda q: self.scanner().view(q), "/api/apps": lambda q: self.ntopng().view(q), "/api/stats/dns": lambda q: self.stats.dns(), "/api/stats/blocks": self.stats.blocks, "/api/protection": lambda q: self.need() and self.protect.view(), "/api/update": lambda q: self.updates.view(q.get("now") == "1"), "/api/proposals": self.proposals}
@@ -181,6 +181,32 @@ class Service:
         text = f"{kind.get(found[0]['type'], 'L’apparecchio')} «{found[0]['name']}» è di nuovo collegato. Mancava dalle {t(since)}"
         if self.siem_on: self.store.push([events.alarm("wifi_up", text, None, self.name)])
         self.notify.push("wifi", "Rete di casa", text, "omada")
+
+    def omada_said(self, text, push=False):
+        """Quello che Omada ha fatto o trovato: resta nel registro, e sul telefono solo se serve."""
+        self.audit(text, "app")
+        if push: self.notify.push("wifi", "Rete di casa", text, "omada")
+
+    def omada_do(self, what, b):
+        o = self.omada
+        if not o: raise rules.RuleError("Omada non è collegato.")
+        m = str(b.get("mac") or "").lower()
+        try:
+            if what == "guest": self.audit(o.guest_save(b), "app")
+            elif what == "reconnect":
+                o.reconnect(m)
+                self.audit("Ricollegato al Wi-Fi: " + self.world().name(m), "app")
+            elif what == "reboot": self.audit(f"Riavvio dell'access point «{o.reboot(m)}»", "app")
+            elif what == "firmware" and not m: o.firmware()
+            elif what == "firmware": self.audit("Aggiornamento di «{}» alla {}".format(*o.install(m)), "app")
+            elif what == "tune":
+                o.tune()
+                self.audit("Ottimizzazione dei canali Wi-Fi avviata", "app")
+            else:
+                self.store.set_meta("omada_auto", b.get("on") is True)
+                self.audit("Ottimizzazione automatica del Wi-Fi " + ("accesa" if b.get("on") is True else "spenta"), "app")
+        except omada.OmadaError as e: raise rules.RuleError(str(e)[:1].upper() + str(e)[1:]) from None
+        return {"ok": True}
 
     def omada_exclude(self, b):
         if not self.omada: raise rules.RuleError("Omada non è collegato.")
@@ -449,7 +475,7 @@ class Service:
         by = {r["hour"]: r["n"] for r in self.store.rows("SELECT hour, SUM(n) n FROM blocks WHERE hour>? GROUP BY hour", (now - 24,))}
         n = self.store.one("SELECT COUNT(*) total, COALESCE(SUM(online),0) online FROM devices")
         return {"status": self.status(), "devices": n, "brief": self.store.one("SELECT * FROM briefs WHERE ts>? AND facts<>'' ORDER BY day DESC LIMIT 1", (time.time() - 86400,)),
-                "traffic": self.traffic.day() if self.traffic else None, "line": self.line.view() if self.line else None, "phone": self.phone.brief() if self.phone else None, "speed": self.speed.view(self.metered()), "vpn": self.tunnel.brief() if self.tunnel else None,
+                "traffic": self.traffic.day() if self.traffic else None, "line": self.line.view() if self.line else None, "phone": self.phone.brief() if self.phone else None, "wifi": self.omada.brief() if self.omada else None, "speed": self.speed.view(self.metered()), "vpn": self.tunnel.brief() if self.tunnel else None,
                 "alarms": self.store.one("SELECT COUNT(*) n FROM alarms WHERE handled=0")["n"], "broken": [p["name"] for p in self.health.check() if p["state"] == "bad" and p["key"] != "firewall"],
                 "hours": [{"t": h * 3600, "n": by.get(h, 0)} for h in range(now - 23, now + 1)]}
 

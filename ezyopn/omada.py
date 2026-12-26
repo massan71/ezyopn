@@ -1,18 +1,17 @@
-"""Wi-Fi e switch Omada di TP-Link: legge dal controller di casa dove si trova ogni dispositivo e se access point e switch sono accesi. L'unica modifica e' escludere un dispositivo dal Wi-Fi e riammetterlo."""
+"""Wi-Fi e switch Omada di TP-Link: legge dal controller di casa dove si trova ogni dispositivo e se access point e switch sono accesi. Le poche modifiche possibili sono qui sotto, una funzione ciascuna."""
 import hashlib, http.client, json, logging, re, ssl, threading, time
 from urllib.parse import urlencode
 from .inventory import clean
 from .phone import address
 from .rules import RuleError
+from .wifi import BUSY, VIEWER, WEAK, Wifi
 
 log = logging.getLogger("omada")
 PORT, EVERY, REFUSED, BADLY, LIMIT, PAGES = 8043, 60, 900, 3, 8_000_000, 20
-VIEWER = (403, -1005, -1007)  # il ruolo non permette modifiche
 STALE = (-44112, -44113)  # chiave temporanea scaduta o non valida
 BANDS = {0: "2,4 GHz", 1: "5 GHz", 2: "5 GHz", 3: "6 GHz"}
 RADIOS = {"wp2g": "2,4 GHz", "wp5g": "5 GHz", "wp5g2": "5 GHz (2)", "wp6g": "6 GHz"}
 TYPES = {"ap": "ap", "switch": "switch", "gateway": "gateway"}
-WEAK, BUSY = -75, 70  # dBm sotto cui il Wi-Fi fatica; percentuale di canale occupato
 
 
 class OmadaError(Exception):
@@ -106,7 +105,7 @@ class Controller:
     def sites(self): return [(str(s.get("siteId")), clean(str(s.get("name") or ""), 60)) for s in self.rows("GET", f"/openapi/v1/{self.cid}/sites") if re.fullmatch(r"[0-9a-zA-Z]{4,64}", str(s.get("siteId") or ""))]
 
     def devices(self):
-        return [{"mac": mac(d.get("mac")), "name": clean(str(d.get("name") or d.get("model") or "Senza nome"), 60), "model": clean(str(d.get("model") or ""), 60), "type": TYPES.get(str(d.get("type") or "").lower(), "other"), "state": state(d), "clients": number(d.get("clientNum"), 0, 100000)}
+        return [{"mac": mac(d.get("mac")), "name": clean(str(d.get("name") or d.get("model") or "Senza nome"), 60), "model": clean(str(d.get("model") or ""), 60), "version": clean(str(d.get("firmwareVersion") or ""), 60), "type": TYPES.get(str(d.get("type") or "").lower(), "other"), "state": state(d), "clients": number(d.get("clientNum"), 0, 100000)}
                 for d in self.rows("GET", self.base() + "/devices") if mac(d.get("mac"))]
 
     def clients(self):
@@ -129,8 +128,52 @@ class Controller:
         return out
 
     def block(self, m, on):
-        """L'unica scrittura verso Omada."""
         self.call("POST", f"{self.base()}/clients/{m.upper().replace(':', '-')}/{'block' if on else 'unblock'}")
+
+    def _at(self, kind, m): return f"{self.base()}/{kind}/{m.upper().replace(':', '-')}"
+    def reconnect(self, m): self.call("POST", self._at("clients", m) + "/reconnect")
+    def reboot(self, m): self.call("POST", self._at("devices", m) + "/reboot")
+    def upgrade(self, m): self.call("POST", self._at("devices", m) + "/start-online-upgrade")
+    def tune(self): self.call("POST", self.base() + "/cmd/rfPlanning/rrmOptimization", {"optimizationStrategy": 0})
+
+    def tuned(self):
+        r = self.call("GET", self.base() + "/rfPlanning/result")
+        r = r if isinstance(r, dict) else {}
+        return {"status": number(r.get("status"), 0, 9), "before": number(r.get("beforeIndex"), 0, 100), "after": number(r.get("afterIndex"), 0, 100)}
+
+    def firmware(self, m):
+        r = self.call("GET", self._at("devices", m) + "/latest-firmware-info")
+        r = r if isinstance(r, dict) else {}
+        return {"now": clean(str(r.get("curFwVer") or ""), 60), "last": clean(str(r.get("lastFwVer") or ""), 60), "notes": [x for x in (clean(l, 300) for l in str(r.get("fwReleaseLog") or "").splitlines()) if x][:60]}
+
+    def _override(self, m): return f"/openapi/v2/{self.cid}/sites/{self.site}/aps/{m.upper().replace(':', '-')}/override"
+
+    def _ssids(self, m):
+        r = self.call("GET", self._override(m))
+        rows = r.get("ssidOverrides") if isinstance(r, dict) else None
+        if not isinstance(rows, list): raise OmadaError("elenco delle reti non leggibile", 0)
+        return [x for x in rows if isinstance(x, dict) and isinstance(x.get("ssidEntryId"), int)]
+
+    def ssids(self, m):
+        """Le reti di un access point. special: nome, password o VLAN diversi solo li'."""
+        return [{"name": clean(str(x.get("ssidName") or ""), 60), "on": x.get("ssidEnable") is not False, "special": bool(x.get("overrideSsidEnable") or x.get("overrideVlanEnable"))} for x in self._ssids(m)]
+
+    def set_ssid(self, m, name, on):
+        """Accende o spegne una rete su un access point, e rilegge. Omada vuole l'elenco intero: se una rete li' ha impostazioni sue, rimandarlo le cancellerebbe."""
+        rows = self._ssids(m)
+        if any(x.get("overrideSsidEnable") or x.get("overrideVlanEnable") for x in rows): raise OmadaError("questo access point ha nome, password o VLAN diversi dagli altri: accendi e spegni la rete da Omada, altrimenti li perderesti", 0)
+        if not any(clean(str(x.get("ssidName") or ""), 60) == name for x in rows): raise OmadaError("la rete non è su questo access point", 0)
+        self.call("PATCH", self._override(m), {"ssidOverrides": [{"ssidEntryId": x["ssidEntryId"], "overrideSsidEnable": False, "overrideVlanEnable": False, "ssidEnable": on if clean(str(x.get("ssidName") or ""), 60) == name else x.get("ssidEnable") is not False} for x in rows]})
+        if next((x["on"] for x in self.ssids(m) if x["name"] == name), None) is not on: raise OmadaError("Omada ha accettato la richiesta, ma la rete non è cambiata", 0)
+
+    def guests(self):
+        """{rete: isolata come rete ospiti?}, se questa versione di Omada lo dice."""
+        out, groups = {}, self.call("GET", self.base() + "/wireless-network/wlans")
+        for g in groups if isinstance(groups, list) else []:
+            if not re.fullmatch(r"[0-9a-zA-Z]{4,64}", str(g.get("wlanId") or "")): continue
+            for x in self.rows("GET", f"{self.base()}/wireless-network/wlans/{g['wlanId']}/ssids"):
+                if isinstance(x.get("guestNetEnable"), bool): out[clean(str(x.get("name") or ""), 60)] = x["guestNetEnable"]
+        return out
 
     def blocked(self):
         """I dispositivi esclusi, chiunque li abbia esclusi."""
@@ -146,13 +189,14 @@ class Controller:
         return out
 
 
-class Omada(threading.Thread):
-    def __init__(self, box, store, stop, tell):
+class Omada(threading.Thread, Wifi):
+    def __init__(self, box, store, stop, tell, said=None, tz=None):
         super().__init__(daemon=True, name="omada")
         self.box, self.store, self.stop, self.tell = box, store, stop, tell
         self.devices, self.where, self.air, self.bad = [], {}, {}, {}
         self.out, self.lock, self.pause = set(), threading.Lock(), 1  # out: esclusi secondo Omada
         self.error, self.partial, self.at, self.refused, self.turn = None, None, None, False, 0
+        self.setup(said, tz)
 
     def step(self, now=None):
         now = now or time.time()
@@ -165,7 +209,8 @@ class Omada(threading.Thread):
         self.error, self.refused, self.partial, self.at, self.devices = None, False, None, now, found
         try: self.where = self.box.clients()
         except OmadaError as e: self.where, self.partial = {}, f"Non leggo chi è collegato: {e}"
-        if self.turn % 5 == 0:
+        slow = self.turn % 5 == 0
+        if slow:
             air = {}
             for d in found:
                 if d["type"] != "ap" or d["state"] != "ok" or self.stop.is_set(): continue
@@ -180,6 +225,7 @@ class Omada(threading.Thread):
                 except OmadaError as e: log.debug("esclusi: %s", e)
         self.turn += 1
         self.judge(now)
+        self.extra_step(now, slow)
 
     def exclude(self, m, on, safe):
         """Esclude dal Wi-Fi, o riammette, e controlla che Omada l'abbia fatto davvero."""
@@ -215,6 +261,7 @@ class Omada(threading.Thread):
         down, seen = self.store.meta("omada_down") or {}, {d["mac"]: d for d in self.devices}
         gone, back = [], []
         for m, d in seen.items():
+            if d["state"] == "bad" and self.grace.get(m, 0) > now: continue  # lo stiamo riavviando noi
             if d["state"] == "bad" and m not in down:
                 first, n = self.bad.get(m, (now, 0))
                 self.bad[m] = (first, n + 1)
@@ -243,5 +290,5 @@ class Omada(threading.Thread):
     def view(self, name=lambda m: m):
         down = self.store.meta("omada_down") or {}
         weak = sorted(((m, w) for m, w in self.where.items() if w.get("rssi") and w["rssi"] < WEAK), key=lambda x: x[1]["rssi"])
-        return {"error": self.error, "partial": self.partial, "at": self.at, "devices": [{**d, "since": down.get(d["mac"]), "air": self.air.get(d["mac"], []) if d["state"] == "ok" else []} for d in self.devices],
-                "weak": [{"mac": m, "name": name(m), "at": w["at"], "rssi": w["rssi"]} for m, w in weak[:20]], "out": [{"mac": m, "name": name(m), "since": t} for m, t in (self.store.meta("omada_out") or {}).items()], "wifi": sum(w["wifi"] for w in self.where.values()), "wired": sum(not w["wifi"] for w in self.where.values()), "crowded": BUSY}
+        return {"error": self.error, "partial": self.partial, "at": self.at, "devices": [{**d, **({"state": "busy"} if d["state"] == "bad" and self.grace.get(d["mac"], 0) > time.time() else {}), "since": down.get(d["mac"]), "users": [{"mac": m, "name": name(m), "rssi": w.get("rssi")} for m, w in self.where.items() if w["node"] == d["mac"]][:60], "air": self.air.get(d["mac"], []) if d["state"] == "ok" else []} for d in self.devices],
+                "weak": [{"mac": m, "name": name(m), "at": w["at"], "rssi": w["rssi"]} for m, w in weak[:20]], "out": [{"mac": m, "name": name(m), "since": t} for m, t in (self.store.meta("omada_out") or {}).items()], "wifi": sum(w["wifi"] for w in self.where.values()), "wired": sum(not w["wifi"] for w in self.where.values()), "crowded": BUSY, **self.extras()}

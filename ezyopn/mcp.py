@@ -145,7 +145,7 @@ class Server:
     def omada(self, a):
         if not self.svc.omada: return "Omada non collegato a EzyOpn"
         v = self.svc.omada_page(None)
-        return {"errore": v["error"] or v["partial"], "letto": self._when(v["at"]), "apparecchi": [{"nome": d["name"], "tipo": d["type"], "modello": d["model"], "stato": {"ok": "collegato", "bad": "non raggiungibile", "busy": "si aggiorna o si riavvia"}.get(d["state"], "sconosciuto"), "dispositivi": d["clients"], "canali": d["air"]} for d in v["devices"]],
+        return {"errore": v["error"] or v["partial"], "letto": self._when(v["at"]), "qualita": {"best": "ottima", "good": "buona", "fair": "discreta", "bad": "scarsa", "none": "nessun dispositivo"}.get(v["verdict"]["word"], "sconosciuta"), "motivi": v["verdict"]["why"], "apparecchi": [{"nome": d["name"], "tipo": d["type"], "modello": d["model"], "stato": {"ok": "collegato", "bad": "non raggiungibile", "busy": "si aggiorna o si riavvia"}.get(d["state"], "sconosciuto"), "dispositivi": d["clients"], "canali": d["air"]} for d in v["devices"]],
                 "segnale_debole": [{"dispositivo": x["name"], "access_point": x["at"], "dBm": x["rssi"]} for x in v["weak"]], "esclusi_dal_wifi": [x["name"] for x in v["out"]]}
 
     def phone(self, a):

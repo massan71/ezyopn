@@ -361,11 +361,11 @@ def enable_omada(config):
     text, c = _load(config)
     print("""
 EzyOpn legge dal controller Omada, ogni minuto e nella rete di casa, a quale access point o switch è collegato ogni dispositivo,
-con che segnale, e ti avvisa se un access point o uno switch non è raggiungibile. Se vuoi, può anche escludere un dispositivo dal Wi-Fi.
+con che segnale, e ti avvisa se un access point o uno switch non è raggiungibile. Se vuoi, può anche escludere un dispositivo, accendere la rete ospiti, riavviare, aggiornare e ottimizzare i canali.
 
 Prima, nel controller Omada:
   1. apri Settings, Platform Integration, Open API e scegli Add New App;
-  2. modo «Client», ruolo «Viewer», e solo il sito di casa. Per escludere dispositivi dal Wi-Fi serve «Administrator»;
+  2. modo «Client», ruolo «Viewer», e solo il sito di casa. Per usare anche i comandi serve «Administrator»;
   3. copia Client ID e Client Secret. Non mandarli a nessuno: li incolli qui.
 """)
     old = c.get("omada", {})
@@ -428,7 +428,7 @@ def disable_omada(config):
     _readmit(config, c)
     _forget(config, "EZYOPN_OMADA_SECRET")
     _store(config, text, "omada", {"enabled": False})
-    print("Fatto. La chiave è stata tolta dal container. L'app nella pagina Open API di Omada la elimini tu.")
+    print("Fatto. La chiave è stata tolta dal container. L'app nella pagina Open API di Omada la elimini tu.\nLa rete ospiti resta com'è adesso: se è accesa, non si spegnerà più da sola.")
 
 
 def _fritz(c):

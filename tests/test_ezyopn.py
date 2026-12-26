@@ -2,7 +2,7 @@ import base64, hashlib, http.client, io, json, os, re, shutil, socket, sqlite3, 
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from datetime import datetime
-from ezyopn import apps, auth, backup, census, cipher, clock, console, control, detective, dhcp, dns, fingerbank, fixed, doctor, ettore, habits, household, line, lookout, mcp, notify, omada, phone, protect, ready, reputation, rules, shaper, scanner, setup, signs, sites, speed, tunnel, update, events, filterlog, inventory, traffic, watch, upgrade
+from ezyopn import apps, auth, backup, census, cipher, clock, console, control, detective, dhcp, dns, fingerbank, fixed, doctor, ettore, habits, household, line, lookout, mcp, notify, omada, phone, protect, ready, reputation, rules, shaper, scanner, setup, signs, sites, speed, tunnel, update, events, filterlog, inventory, traffic, watch, upgrade, wifi
 from ezyopn.__main__ import Service
 from ezyopn.store import Store
 from ezyopn.opnsense import Opnsense, OpnError
@@ -877,12 +877,27 @@ class EndToEnd(unittest.TestCase):
                     if state.get("viewer"): return s.out({"errorCode": -1005, "msg": "Operation forbidden."})
                     if s.command == "POST" and not state.get("lies"): (state.setdefault("out", set()).add if p.endswith("/block") else state.setdefault("out", set()).discard)(p.split("/")[-2])
                     return ok(None)
+                if state.get("viewer") and s.command != "GET" and not p.endswith("/clients"): return s.out({"errorCode": -1005, "msg": "Operation forbidden."})
+                if p.endswith("/override"):
+                    ap = state.setdefault("nets", {}).setdefault(p.split("/")[-2], [{"ssidEntryId": 1, "ssidName": "casa", "ssidEnable": True}, {"ssidEntryId": 2, "ssidName": "ospiti", "ssidEnable": False}])
+                    if p.split("/")[-2] == state.get("deaf"): return s.out({"errorCode": -1, "msg": "General error"})
+                    if s.command == "PATCH":
+                        me.assertEqual([x["ssidEntryId"] for x in b["ssidOverrides"]], [x["ssidEntryId"] for x in ap])
+                        for x, y in zip(ap, b["ssidOverrides"]): x["ssidEnable"] = y["ssidEnable"]
+                        return ok(None)
+                    return ok({"ssidOverrides": ap})
+                if p.endswith("/wireless-network/wlans"): return ok([{"wlanId": "gruppo1", "name": "Default"}])
+                if p.endswith("/wlans/gruppo1/ssids"): return page([{"ssidId": "x", "name": "ospiti", "guestNetEnable": False}])
+                if p.endswith("/latest-firmware-info"): return ok({"curFwVer": "1.0", "lastFwVer": state.get("fw"), "fwReleaseLog": "Corretto <b>\n\nAltro"})
+                if p.endswith("/rfPlanning/result"): return ok(state.get("rf", {"status": 1}))
+                if p.endswith(("/reconnect", "/reboot", "/start-online-upgrade", "/rrmOptimization")): state.setdefault("done", []).append(p.split("/sites/sito1/")[1]); return ok(None)
                 if p.endswith("/insight/clients"): return page([{"mac": m, "block": True} for m in state.get("out", ())] + [{"mac": "11-22-33-44-55-66", "block": False}])
                 if p.endswith("/radios"): return ok({"wp2g": {"actualChannel": "6 / 2437MHz", "busyUtil": 81}, "wp5g": {"actualChannel": "36", "busyUtil": 12}, "wp6g": None})
                 if p.endswith("/clients"):
                     if p.startswith("/openapi/v2") and state.get("v1"): return s.out({}, 404)
                     return page(state["clients"]) if not state.get("broken") else s.out({"errorCode": -1, "msg": "General error"})
             def do_GET(s): s.go()
+            def do_PATCH(s): s.do_POST()
             def do_POST(s): s.go(json.loads(s.rfile.read(int(s.headers["Content-Length"])) or b"null"))
             def log_message(s, *a): pass
         h = HTTPServer(("127.0.0.1", 0), O); h.socket = self.tls.wrap_socket(h.socket, server_side=True); threading.Thread(target=h.serve_forever, daemon=True).start(); self.addCleanup(h.server_close); self.addCleanup(h.shutdown)
@@ -906,6 +921,25 @@ class EndToEnd(unittest.TestCase):
         T.step(2000); T.step(2060); self.assertEqual(told, []); T.step(2120); T.step(2180); self.assertEqual((len(told), len(told[0][0]), told[0][1]), (1, 2, None)); T = omada.Omada(c, st, threading.Event(), T.tell); T.step(2240); me["devices"][0].update(detailStatus=14); T.step(2300); self.assertEqual((len(told), told[1]), (2, (["Salotto"], 2000))); self.assertEqual(T.view()["devices"][1]["since"], 2000)
         me["broken"] = True; T.step(2400); self.assertTrue(T.partial); self.assertIsNone(T.error); self.assertTrue(all(m == "GET" or p.endswith(("/token", "/v2/ab12cd34ef56/sites/sito1/clients")) for m, p in me["asked"]))
 
+    def test_wifi(self):
+        dev = [{"mac": "AA-BB-CC-DD-EE-01", "name": "Salotto", "type": "ap", "detailStatus": 14, "firmwareVersion": "1.0"}, {"mac": "AA-BB-CC-DD-EE-03", "name": "Mansarda", "type": "ap", "detailStatus": 14, "firmwareVersion": "1.0"}]; A, B = "aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:03"
+        cl = lambda m, r: {"mac": m, "active": True, "wireless": True, "ssid": "casa", "apName": "Salotto", "apMac": "AA-BB-CC-DD-EE-01", "rssi": r, "radioId": 0, "channel": 6}; me = {"devices": dev, "clients": [cl(self.TV, -50), cl(self.CAM, -82)]}; port = self.omadas(me); st, said, told = Store(self.d + "/w.db"), [], []; tz = zoneinfo.ZoneInfo("Europe/Rome")
+        T = omada.Omada(omada.Controller("127.0.0.1", port, self.fp, "ab12cd34ef56", "cliente", "s" * 32, "sito1"), st, threading.Event(), lambda f, since: told.append(f[0]["name"]), lambda t, push=False: said.append((t, push)), tz); now = time.time(); T.step(now)
+        # qualita', canali e grafici
+        v = T.view(); q = v["verdict"]; self.assertEqual((q["word"], q["parts"], q["score"], q["twins"][0]), ("bad", [1, 0, 0, 1], 68, {"band": "2,4 GHz", "channel": "6", "aps": ["Mansarda", "Salotto"]})); self.assertIn("Un dispositivo prende male", q["why"]); self.assertEqual((v["charts"]["signal"]["aps"][0]["values"], list(v["charts"]["air"]), v["charts"]["air"]["2,4 GHz"]["aps"][1]["values"]), ([68], ["2,4 GHz", "5 GHz"], [81])); self.assertEqual(len(v["devices"][0]["users"]), 2); self.assertEqual([wifi.level(x) for x in (-60, -61, -75, -76)], [0, 1, 2, 3])
+        me["clients"] = [cl(self.TV, -50)]; T.air = {}; T.where = T.box.clients(); self.assertEqual(T.verdict(now)["word"], "best")
+        # ricollega e riavvia: nessun allarme per un riavvio voluto, e uno alla volta
+        T.reconnect(self.TV); self.assertRaises(rules.RuleError, T.reconnect, self.CAM); self.assertEqual(T.reboot(B), "Mansarda"); self.assertRaises(rules.RuleError, T.reboot, B); self.assertEqual(me["done"], [f"clients/{self.TV.upper().replace(':', '-')}/reconnect", "devices/AA-BB-CC-DD-EE-03/reboot"]); dev[1]["detailStatus"] = 0; [T.step(now + 60 * i) for i in range(1, 5)]; self.assertEqual((told, T.view()["devices"][1]["state"]), ([], "busy")); [T.step(now + 700 + i) for i in range(3)]; self.assertEqual(told, ["Mansarda"]); dev[1]["detailStatus"] = 14; T.grace.clear(); T.step(now + 800)
+        # firmware: avvisa una volta per versione, installa uno alla volta, controlla la fine
+        me["fw"] = "1.1"; T.firmware(now); T.firmware(now); self.assertEqual([t for t, p in said if "aggiornamenti" in t], ["Ci sono aggiornamenti per 2 apparecchi Omada: Salotto, Mansarda"]); self.assertEqual(T.firm[A]["notes"], ["Corretto <b>", "Altro"]); self.assertEqual(T.install(A), ("Salotto", "1.1")); self.assertRaisesRegex(rules.RuleError, "uno alla volta", T.install, B); T.step(now + 900); self.assertTrue(st.meta("omada_fw_run")); dev[0]["firmwareVersion"] = "1.1"; T.step(now + 960); self.assertEqual((st.meta("omada_fw_run"), list(T.firm), said[-1][0]), ({}, [B], "«Salotto» è aggiornato: 1.1")); T.install(B); T.step(now + 4000); self.assertIn("non risulta", said[-1][0]); T.grace.clear(); me["fw"] = "1.0"; self.assertRaises(rules.RuleError, T.install, B)
+        # rete ospiti: accesa a tempo, spenta alla scadenza anche se un access point non risponde al primo colpo
+        on = lambda: [me["nets"][k][1]["ssidEnable"] for k in sorted(me["nets"])]; G = T.guest_save; self.assertRaises(rules.RuleError, G, {"on": True, "hours": 2}); self.assertRaises(rules.RuleError, G, {"pick": "boh"}); G({"pick": "ospiti"}); self.assertRaises(rules.RuleError, G, {"on": True, "hours": 3}); G({"on": True, "hours": 2}); self.assertEqual(on(), [True, True]); self.assertTrue(all(n[0]["ssidEnable"] for n in me["nets"].values())); e = T.view()["guest"]; self.assertEqual((e["on"], e["total"], e["isolated"]), (2, 2, False)); self.assertAlmostEqual(e["until"], time.time() + 7200, delta=20)
+        me["deaf"] = "AA-BB-CC-DD-EE-03"; T.curfew(time.time() + 7300); self.assertEqual((on(), T.guest()["due"]), ([False, True], True)); me["deaf"] = ""; T.curfew(time.time()); self.assertEqual((on(), T.guest()["due"], T.guest()["until"], said[-1][0]), ([False, False], False, 0, "Rete ospiti «ospiti» spenta")); G({"on": True, "hours": 0}); G({"on": False}); self.assertEqual(on(), [False, False])
+        me["nets"]["AA-BB-CC-DD-EE-01"][0].update(overrideSsidEnable=True); self.assertRaisesRegex(rules.RuleError, "Salotto", G, {"on": True, "hours": 0}); self.assertEqual(on(), [False, True]); G({"on": False}); me["viewer"] = True; self.assertRaisesRegex(rules.RuleError, "Administrator", G, {"on": True, "hours": 2}); self.assertEqual(T.guest()["until"], 0); self.assertRaisesRegex(rules.RuleError, "Administrator", T.tune); self.assertRaisesRegex(rules.RuleError, "Administrator", T.reboot, A); self.assertFalse(T.grace); me["viewer"] = False
+        # canali: il risultato vecchio non conta; di notte solo se serve
+        me["rf"] = {"status": 0, "beforeIndex": 1, "afterIndex": 2}; T.tune(); self.assertRaises(rules.RuleError, T.tune); n = st.meta("omada_tune")["ts"]; T.tuned(n + 60); self.assertTrue(st.meta("omada_tune")["run"]); me["rf"] = {"status": 2}; T.tuned(n + 120); me["rf"] = {"status": 0, "beforeIndex": 55, "afterIndex": 80}; T.tuned(n + 180); self.assertEqual(said[-1], ("Canali Wi-Fi ottimizzati: da 55 a 80 su 100", False))
+        night = datetime(2030, 1, 10, 3, 30, tzinfo=tz).timestamp(); st.set_meta("omada_auto", True); k = me["done"].count("cmd/rfPlanning/rrmOptimization"); T.nightly(night); self.assertEqual(me["done"].count("cmd/rfPlanning/rrmOptimization"), k); [st.write("INSERT INTO air VALUES(?,?,?,?,?)", (int(night) - i * 300, A, "2,4 GHz", "6", 80 if i % 3 == 0 else 10)) for i in range(1, 100)]; self.assertEqual(T.crowded(night), [A]); T.nightly(night - 7200); self.assertEqual(me["done"].count("cmd/rfPlanning/rrmOptimization"), k); T.nightly(night); self.assertEqual(me["done"].count("cmd/rfPlanning/rrmOptimization"), k + 1); st.set_meta("omada_tune", {"run": False, "ts": night}); st.set_meta("omada_auto_try", 0); T.nightly(night + 600); self.assertEqual(me["done"].count("cmd/rfPlanning/rrmOptimization"), k + 1)
+
     def test_omada_in_service(self):
         me = {"devices": [dict(d) for d in self.OMADA], "clients": [{"mac": self.TV, "active": True, "wireless": True, "ssid": "casa", "apName": "Salotto", "apMac": "AA-BB-CC-DD-EE-01", "rssi": -58}]}; port = self.omadas(me)
         with unittest.mock.patch.dict(os.environ, {"EZYOPN_OMADA_SECRET": "s" * 32}), unittest.mock.patch.object(omada, "address", lambda v: "127.0.0.1"):
@@ -918,6 +952,7 @@ class EndToEnd(unittest.TestCase):
             self.assertRaises(rules.RuleError, s.omada.exclude, self.TV, True, {self.TV}); me["lies"] = True; self.assertRaisesRegex(rules.RuleError, "non risulta", X, True); me["lies"] = False; s.store.set_meta("omada_out", {})
             X(True); self.assertEqual(me["out"], {tv}); d = s.device({"mac": self.TV}); self.assertGreater(d["banned"], 1); self.assertIsNone(d["spot"]); self.assertEqual(s.omada_page(None)["out"][0]["mac"], self.TV); X(False); self.assertEqual((me["out"], s.device({"mac": self.TV})["banned"]), (set(), None)); self.assertRaises(rules.RuleError, X, False)
             me["out"] = {tv}; s.omada.turn = 0; s.omada.step(); self.assertIs(s.device({"mac": self.TV})["banned"], True); self.assertRaisesRegex(rules.RuleError, "da Omada", X, False); me["out"] = set(); s.omada.turn = 0; s.omada.step(); X(True); me["out"] = set(); s.omada.turn = 0; s.omada.step(); self.assertEqual(s.store.meta("omada_out"), {})
+            s.omada_do("auto", {"on": True}); s.omada_do("firmware", {}); s.omada_do("reconnect", {"mac": self.TV}); self.assertTrue(s.omada_page(None)["auto"]); self.assertRaises(rules.RuleError, s.omada_do, "reboot", {"mac": "x"}); self.assertEqual(s.home(None)["wifi"]["n"], 1)
             me["devices"][0].update(detailStatus=0); [s.omada.step() for _ in range(3)]; a = [x for x in s.alarms(None) if x["kind"] == "wifi"]; self.assertEqual(len(a), 1); self.assertIn("«Salotto» non è raggiungibile", a[0]["message"]); me["off"] = True; s.omada.step(); self.assertEqual(next(x["state"] for x in s.health.check() if x["key"] == "omada"), "bad"); self.assertEqual({d["state"] for d in s.omada_page(None)["devices"]}, {"unknown"})
         finally:
             s.stop.set(); th.join(20)
