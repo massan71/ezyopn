@@ -48,7 +48,7 @@ class Address(threading.Thread):
         busy = self._waiting() or bool(p and p["step"] not in DONE and time.time() - p["ts"] < 600)
         ip = self.ip()
         return {"ip": ip, "url": self.url(ip), "port": self.port, "tls": self.tls, "fixed": self.fixed(), "ready": os.path.exists(self.unit), "busy": busy, "last": {"step": "check", "text": "In attesa di partire"} if self._waiting() else p,
-                "log_port": self.svc.udp.getsockname()[1], "heard": self.svc.heard, "ha": bool(self.svc.cfg.get("ha", {}).get("enabled")), "mcp": bool(self.svc.cfg.get("mcp", {}).get("enabled")), "siem": bool(self.svc.siem_on)}
+                "log_port": self.svc.udp.getsockname()[1], "heard": self.svc.heard, "logs": None if busy else self.logs(), "ha": bool(self.svc.cfg.get("ha", {}).get("enabled")), "mcp": bool(self.svc.cfg.get("mcp", {}).get("enabled")), "siem": bool(self.svc.siem_on)}
 
     def _drop(self, name, text=""):
         """Scrive una richiesta tutta in una volta: il servizio parte appena vede il file."""
@@ -57,6 +57,7 @@ class Address(threading.Thread):
         os.replace(path + ".tmp", path)
 
     def save(self, b):
+        if b.get("logs") is True: return self.svc.remote.save(self.ip())
         if b.get("confirm") is True or b.get("cancel") is True:
             p = self.progress()
             if not p or p["step"] != "trial": raise RuleError("Non c'è nessun indirizzo in prova.")
@@ -76,9 +77,12 @@ class Address(threading.Thread):
         self.svc.audit(f"Nuovo indirizzo di EzyOpn in prova: {ip}", "app")
         return {"ok": True}
 
+    def logs(self): return self.svc.remote.view(self.ip()) if self.svc.control else None
+
     def tick(self):
         """Quando l'indirizzo cambia, da qui o dal router, lo dice sul telefono con il link giusto."""
         ip, old = self.ip(), self.store.meta("own_ip")
+        if self.svc.control: self.svc.remote.follow(ip)
         if ip == old: return
         self.store.set_meta("own_ip", ip)
         if old:

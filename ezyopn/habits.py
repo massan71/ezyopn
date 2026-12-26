@@ -79,12 +79,17 @@ class Habits:
         if s["dns"]:
             for mac, dst in asked: self.tell("dns", mac, f"Usa un DNS esterno ({dst}): può aggirare i filtri", days=30)
 
-    def tell(self, sub, mac, text, days=1, kind="strange", about=None):
-        """Un avviso per dispositivo e per tipo, con una pausa prima del successivo. Rispetta «Ignora sempre»."""
+    def tell(self, sub, mac, text, days=1, kind="strange", about=None, quiet=False, was=()):
+        """Un avviso per dispositivo e per tipo, con una pausa prima del successivo. Rispetta «Ignora sempre».
+        quiet: finche' continua non si ripete; torna solo dopo «days» giorni di silenzio. was: i nomi che lo stesso avviso aveva prima."""
         if self.svc.carrier(mac): return False
         key = f"{sub}:{mac or ''}"
-        last = self.store.meta("told", {})
-        if last.get(key, 0) > time.time() - days * 86400 or key in self.svc.house.settings()["mute"]: return False
+        last, now, keys = self.store.meta("told", {}), time.time(), {key, *(f"{x}:{mac or ''}" for x in was)}
+        if keys & set(self.svc.house.settings()["mute"]): return False
+        seen = max(last.get(k, 0) for k in keys)
+        if seen > now - days * 86400:
+            if quiet and seen < now - 3600: self.store.set_meta("told", {**last, key: now})
+            return False
         self.store.set_meta("told", {**{k: t for k, t in last.items() if t > time.time() - 40 * 86400}, key: time.time()})
         self.svc.alarm(kind, mac, text, mute=key, about=about)
         return True
@@ -176,10 +181,10 @@ class Habits:
         """Una porta nuova aperta verso Internet, da chiunque sia stata aperta."""
         if not self.settings()["port"]: return
         now, fw, wan = {}, self.svc.fw, self.svc.cfg.get("control", {}).get("wan", "wan")
+        ours = self.svc.control.own_nats() if self.svc.control else set()  # le porte aperte da qui le ha volute la persona
         for r in fw.table(INCOMING + wan):
-            if str(r.get("enabled", "1")) == "1" and r.get("action") == "pass" and str(r.get("direction", "in")) != "out" and r.get("interface") and str(r.get("interfacenot", "0")) != "1" and not r.get("is_automatic"):
+            if r.get("uuid") not in ours and str(r.get("enabled", "1")) == "1" and r.get("action") == "pass" and str(r.get("direction", "in")) != "out" and r.get("interface") and str(r.get("interfacenot", "0")) != "1" and not r.get("is_automatic"):
                 now["r" + str(r.get("uuid") or r.get("description"))] = f"una regola lascia entrare da Internet: «{str(r.get('description') or 'senza descrizione')[:80]}»"
-        ours = self.svc.control.own_nats() if self.svc.control else set()
         try:
             for r in fw.table(FORWARDS):
                 if str(r.get("disabled", "0")) != "1" and str(r.get("nordr", "0")) != "1" and not r.get("is_automatic") and r.get("uuid") not in ours:

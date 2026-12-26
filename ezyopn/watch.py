@@ -143,20 +143,22 @@ class Watch(threading.Thread):
                 else: add("info", title, "Non leggibile adesso.")
         by_ip = {d["ip"]: m for m, d in w.devices.items() if d["ip"]}
         def forwards():
+            for x in (self.store.meta("doors_open") or {}).values(): add("info", f"Porta {x['out']} aperta da te", f"Porta a {w.name(x['mac'])}" + (f", si chiude il {datetime.fromtimestamp(x['until'], self.svc.tz).strftime('%d/%m alle %H:%M')}." if x["until"] else ". Non ha una scadenza: chiudila quando non serve più."))
             ours = self.svc.control.own_nats() if self.svc.control else set()
             rs = [r for r in fw.table(FORWARDS) if str(r.get("disabled", "0")) != "1" and str(r.get("nordr", "0")) != "1" and not r.get("is_automatic") and r.get("uuid") not in ours]
             for r in rs[:20]:
                 t = str(r.get("target") or "")
                 add("warn", f"Porta {r.get('destination.port') or 'qualsiasi'} aperta da Internet", f"Porta a {w.name(by_ip[t]) if t in by_ip else t or 'un indirizzo'}" + (f", porta {r['local-port']}" if r.get("local-port") else "") + ". Se non la usi, toglila in Firewall, NAT, Destination NAT.")
-            if not rs: add("ok", "Nessuna porta inoltrata da Internet")
+            if not rs and not self.store.meta("doors_open"): add("ok", "Nessuna porta inoltrata da Internet")
         optional("Porte inoltrate da Internet", "Firewall: NAT: Destination NAT", forwards)
         def incoming():
             wan = c.get("control", {}).get("wan", "wan")
-            rs = [r for r in fw.table(INCOMING + wan) if str(r.get("enabled", "1")) == "1" and r.get("action") == "pass" and str(r.get("direction", "in")) != "out" and r.get("interface")
+            ours = self.svc.control.own_nats() if self.svc.control else set()
+            rs = [r for r in fw.table(INCOMING + wan) if r.get("uuid") not in ours and str(r.get("enabled", "1")) == "1" and r.get("action") == "pass" and str(r.get("direction", "in")) != "out" and r.get("interface")
                   and str(r.get("interfacenot", "0")) != "1" and not r.get("is_automatic")]
             for r in rs[:20]:
                 add("warn", "Una regola lascia entrare da Internet", f"«{str(r.get('description') or 'senza descrizione')[:80]}», verso {r.get('destination_net') or 'qualsiasi'}" + (f", porta {r['destination_port']}" if r.get("destination_port") else "") + ".")
-            if not rs: add("ok", "Nessuna regola lascia entrare da Internet")
+            if not rs: add("ok", "Nessun'altra regola lascia entrare da Internet" if self.store.meta("doors_open") else "Nessuna regola lascia entrare da Internet")
         optional("Regole in entrata da Internet", "Firewall: Rules", incoming)
         def updates():
             i = fw.get("/api/diagnostics/system/system_information")

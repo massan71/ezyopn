@@ -724,13 +724,17 @@ Object.assign(pages, {
     }
     if (a.busy) { again(); return [...head, el("div", { class: "card", role: "status" }, el("b", {}, l.text), el("div", { class: "mute" }, "Pochi secondi."))]; }
     const moved = l?.step === "done", field = el("input", { id: "ip", inputmode: "decimal", autocomplete: "off", placeholder: a.ip, maxlength: 15 }), logs = moved && a.heard > l.ts;
+    const L = a.logs, logCard = !L ? null : el("div", { class: "card" }, el("b", {}, "Log di OPNsense"), L.state === "kept" ? el("div", {}, "EzyOpn tiene aggiornata la destinazione: se cambi indirizzo, i log lo seguono.")
+      : L.state === "denied" ? el("div", { class: "mute" }, "Se cambi indirizzo vanno spostati a mano. Per farlo fare a EzyOpn, in OPNsense aggiungi all'utente ezyopn il permesso «System: Settings: Logging».")
+      : L.state === "error" || L.state === "late" ? el("div", { class: "warn" }, L.error || "Sto spostando i log sul nuovo indirizzo.") : el("div", {}, L.state === "hand" ? `Adesso vanno a ${L.host}, con una destinazione fatta a mano. EzyOpn può tenerla aggiornata quando cambia indirizzo.` : "In OPNsense non trovo una destinazione per EzyOpn: posso crearla io."),
+      L.state === "hand" || L.state === "none" ? act(L.state === "hand" ? "Tienila aggiornata" : "Crea la destinazione", "main", async () => { await api("/api/address", { logs: true }); await show(); }, say) : null, L.state === "hand" || L.state === "none" ? say : null);
     return [...head, l?.step === "failed" ? el("div", { class: "warn" }, l.text) : null,
       el("div", { class: "card" }, el("div", { class: "mute" }, "Indirizzo attuale"), el("b", { class: "big2" }, a.ip), el("div", { class: "mute" }, a.fixed ? "Fisso" : a.fixed === false ? "Assegnato dal router: può cambiare" : "")),
       moved ? el("div", { class: "card" }, el("b", {}, `Cambiato da ${l.old}. Ora aggiorna:`), el("ol", { class: "tight" },
-        el("li", {}, logs ? "Log di OPNsense: arrivano, è tutto a posto." : `Log di OPNsense: in System, Settings, Logging, Remote metti ${a.ip} al posto di ${l.old}, porta ${a.log_port}. Finché non lo fai mancano blocchi e avvisi.`),
+        el("li", {}, logs ? "Log di OPNsense: arrivano, è tutto a posto." : L?.state === "kept" ? "Log di OPNsense: già spostati da EzyOpn." : `Log di OPNsense: in System, Settings, Logging, Remote metti ${a.ip} al posto di ${l.old}, porta ${a.log_port}. Finché non lo fai mancano blocchi e avvisi.`),
         a.mcp ? el("li", {}, "Claude: rifai il collegamento con i comandi della pagina Claude, che hanno già il nuovo indirizzo.") : null, a.ha ? el("li", {}, `Home Assistant: nella configurazione metti ${a.ip}.`) : null, a.siem ? el("li", {}, "SIEM: se accetta solo certi indirizzi, aggiungi questo.") : null,
         el("li", {}, "Sul telefono: togli l'app dalla schermata Home e aggiungila di nuovo dal nuovo indirizzo.")), el("div", { class: "mute" }, "Le notifiche usano già il nuovo indirizzo.")) : null,
-      !a.ready ? el("div", { class: "warn" }, "Manca il servizio che cambia l'indirizzo: aggiorna EzyOpn.") : el("form", { class: "card", onsubmit: async e => { e.preventDefault(); const go = e.submitter; go.disabled = true; try { await api("/api/address", { ip: field.value.trim() }); await show(); } catch (x) { go.disabled = false; fail(x, say); } } },
+      logCard, !a.ready ? el("div", { class: "warn" }, "Manca il servizio che cambia l'indirizzo: aggiorna EzyOpn.") : el("form", { class: "card", onsubmit: async e => { e.preventDefault(); const go = e.submitter; go.disabled = true; try { await api("/api/address", { ip: field.value.trim() }); await show(); } catch (x) { go.disabled = false; fail(x, say); } } },
         el("label", { for: "ip" }, "Nuovo indirizzo"), field, el("div", { class: "mute" }, "Nella stessa rete, libero e fuori dall'intervallo che OPNsense assegna da solo (DHCP), così non lo riceve nessun altro."), el("button", { class: "main" }, "Prova questo indirizzo"), say),
       el("div", { class: "mute" }, "Prima lo provi: per cinque minuti EzyOpn risponde a tutti e due. Se non lo confermi, o se qualcosa non va, resta quello di adesso. Nelle impostazioni del container Proxmox continua a mostrare quello di prima: è normale.")];
   },
@@ -957,8 +961,33 @@ Object.assign(pages, {
     const [list] = await Promise.all([api("/api/security"), getCaps()]), bad = list.filter(x => x.level === "warn").length, tag = { warn: "Da vedere", info: "Consiglio", ok: "A posto" };
     return [back("Home", "#home"), el("div", {}, el("h1", {}, "Sicurezza"), el("div", { class: "mute" }, bad ? (bad === 1 ? "Una cosa da vedere" : bad + " cose da vedere") : "Niente di urgente")),
       el("a", { class: "card row1", href: "#census" }, el("div", {}, el("b", {}, "Scansione della rete"), el("div", { class: "mute" }, "Porte aperte e servizi di tutti i dispositivi")), "›"),
+      caps.control ? el("a", { class: "card row1", href: "#doors" }, el("div", {}, el("b", {}, "Porte verso Internet"), el("div", { class: "mute" }, "Aprine una per il tempo che serve, poi si chiude da sola")), "›") : null,
       ...list.map(x => el("div", { class: "card " + x.level }, el("div", {}, el("div", { class: "tag" }, tag[x.level]), el("b", {}, x.title), x.detail ? el("div", { class: "mute" }, x.detail) : null))),
       caps.ai && bad ? el("button", { onclick: () => askEttore("Ho questi avvisi di sicurezza, da dove comincio? " + list.filter(x => x.level === "warn").map(x => x.title + ". " + x.detail).join(" ")) }, "Chiedi a Ettore") : null];
+  },
+  async doors() {
+    await getCaps();
+    const top = [back("Sicurezza", "#security"), el("h1", {}, "Porte verso Internet")];
+    if (!caps.control) return [...top, off("--enable-control")];
+    const p = await api("/api/doors"), say = saying();
+    if (p.denied) return [...top, el("div", { class: "card" }, el("b", {}, "Serve un permesso in più"), el("div", {}, "In OPNsense, System, Access, Users, aggiungi all'utente ezyopn «Firewall: NAT: Destination NAT».")), el("button", { onclick: show }, "Ho aggiunto il permesso")];
+    if (form?.key !== "doors") form = { key: "doors", mac: "", out: "", in: "", proto: "tcp", from: "", minutes: 60 };
+    const f = form, txt = (id, label, k, ph) => [el("label", { for: id }, label), el("input", { id, inputmode: k === "from" ? "text" : "numeric", autocomplete: "off", value: f[k], placeholder: ph, oninput: e => f[k] = e.target.value })];
+    const go = async () => {
+      const d = p.devices.find(x => x.mac === f.mac), risk = p.risky[(f.in || f.out).trim()] || p.risky[f.out.trim()];
+      if (!d) throw new Error("Scegli un dispositivo.");
+      if (!confirm(`Aprire la porta ${f.out} verso «${d.name}»?\n\n` + (f.from.trim() ? `Potrà entrare solo ${f.from.trim()}.` : "Chiunque su Internet potrà provare a entrare: succede entro pochi minuti.") + (risk ? `\n\nATTENZIONE: è una porta di ${risk}, tra le più attaccate. Per entrare tu da fuori è molto più sicuro Tailscale.` : "") + (f.minutes ? "" : "\n\nNon ha una scadenza."))) return show();
+      await api("/api/doors", { mac: f.mac, out: f.out, in: f.in, proto: f.proto, from: f.from, minutes: f.minutes }); form = null; await show();
+    };
+    return [...top, p.error ? el("div", { class: "warn" }, p.error) : null,
+      p.open.length ? [el("h2", {}, "Aperte da qui"), ...p.open.map(x => { const s = saying(); return el("div", { class: "card" }, el("b", {}, `Porta ${x.out}, ${x.name}`), el("div", { class: "mute" }, [x.proto, x.in !== x.out ? `porta ${x.in} del dispositivo` : null, x.from ? "solo da " + x.from : "da tutta Internet"].filter(Boolean).join(", ")), el("div", {}, x.until ? "Si chiude " + when(x.until) : "Senza scadenza"), act("Chiudi adesso", "stop", async () => { await api("/api/doors", { close: x.id }); await show(); }, s), s); })] : el("div", { class: "card pale" }, "Nessuna porta aperta da qui."),
+      el("h2", {}, "Apri una porta"), el("div", { class: "card" }, el("label", { for: "dw" }, "Dispositivo"), el("select", { id: "dw", onchange: e => f.mac = e.target.value }, el("option", { value: "" }, "Scegli"), ...p.devices.map(d => el("option", { value: d.mac, selected: d.mac === f.mac }, `${d.name} (${d.ip})`))),
+        ...txt("do", "Porta da Internet", "out", "25565"), ...txt("di", "Porta del dispositivo, se diversa", "in", "La stessa"), el("div", { class: "mute" }, "Protocollo"), opts([["tcp", "TCP"], ["udp", "UDP"], ["tcp/udp", "Tutti e due"]], f.proto, v => f.proto = v),
+        el("div", { class: "mute" }, "Per quanto"), opts([[60, "1 ora"], [240, "4 ore"], [480, "8 ore"], [1440, "1 giorno"], [10080, "1 settimana"], [0, "Senza scadenza"]], f.minutes, v => f.minutes = v), ...txt("df", "Solo da questo indirizzo, facoltativo", "from", "203.0.113.7"),
+        act("Apri la porta", "main", go, say), say),
+      p.others.length ? el("h2", {}, "Fatte a mano in OPNsense") : null, p.others.length ? el("div", { class: "card list" }, ...p.others.map(x => info(`Porta ${x.port}`, x.about, x.to))) : null, p.others.length ? el("div", { class: "mute" }, "Queste si chiudono da OPNsense, in Firewall, NAT, Destination NAT.") : null,
+      el("div", { class: "mute" }, "Alla scadenza si chiudono anche i collegamenti in corso di quel dispositivo. Se EzyOpn è spento in quel momento, la porta resta aperta finché non riparte."),
+      el("div", { class: "mute" }, "Se davanti a OPNsense c'è un altro router, la porta va aperta anche lì. Con alcuni operatori l'indirizzo è condiviso e non si può entrare da fuori. Per entrare solo tu usa Tailscale: non serve aprire niente.")].flat();
   },
   async vpn(arg) {
     await getCaps();

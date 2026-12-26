@@ -31,8 +31,9 @@ DHCP_RANGES = {"kea": "/api/kea/dhcpv4/search_subnet?rowCount=-1", "dnsmasq": "/
 DHCP_RUNS = {"kea": "/api/kea/service/status", "dnsmasq": "/api/dnsmasq/service/status"}
 FW_STATUS, FW_RUN, FW_LOG = "/api/core/firmware/status", "/api/core/firmware/running", "/api/core/firmware/upgradestatus"
 SNAPS, SNAPS_OK = "/api/core/snapshots/search?rowCount=-1", "/api/core/snapshots/is_supported"
+SYSLOG = "/api/syslog/settings/search_destinations?rowCount=-1"
 BACKUP = "/api/core/backup/download/this"
-ALLOWED = {ARP, TIME, RES, NETS, RULES, NDP, SYSTEM, STATS, TEMPLATE, FORWARDS, FILTERS, GEO, OURS, IDS, IDS_SETS, IDS_STATUS, DNS_ON, DNS_LOG, DNS_WHO, DNS_HOURS, DNS_ACTIVE, DNS_TOP, DNS_STATE, DNS_SETUP, *DHCP_RESERVED.values(), *DHCP_RANGES.values(), *DHCP_RUNS.values(), FW_STATUS, FW_RUN, FW_LOG, SNAPS, SNAPS_OK, SHAPE_PIPES, SHAPE_QUEUES, SHAPE_RULES, CROWD, TAIL, TAIL_STATUS, PORTS, ASSIGNED, PENDING, *LEASES.values()}
+ALLOWED = {ARP, TIME, RES, NETS, RULES, NDP, SYSTEM, STATS, TEMPLATE, FORWARDS, FILTERS, GEO, OURS, IDS, IDS_SETS, IDS_STATUS, DNS_ON, DNS_LOG, DNS_WHO, DNS_HOURS, DNS_ACTIVE, DNS_TOP, DNS_STATE, DNS_SETUP, *DHCP_RESERVED.values(), *DHCP_RANGES.values(), *DHCP_RUNS.values(), FW_STATUS, FW_RUN, FW_LOG, SNAPS, SNAPS_OK, SYSLOG, SHAPE_PIPES, SHAPE_QUEUES, SHAPE_RULES, CROWD, TAIL, TAIL_STATUS, PORTS, ASSIGNED, PENDING, *LEASES.values()}
 _ID = "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
 WRITES = re.compile(f"/api/(firewall/(alias/(set_item|del_item)/{_ID}|alias/reconfigure|filter/(set_rule|del_rule)/{_ID}"
                     f"|filter/toggle_rule/{_ID}/[01]|filter/apply)|diagnostics/firewall/kill_states"
@@ -42,6 +43,7 @@ WRITES = re.compile(f"/api/(firewall/(alias/(set_item|del_item)/{_ID}|alias/reco
                     r"|core/(firmware/(check|update|changelog/[\d.]{4,12})|snapshots/(add|del/[0-9a-f-]{36}))"
                     f"|trafficshaper/(settings/(set|del)_(pipe|queue|rule)/{_ID}|service/reconfigure)"
                     f"|firewall/d_nat/((set_rule|del_rule)/{_ID}|apply)"
+                    f"|syslog/(settings/set_destination/{_ID}|service/reconfigure)"
                     f"|tailscale/(settings/(set|set_subnet/{_ID}|del_subnet/{_ID})|service/reconfigure)"
                     r"|ids/(settings/(set|toggle_ruleset/[\w.,-]+/[01])|service/(update_rules|reconfigure)))")
 MAX_BODY = 20_000_000

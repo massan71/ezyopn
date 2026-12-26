@@ -102,6 +102,7 @@ class EndToEnd(unittest.TestCase):
 
         self.nics, self.ports, self.gws, self.nat, self.todo = {"wan": {"if": "vtnet0", "descr": "WAN"}, "lan": {"if": "vtnet1", "descr": "LAN"}, "opt1": {"if": "vlan01", "descr": "IoT"}}, {"vtnet0": "vtnet0 (bc:24:11:00:00:01)", "vtnet1": "vtnet1 (bc:24:11:00:00:02)", "vlan01": "vlan01 iot"}, {}, {}, {}
         self.slow, self.fetch, self.queries, self.clients, self.dnson, self.crowd = 0, [], [], {}, "1", False
+        self.syslogs, self.sysloads, self.nonat = {}, 0, False
         self.reserved, self.dhcpstarts, self.badip = {}, [], None
         self.boot = {"status": {"status": "none", "product": {"product_version": "26.7.11_3"}}, "log": [], "zfs": True, "snaps": [{"name": "default", "uuid": str(uuid.uuid3(uuid.NAMESPACE_DNS, "1")), "active": "NR"}], "off": 0, "asked": []}
         def boot(p, b):  # come Firmware e Snapshots di OPNsense
@@ -135,6 +136,7 @@ class EndToEnd(unittest.TestCase):
                     x = boot(s.path.split("?")[0].split("/"), None) if "/core/" in s.path else {"status": "running"} if "service/status" in s.path else {"rows": [{"uuid": "11111111-1111-4111-8111-111111111111", "subnet": "192.168.1.0/24"}]} if "subnet" in s.path else {"rows": [{"uuid": "r", "start_addr": "192.168.1.100", "end_addr": "192.168.1.199"}, {"uuid": "6", "start_addr": "::1"}]} if "range" in s.path else {"rows": [{**v, "uuid": k} for k, v in me.reserved.items()]}
                     if x == "giu": s.close_connection = True; return
                     raw = json.dumps(x).encode(); s.send_response(200); s.send_header("Content-Length", str(len(raw))); s.end_headers(); s.wfile.write(raw); return
+                if "/api/syslog/" in s.path: raw = json.dumps({"rows": [{**v, "uuid": k} for k, v in me.syslogs.items()]}).encode(); s.send_response(200); s.send_header("Content-Length", str(len(raw))); s.end_headers(); s.wfile.write(raw); return
                 if "interfaces/assignment" in s.path or "routing/" in s.path:
                     x = {"interface": {"if": {k: {"value": v, "selected": 0} for k, v in me.ports.items()}}} if s.path.endswith("get_item") else {"status": "pending" if me.todo else "ok"} if s.path.endswith("pending") else {"rows": [{**n, "uuid": k, "identifier": k, "pending_action": me.todo.get(k, "")} for k, n in me.nics.items() if me.todo.get(k) != "delete"]}
                     raw = json.dumps(x).encode(); s.send_response(200); s.send_header("Content-Length", str(len(raw))); s.end_headers(); s.wfile.write(raw); return
@@ -147,7 +149,7 @@ class EndToEnd(unittest.TestCase):
                     {"rule": {"gateway": {"": {"value": "none", "selected": 1}, "WAN_GW": {"value": "WAN_GW - 198.51.100.1", "selected": 0}, "VPN_GW": {"value": "VPN_GW - 10.9.0.1", "selected": 0}, **{g["name"]: {"value": g["name"], "selected": 0} for g in me.gws.values()}}}} if s.path.endswith("filter/get_rule") else \
                     {"alias": {"geoip": {"url": "https://x/?license_key=SEGRETA", "usages": 0, "address_count": me.geo, "timestamp": "2026-12-22T10:00:00"}}} if "get_geo" in s.path else {"ids": {"general": {"enabled": me.ids["enabled"], "mode": {k: {"value": k, "selected": int(k == me.ids["mode"])} for k in ("pcap", "netmap", "divert")}, "interfaces": {k: {"value": k, "selected": int(k in me.ids["interfaces"].split(","))} for k in ("wan", "lan", "opt1")}}}} if "ids/settings/get" in s.path else \
                     {"rows": [{"filename": k, "enabled": v} for k, v in me.sets.items()]} if "list_rulesets" in s.path else {"status": "running" if me.ids["enabled"] == "1" and me.slow <= 0 else "stopped", "left": setattr(me, "slow", me.slow - 1)} if "ids/service" in s.path else \
-                    {"rows": [{**a, "current_items": "1200"} for a in me.aliases.values()]} if "alias/search_item" in s.path else {"rows": []} if "search_dnsbl" in s.path else {"rows": me.forwards + [{"uuid": k, "disabled": v["disabled"], "destination.port": v["destination"].get("port"), "target": v["target"], "local-port": v["local-port"], "descr": v["descr"]} for k, v in me.nat.items()]} if "d_nat" in s.path else {"rows": me.incoming} if "interface=wan" in s.path else {"interfaces": {"items": [{"value": "wan", "label": "WAN"}, {"value": "lan", "label": "LAN"}, {"value": "opt1", "label": "IoT"}, *({"value": k, "label": n["descr"]} for k, n in me.nics.items() if k not in ("wan", "lan", "opt1") and not me.todo.get(k))]}} if "interface_list" in s.path else \
+                    {"rows": [{**a, "current_items": "1200"} for a in me.aliases.values()]} if "alias/search_item" in s.path else {"rows": []} if "search_dnsbl" in s.path else {"rows": me.forwards + [{"uuid": k, "disabled": v["disabled"], "destination.port": v["destination"].get("port"), "target": v["target"], "local-port": v["local-port"], "descr": v["descr"], "protocol": v["protocol"]} for k, v in me.nat.items()]} if "d_nat" in s.path else {"rows": me.incoming + [{**v, "uuid": k} for k, v in me.rules.items() if v.get("interface") == "wan" and v.get("interfacenot") == "0"]} if "interface=wan" in s.path else {"interfaces": {"items": [{"value": "wan", "label": "WAN"}, {"value": "lan", "label": "LAN"}, {"value": "opt1", "label": "IoT"}, *({"value": k, "label": n["descr"]} for k, n in me.nics.items() if k not in ("wan", "lan", "opt1") and not me.todo.get(k))]}} if "interface_list" in s.path else \
                     {"rows": [{"uuid": k} for k in me.rules]} if "search_rule" in s.path else {"rows": LEASES} if "leases" in s.path else me.arp if "get_arp" in s.path else {"uptime": "1 giorno", "memory": {"total": "100", "used": 40}}
                 b = json.dumps(data).encode()
                 s.send_response(200); s.send_header("Content-Length", str(len(b))); s.end_headers(); s.wfile.write(b)
@@ -170,6 +172,9 @@ class EndToEnd(unittest.TestCase):
                         if ok: me.gws[p[-1]] = g
                     elif "del_gateway" in p: out = {"result": "deleted" if me.gws.pop(p[-1], None) else "failed"}
                     else: out = {"status": "ok"}
+                elif p[2] == "syslog":
+                    if p[-1] == "reconfigure": me.sysloads += 1; out = {"status": "ok"}
+                    else: me.syslogs.setdefault(p[-1], {}).update(b["destination"]); out = {"result": "saved"}
                 elif p[2] == "core": out = boot(p, b)
                 elif p[2] in ("kea", "dnsmasq"):
                     if p[-1] == "reconfigure": me.dhcpstarts.append(p[2]); out = {"status": "ok"}
@@ -185,7 +190,7 @@ class EndToEnd(unittest.TestCase):
                         out = {"result": "saved" if ok else "failed"}
                         if ok: mine[p[-1]] = x
                 elif "d_nat" in p:
-                    if "set_rule" in p: me.nat[p[-1]] = b["rule"]; out = {"result": "saved" if b["rule"]["source"]["network"] in {a["name"] for a in me.aliases.values()} else "failed"}
+                    if "set_rule" in p: me.nat[p[-1]] = b["rule"]; out = {"result": "saved" if b["rule"]["source"]["network"] in {a["name"] for a in me.aliases.values()} or b["rule"]["interface"] == "wan" and not me.nonat else "failed"}; me.nat.pop(p[-1]) if out["result"] == "failed" else None
                     elif "del_rule" in p: out = {"result": "deleted" if me.nat.pop(p[-1], None) else "not found"}
                 elif p[-2] in ("set_item", "set_rule") and not re.fullmatch("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", p[-1]): out = {"result": "failed"}  # come Type::isUUID
                 elif "/api/ids/" in s.path: out = ids(p, b)
@@ -199,6 +204,7 @@ class EndToEnd(unittest.TestCase):
                 elif "set_rule" in p:
                     names = {a["name"] for a in me.aliases.values()} | {"any", "lan", "opt1"}
                     bad = [b["rule"][k] for k in ("source_net", "destination_net") if b["rule"][k] not in names]
+                    bad = [x for x in bad if not lookout.net(x)]; out = {"result": "saved"}
                     if bad or me.refuse or b["rule"].get("gateway", "VPN_GW") not in ("VPN_GW", "WAN_GW", *(g["name"] for g in me.gws.values())) or len(b["rule"]["description"].encode()) > 255 or not 1 <= int(b["rule"]["sequence"]) <= 999999: out = {"result": "failed", "validations": {"rule.source_net": f"sconosciuto {bad}"}}
                     else: me.rules[p[-1]] = b["rule"]; out = {"result": "saved"}
                 elif "toggle_rule" in p:
@@ -547,6 +553,39 @@ class EndToEnd(unittest.TestCase):
             for secret in (self.TV, self.CAM, KEY, TOKEN): self.assertNotIn(secret, sent)
         finally:
             s.stop.set(); th.join(20); o.shutdown(); o.server_close()
+
+    def test_doors(self):
+        s, th = self.controlled(); D, c = s.doors, s.control; ip = lambda: s.store.one("SELECT ip FROM devices WHERE mac=?", (self.TV,))["ip"]; go = lambda **k: D.save({"mac": self.TV, "out": "25565", "proto": "tcp", "minutes": 60, **k}); door = lambda: [n for n in self.nat.values() if n["interface"] == "wan"]; rule = lambda: [r for r in self.rules.values() if r["interface"] == "wan" and r["interfacenot"] == "0"]
+        try:
+            for bad in ({"out": "0"}, {"out": "x"}, {"out": "70000"}, {"in": "-1"}, {"proto": "icmp"}, {"minutes": 5}, {"mac": "00:00:00:00:00:01"}, {"from": "boh"}, {"from": "0.0.0.0/0"}, {"from": "2001:db8::1"}): self.assertRaises(rules.RuleError, go, **bad)
+            self.assertFalse(door()); go(**{"from": "203.0.113.7", "in": "80"}); n, = door(); r, = rule(); self.assertEqual((n["destination"]["network"], n["destination"]["port"], n["target"], n["local-port"], n["pass"], n["source"]["network"]), ("wanip", "25565", ip(), "80", "", "203.0.113.7")); self.assertEqual((r["action"], r["destination_net"], r["destination_port"], r["source_net"], r["protocol"], r["enabled"]), ("pass", ip(), "80", "203.0.113.7", "TCP", "1"))
+            self.assertRaisesRegex(rules.RuleError, "già aperta", go, proto="tcp/udp"); go(proto="udp", minutes=0); self.forwards = [{"uuid": "z", "disabled": "0", "destination.port": "8000-8100", "target": "192.168.1.9", "protocol": "tcp", "descr": "mia"}]; self.assertRaisesRegex(rules.RuleError, "«mia»", go, out="8080"); v = D.view(); self.assertEqual((len(v["open"]), v["others"][0]["port"], v["open"][0]["until"] > time.time(), v["open"][1]["until"]), (2, "8000-8100", True, 0)); self.forwards = []
+            # le nostre porte non fanno scattare l'allarme «porta nuova», ma si vedono in Sicurezza
+            s.store.set_meta("doors", []); s.habits.save({"port": True}); s.habits.ports(); self.assertFalse([a for a in s.alarms(None) if a["kind"] == "port"]); t = [x["title"] for x in s.watch.security()]; self.assertIn("Porta 25565 aperta da te", t); self.assertFalse([x for x in t if "lascia entrare" in x and "Nessun'altra" not in x or "da Internet" in x and "aperta" in x and "da te" not in x])
+            # il dispositivo cambia indirizzo; poi scade; quella senza scadenza resta
+            s.store.write("UPDATE devices SET ip='192.168.1.77' WHERE mac=?", (self.TV,)); D.tick(); self.assertEqual({x["target"] for x in door()}, {"192.168.1.77"}); a = D.open_now(); s.store.set_meta("doors_open", {**a, "1": {**a["1"], "until": time.time() - 1}}); D.tick(); self.assertEqual(([x["protocol"] for x in door()], len(rule()), list(D.open_now())), (["udp"], 1, ["2"])); D.save({"close": "2"}); self.assertFalse(door() or rule()); self.assertRaises(rules.RuleError, D.save, {"close": "2"})
+            # OPNsense rifiuta: niente residui. Una porta orfana si chiude da sola, e tutto sparisce spegnendo le modifiche
+            self.nonat = True; self.assertRaises(OpnError, go); self.assertFalse(door() or rule() or D.open_now()); self.nonat = False; go(); s.store.set_meta("doors_open", {}); D.count = 0; D.tick(); self.assertFalse(door() or rule()); go(); s.store.write("UPDATE devices SET quarantine=1 WHERE mac=?", (self.CAM,)); self.assertRaisesRegex(rules.RuleError, "quarantena", go, mac=self.CAM, out="99"); c.remove_all(); self.assertFalse(door() or rule() or D.open_now())
+        finally:
+            s.stop.set(); th.join(20)
+
+    def test_remote(self):
+        s, th = self.controlled(); R, port = s.remote, str(s.udp.getsockname()[1]); mine = "11111111-1111-4111-8111-111111111111"
+        try:
+            self.assertEqual(R.view("192.168.1.5")["state"], "none"); R.follow("192.168.1.5"); self.assertFalse(self.syslogs); self.syslogs = {mine: {"enabled": "1", "hostname": "192.168.1.5", "port": port, "program": "filterlog,suricata", "description": "mia"}, "z": {"enabled": "1", "hostname": "192.168.1.200", "port": "514"}}
+            self.assertEqual(R.view("192.168.1.5"), {"state": "hand", "host": "192.168.1.5"}); R.follow("192.168.1.6"); self.assertEqual(self.syslogs[mine]["hostname"], "192.168.1.5"); R.save("192.168.1.5"); self.assertEqual(R.view("192.168.1.5")["state"], "kept"); R.follow("192.168.1.6"); self.assertEqual((self.syslogs[mine]["hostname"], self.syslogs[mine]["program"], self.syslogs["z"]["hostname"]), ("192.168.1.6", "filterlog,suricata", "192.168.1.200")); n = self.sysloads; R.follow("192.168.1.6"); self.assertEqual(self.sysloads, n)
+            sent = []; s.notify.push = lambda *a, **k: sent.append(a[1]); self.forbid = ("syslog",); R.follow("192.168.1.7"); R.again = 0; R.follow("192.168.1.7"); self.assertEqual(len(sent), 1); self.assertEqual(R.view("192.168.1.7")["state"], "denied"); self.assertRaisesRegex(rules.RuleError, "permesso", R.save, "192.168.1.7"); self.forbid = (); R.again = 0; R.follow("192.168.1.7"); self.assertEqual(self.syslogs[mine]["hostname"], "192.168.1.7")
+            self.syslogs = {}; R.follow("192.168.1.8"); self.assertIsNone(s.store.meta("syslog_kept")); R.save("192.168.1.8"); x, = self.syslogs.values(); self.assertEqual((x["hostname"], x["port"], x["program"], x["transport"]), ("192.168.1.8", port, "filterlog", "udp4")); self.assertIn(s.address.logs()["state"], ("kept", "late"))
+        finally:
+            s.stop.set(); th.join(20)
+
+    def test_quiet(self):
+        s, th = self.controlled(); now = time.time(); say = lambda: s.habits.tell("uso una VPN", self.TV, "Sta usando una VPN", days=14, quiet=True, was=["app-wireguard", "app-openvpn"]); told = lambda k, t: s.store.set_meta("told", {f"{k}:{self.TV}": t})
+        try:
+            told("app-openvpn", now - 86400); self.assertFalse(say()); told("uso una VPN", now - 10 * 86400); self.assertFalse(say()); self.assertGreater(s.store.meta("told")[f"uso una VPN:{self.TV}"], now - 60)  # continua: la pausa si allunga
+            told("uso una VPN", now - 15 * 86400); self.assertTrue(say()); self.assertFalse(say()); s.store.set_meta("told", {}); s.house.change(mute=[f"app-wireguard:{self.TV}"]); self.assertFalse(say())
+        finally:
+            s.stop.set(); th.join(20)
 
     def test_address(self):
         import importlib.util

@@ -64,8 +64,9 @@ class Control:
         return n
 
     def own_nats(self):
-        """Le nostre deviazioni: valgono sulle reti di casa, quindi non sono porte aperte da Internet."""
-        return {self._id("nat:" + n) for n in ("dnsall", "ntpall", "freedns", "vpndns")} if self.ready else set()
+        """Le nostre deviazioni: quelle sulle reti di casa, e le porte aperte dalla persona con la loro regola."""
+        from .doors import ids
+        return {*(self._id("nat:" + n) for n in ("dnsall", "ntpall", "freedns", "vpndns")), *(i for i, n in ids(self).items() if str(n) in (self.store.meta("doors_open") or {}))} if self.ready else set()
 
     def fresh_nets(self): self._nets = (0, {})
 
@@ -371,6 +372,9 @@ class Control:
                 self.store.set_meta("free_made", False)
                 self.store.set_meta("emergency", {})
             shaper.turn_off(self.fw, self.store, self._id)
+            if self.store.meta("doors_open"):
+                from .doors import turn_off
+                turn_off(self)
             if self.store.meta("fixed"):
                 from .fixed import turn_off
                 turn_off(self.fw, self.store, self._id)
