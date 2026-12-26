@@ -119,7 +119,7 @@ def run(config):
 EXTRA = {"control": '\n[control]\nenabled = false\nwan = "wan"\ntimezone = "Europe/Rome"\n',
          "ai": '\n[ai]\nenabled = false\nurl = ""\nmodel = ""\n',
          "notify": '\n[notify]\nenabled = false\nurl = "https://ntfy.sh"\ntopic = ""\nprivate = false\nwebhook = ""\napp_url = ""\n',
-         "ha": '\n[ha]\nenabled = false\n', "mcp": '\n[mcp]\nenabled = false\n', "fingerbank": '\n[fingerbank]\nenabled = false\n', "claude": '\n[claude]\nenabled = false\nmodel = ""\nlimit = 5\n', "nuclei": '\n[nuclei]\nenabled = false\n', "ntopng": '\n[ntopng]\nenabled = false\nurl = ""\nfingerprint = ""\nmac = ""\n',
+         "ha": '\n[ha]\nenabled = false\n', "mcp": '\n[mcp]\nenabled = false\n', "fingerbank": '\n[fingerbank]\nenabled = false\n', "claude": '\n[claude]\nenabled = false\nmodel = ""\nlimit = 5\n', "virustotal": '\n[virustotal]\nenabled = false\n', "nuclei": '\n[nuclei]\nenabled = false\n', "ntopng": '\n[ntopng]\nenabled = false\nurl = ""\nfingerprint = ""\nmac = ""\n',
          "gluetun": '\n[gluetun]\nenabled = false\nurl = ""\nfingerprint = ""\nmac = ""\nnic = ""\n',
          "console": '\n[console]\nenabled = false\nuser = "root"\nport = 22\n',
          "access": '\n[access]\nenabled = false\nport = 8788\nteam = ""\naud = ""\nemails = []\n'}
@@ -317,12 +317,48 @@ Serve una chiave API di Anthropic, da creare su platform.claude.com. Si paga a c
     print("Fatto. Negli avvisi trovi «Indaga». Modello e tetto si cambiano dalle Impostazioni dell'app.")
 
 
+def _forget(config, name):
+    """Toglie una chiave dal file dei segreti."""
+    env = os.path.join(os.path.dirname(os.path.abspath(config)), "secrets.env")
+    with open(env) as f: keep = [l for l in f.read().splitlines() if not l.startswith(name + "=")]
+    write(env, "\n".join(keep) + "\n", 0o600)
+
+
+def enable_virustotal(config):
+    from .reputation import RepError, VirusTotal
+    text, c = _load(config)
+    print("""
+VirusTotal raccoglie il giudizio di decine di antivirus ed elenchi su indirizzi e siti.
+EzyOpn gli chiede solo se conosce un indirizzo o un sito: non dice quale dispositivo l'ha contattato e non manda file.
+VirusTotal vede comunque l'indirizzo Internet di casa tua, come ogni sito.
+
+Serve un account gratuito su virustotal.com: la chiave è nel menu del profilo, API key.
+Il piano gratuito è solo per uso personale: 4 ricerche al minuto, 500 al giorno.
+""")
+    if not yes("Procedo?"): return print("Nessuna modifica.")
+    while True:
+        key = getpass.getpass("Chiave API (non si vede mentre la incolli): ").strip()
+        try:
+            if not re.fullmatch(r"[0-9a-fA-F]{64}", key): raise ValueError("la chiave ha 64 caratteri, cifre e lettere da a a f")
+            VirusTotal(key).ask("example.com")
+            break
+        except (RepError, ValueError) as e: print(f"Non funziona: {e}")
+    _store(config, text, "virustotal", {"enabled": True}, {"EZYOPN_VIRUSTOTAL_KEY": key})
+    print("Fatto. Negli avvisi trovi «Verifica su VirusTotal». Il controllo automatico si accende dalla pagina Protezione.")
+
+
+def disable_virustotal(config):
+    text, c = _load(config)
+    if not c.get("virustotal", {}).get("enabled"): return print("VirusTotal non è collegato.")
+    _forget(config, "EZYOPN_VIRUSTOTAL_KEY")
+    _store(config, text, "virustotal", {"enabled": False})
+    print("Fatto. La chiave è stata tolta dal container.")
+
+
 def disable_claude(config):
     text, c = _load(config)
     if not c.get("claude", {}).get("enabled"): return print("Claude non è collegato.")
-    env = os.path.join(os.path.dirname(os.path.abspath(config)), "secrets.env")
-    with open(env) as f: keep = [l for l in f.read().splitlines() if not l.startswith("EZYOPN_CLAUDE_KEY=")]
-    write(env, "\n".join(keep) + "\n", 0o600)
+    _forget(config, "EZYOPN_CLAUDE_KEY")
     _store(config, text, "claude", {"enabled": False})
     print("Fatto. Revoca la chiave su platform.claude.com, se non ti serve più.")
 

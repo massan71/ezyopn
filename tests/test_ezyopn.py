@@ -2,7 +2,7 @@ import base64, hashlib, http.client, io, json, os, re, shutil, socket, sqlite3, 
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from datetime import datetime
-from ezyopn import apps, auth, backup, console, control, detective, dhcp, dns, fingerbank, doctor, ettore, habits, household, line, lookout, mcp, notify, protect, rules, scanner, setup, signs, sites, speed, tunnel, update, events, filterlog, inventory, traffic, watch
+from ezyopn import apps, auth, backup, console, control, detective, dhcp, dns, fingerbank, doctor, ettore, habits, household, line, lookout, mcp, notify, protect, reputation, rules, scanner, setup, signs, sites, speed, tunnel, update, events, filterlog, inventory, traffic, watch
 from ezyopn.__main__ import Service
 from ezyopn.store import Store
 from ezyopn.opnsense import Opnsense, OpnError
@@ -557,6 +557,37 @@ class EndToEnd(unittest.TestCase):
             B.save({"off": True}); self.assertEqual((B.view()["on"], B.view()["files"]), (False, []))
         finally:
             s.stop.set(); th.join(20)
+
+    def test_reputation(self):
+        R = reputation; self.assertEqual([R.target(x) for x in ("_.Cattivo.example.", "93.184.216.34", "192.168.1.5", "8.8.8.8", "nas.local", "../users/x", "a b.it", "", None, "300.1.1.1")], ["cattivo.example", "93.184.216.34"] + [None] * 8)
+        asked, answer = [], {}
+        class V(BaseHTTPRequestHandler):
+            def do_GET(s):
+                asked.append((s.path, s.headers["x-apikey"])); code, x = answer.get(s.path.rsplit("/", 1)[1], (404, {})); raw = json.dumps(x).encode(); s.send_response(code); s.send_header("Content-Length", str(len(raw))); s.end_headers(); s.wfile.write(raw)
+            def log_message(s, *a): pass
+        def says(bad): return 200, {"data": {"attributes": {"last_analysis_stats": {"malicious": bad, "suspicious": 0, "harmless": 60, "undetected": 30 - bad, "timeout": 0}, "last_analysis_results": {f"Motore{i}": {"category": "malicious", "engine_name": f"Motore{i}"} for i in range(bad)}}}}
+        srv = HTTPServer(("127.0.0.1", 0), V); threading.Thread(target=srv.serve_forever, daemon=True).start(); K = "a" * 64
+        with unittest.mock.patch.dict(os.environ, {"EZYOPN_VIRUSTOTAL_KEY": K}): s, th = self.controlled(virustotal={"enabled": True})
+        E = s.rep; E.engine = R.VirusTotal(K, "127.0.0.1", srv.server_port, False); al = lambda: s.alarms(None)
+        try:
+            answer.update({"cattivo.example": says(12), "93.184.216.34": says(1)}); s.protect.record("malware", self.TV, "93.184.216.34", "Prova", "", about={"ip": "93.184.216.34", "site": "cattivo.example"}); a = next(x for x in al() if x["kind"] == "threat")
+            self.assertEqual((a["targets"], a["checked"], asked), (2, [], []))  # spento: non parte nulla da solo
+            got = s.verify({"alarm": a["id"]})["results"]; self.assertEqual([(x["target"], x["verdict"], x["bad"], x["total"], len(x["names"])) for x in got], [("cattivo.example", "bad", 12, 90, 6), ("93.184.216.34", "doubt", 1, 90, 1)]); self.assertEqual(asked, [("/api/v3/domains/cattivo.example", K), ("/api/v3/ip_addresses/93.184.216.34", K)])
+            s.verify({"alarm": a["id"]}); self.assertEqual((len(asked), len(next(x for x in al() if x["id"] == a["id"])["checked"])), (2, 2)); self.assertEqual(s.verify({"target": "mai-visto.example"})["results"][0]["verdict"], "unknown")
+            for bad in ("192.168.1.1", "x", "casa.local"): self.assertRaises(rules.RuleError, s.verify, {"target": bad})
+            s.alarm("site", self.TV, "Adulti", about={"site": "adulti.example"}); x = next(x for x in al() if x["kind"] == "site"); self.assertEqual(x["targets"], 0); self.assertRaises(rules.RuleError, s.verify, {"alarm": x["id"]})  # i siti visti in casa non escono
+            answer["uno.example"] = (401, {}); self.assertRaises(rules.RuleError, s.verify, {"target": "uno.example"}); self.assertIn("chiave", E.error); n = len(asked)
+            with self.assertRaisesRegex(rules.RuleError, "quattro al minuto"): s.verify({"target": "due.example"})
+            self.assertEqual(len(asked), n)
+            # da solo: un segnale incerto diventa allarme solo se confermato, e non se la persona lo ignora
+            s.house.change(protect={**s.protect.settings(), "vt": True}); job = lambda t, mute="m": (t, self.CAM, mute, (("site", t),)); n = len(al()); self.assertFalse(E.work(job("tre.example")))  # minuto esaurito: riprova dopo
+            E.calls.clear(); answer.update({"tre.example": says(2), "quattro.example": says(5)}); self.assertTrue(E.work(job("tre.example"))); self.assertEqual(len(al()), n)
+            s.house.change(mute=["zitto"]); self.assertTrue(E.work(job("quattro.example", "zitto"))); self.assertEqual(len(al()), n); self.assertTrue(E.work(job("quattro.example"))); self.assertEqual(len(al()), n + 1); self.assertTrue(any("quattro.example, 5 motori su 90" in x["message"] and x["mac"] == self.CAM for x in al()))
+            s.store.set_meta("vt_day", {"day": time.strftime("%Y-%m-%d", time.gmtime()), "n": 300}); E.calls.clear(); self.assertFalse(E.work(job("cinque.example"))); s.store.set_meta("vt_day", None)
+            answer["sei.example"] = says(9); s.by_ip["192.168.1.77"] = {"mac": "aa:00:00:00:00:77", "ip": "192.168.1.77"}; signs.Signs(s).read([dict(cli="192.168.1.77", srv="93.184.216.60", port=443, name="sei.example", keys=["ndpi_possible_exploit"])]); self.assertTrue(wait(lambda: any("sei.example" in x["message"] for x in al())))
+            self.assertEqual({k for _, k in asked}, {K}); s.house.change(protect={**s.protect.settings(), "vt": False}); n = len(asked); E.later({"site": "sette.example"}); time.sleep(.1); self.assertEqual(len(asked), n); self.assertEqual(next(x for x in s.health.view()["parts"] if x["key"] == "virustotal")["state"], "ok")
+        finally:
+            s.stop.set(); th.join(20); srv.shutdown()
 
     def test_detective(self):
         D = detective; self.assertAlmostEqual(D.cost("claude-sonnet-5-6", 8000, 3000), .046); self.assertEqual((D.price("claude-opus-9"), D.price("boh")), ((5, 25), (10, 50))); self.assertRaises(ValueError, D.Claude, {"url": "http://altrove.it"}, "k")

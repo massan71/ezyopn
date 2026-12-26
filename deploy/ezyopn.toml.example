@@ -55,6 +55,9 @@ enabled = false
 model = ""
 limit = 5                      # dollari al mese
 
+[virustotal]                   # verifica di indirizzi e siti: attiva con "ezyopn --enable-virustotal"
+enabled = false
+
 [line]                         # qualita' della linea: prova un collegamento ogni 30 secondi
 enabled = true
 hosts = ["1.1.1.1", "8.8.8.8"]

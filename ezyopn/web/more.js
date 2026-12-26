@@ -316,6 +316,22 @@ async function tailCards() {
     t.peers.length ? el("h2", {}, "I tuoi dispositivi su Tailscale") : null, t.peers.length ? el("div", { class: "card list" }, ...t.peers.map(p => info(p.name, [p.os, p.ip, !p.online ? (p.seen ? "visto " + when(p.seen) : "") : p.direct ? "diretto" : ""].filter(Boolean).join(", "), p.online ? "Collegato" : "Spento"))) : el("div", { class: "card" }, "Installa l'app Tailscale sul telefono ed entra con lo stesso account: poi apri EzyOpn con l'indirizzo che usi in casa."),
     el("details", { class: "card" }, el("summary", {}, el("b", {}, "Impostazioni di Tailscale")), el("div", {}, ...choices, act("Salva", "main", async () => { if (!confirm("Salvare?\n\nTailscale si riavvia: chi è collegato da fuori si stacca per qualche secondo.")) return show(); await send(true); }, say), off, say)), note];
 }
+// VirusTotal: quanti motori segnalano un indirizzo o un sito
+const VT = { bad: r => `Pericoloso per ${r.bad} motori su ${r.total}`, doubt: r => `Segnalato da ${r.bad + r.odd} ${r.bad + r.odd === 1 ? "motore" : "motori"} su ${r.total}, può essere un errore`, clean: r => `Nessuna segnalazione da ${r.total} motori, ma non è una garanzia`, unknown: () => "VirusTotal non lo conosce" };
+const vtRow = r => el("div", { class: r.verdict === "bad" ? "warn" : "mute" }, el("b", {}, r.target), el("div", {}, VT[r.verdict](r) + "."), r.names.length ? el("div", {}, r.names.join(", ")) : null,
+  el("a", { href: r.link, target: "_blank", rel: "noopener noreferrer" }, "Apri la scheda"), ", verificato " + when(r.ts));
+function verified(x) {
+  const all = x.checked || [], say = saying(), ask = !x.handled && (all.length < x.targets || all.some(r => r.old));
+  return !all.length && !ask ? null : el("div", { class: "stack" }, ...all.map(vtRow), ask ? act("Verifica su VirusTotal", "", async () => { await api("/api/verify", { alarm: x.id }); await show(); }, say) : null, say);
+}
+function vtCard(p, sw) {
+  if (!p.virustotal) return el("details", { class: "card" }, el("summary", {}, el("b", {}, "VirusTotal"), el("small", { class: "mute" }, " facoltativo")), el("div", { class: "mute" }, "Chiede a decine di antivirus se un indirizzo sospetto è pericoloso. Serve una chiave gratuita, per uso personale. Nella shell di Proxmox, con l'ID del container al posto di ID:"), el("pre", {}, "pct exec ID -- /usr/local/sbin/ezyopn --enable-virustotal"));
+  const field = el("input", { id: "vt", autocomplete: "off", autocapitalize: "none", spellcheck: "false", placeholder: "Per esempio esempio.it", maxlength: 253 }), say = saying(), found = el("div", { class: "stack", role: "status" });
+  return el("div", { class: "card" }, el("div", { class: "row1" }, el("div", {}, el("b", {}, "VirusTotal, verifica automatica"), el("div", { class: "mute" }, "Controlla gli avvisi e i segnali incerti. Ti avvisa se almeno tre motori confermano")), sw("vt", "Verifica automatica con VirusTotal", "Accendere la verifica automatica?\n\nA VirusTotal vanno gli indirizzi e i nomi dei siti che hanno generato un segnale, mai il dispositivo.")),
+    p.virustotal.error ? el("div", { class: "warn" }, p.virustotal.error + ".") : null,
+    el("form", { class: "stack", onsubmit: async e => { e.preventDefault(); const go = e.submitter; go.disabled = true; say.textContent = ""; try { found.replaceChildren(...(await api("/api/verify", { target: field.value })).results.map(vtRow)); } catch (x) { fail(x, say); } go.disabled = false; } }, el("label", { for: "vt" }, "Sito o indirizzo da verificare"), field, el("button", {}, "Verifica"), found, say),
+    el("div", { class: "mute" }, `Ricerche di oggi: ${p.virustotal.today} su 500`));
+}
 function threatAlarm(x) {
   const a = x.about, done = async () => { await api("/api/alarm", { id: x.id }); await show(); };
   return el("div", { class: "stack" }, el("div", { class: "mute" }, "Propongo di bloccarlo:"), el("div", { class: "two" },
@@ -803,6 +819,7 @@ Object.assign(pages, {
       p.plugin ? part("signs", "Segnali di ntopng", "Indirizzi malevoli, malware noti, dati nascosti nel DNS, siti dai nomi casuali. Avvisa e propone il blocco", [p.signs && p.signs_error ? el("div", { class: "warn" }, "Non disponibili: " + p.signs_error) : null, p.signs ? el("div", { class: "mute" }, "Quello che segnala anche Suricata compare una volta sola. I segnali incerti restano qui sotto, senza avvisarti, a meno che lo stesso dispositivo non ne abbia dato anche uno serio.") : null],
         "Accendere i segnali di ntopng?\n\nIl plugin analizza la copia del traffico di casa. Le app usate restano spente, se lo sono.")
         : el("a", { class: "card row1", href: "#apps" }, el("div", {}, el("b", {}, "Segnali di ntopng"), el("div", { class: "mute" }, "Facoltativi: servono i dati del plugin")), "›"),
+      vtCard(p, sw),
       p.blocked.length ? el("details", { class: "card" }, el("summary", {}, el("b", {}, `Indirizzi bloccati da te, ${p.blocked.length}`)), el("div", {}, ...p.blocked.slice().reverse().map(x => el("div", { class: "row" }, el("div", {}, el("b", {}, x.ip), el("small", {}, when(x.ts))), act("Togli", "", async () => { await api("/api/protection/block", { ip: x.ip, on: false }); await show(); }, say))))) : null,
       p.events.length ? el("h2", {}, "Ultimi eventi") : null,
       p.events.length ? el("div", { class: "card list" }, ...p.events.map(e => el(e.mac ? "a" : "div", { class: "row", ...(e.mac && { href: "#device/" + encodeURIComponent(e.mac) }) }, el("div", { class: "grow" }, el("b", { class: "key" }, el("i", { class: cls[e.cat] }), e.mac ? distinct(e) : "Dispositivo non noto"), e.text, el("small", {}, [e.detail, e.other, when(e.ts)].filter(Boolean).join(", "))), el("div", { class: "num" }, num(e.n))))) : null,

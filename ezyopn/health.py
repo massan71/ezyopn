@@ -66,6 +66,7 @@ class Health(threading.Thread):
         else: add("ntopng", "Plugin ntopng", "off", "Facoltativo, non installato", "", "apps")
         there = s.nuclei and os.path.exists(s.nuclei.path)
         add("nuclei", "Controllo dei dispositivi", "off" if not s.nuclei else "ok" if there else "bad", "" if there or not s.nuclei else "Il suo servizio non risponde", "" if there else "Nel container: " + ("systemctl restart ezyopn-scan" if s.nuclei else "ezyopn --enable-nuclei"), "")
+        part("virustotal", "VirusTotal", s.rep, s.rep and s.rep.error, "protection")
         f = s.finger and s.finger.view()
         part("finger", "Riconoscimento dei dispositivi", f, f and f["error"], "settings", "" if not f or f["heard"] else "Nessun annuncio DHCP finora: arrivano quando un dispositivo si ricollega")
         # verso fuori

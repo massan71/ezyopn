@@ -164,6 +164,7 @@ const pages = {
           : !x.mac ? act("Segna come visto", "", async () => { await api("/api/alarm", { id: x.id }); show(); }) : el("div", { class: caps.control && !x.hold ? "two" : "" },
           caps.control && !x.hold ? act("Blocca", "stop", async () => { await hold(x.mac, "block"); await api("/api/alarm", { id: x.id }); show(); }) : null,
           act(caps.control && !x.hold ? "Ignora allarme" : "Segna come visto", "", async () => { await api("/api/alarm", { id: x.id }); show(); })),
+        verified(x),
         x.mute && !x.handled ? act(x.mac ? "Ignora sempre su questo dispositivo" : "Ignora sempre", "", async () => { await api("/api/mute", { id: x.id }); show(); }) : null,
         investigateButton(x)))
         : [el("div", { class: "card" }, "Nessun allarme. Ti avviso qui di dispositivi nuovi, comportamenti insoliti e interruzioni.")])];

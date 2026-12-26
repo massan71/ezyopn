@@ -1,7 +1,7 @@
 import argparse, getpass, hashlib, json, logging, os, queue, signal, socket, ssl, sys, threading, time, tomllib
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from . import address, api, apps, auth, backup, console, control, detective, dns, ettore, events, filterlog, fingerbank, habits, health, household, inventory, line, lookout, mcp, notify, nuclei, protect, rules, sites, speed, stats, tail, traffic, tunnel, update, watch
+from . import address, api, apps, auth, backup, console, control, detective, dns, ettore, events, filterlog, fingerbank, habits, health, household, inventory, line, lookout, mcp, notify, nuclei, protect, reputation, rules, sites, speed, stats, tail, traffic, tunnel, update, watch
 from .opnsense import Opnsense, OpnError
 from .siem import Sender
 from .store import Store
@@ -49,6 +49,7 @@ class Service:
         self.tunnel = tunnel.Tunnel(self, tunnel.Gluetun(x, secret("EZYOPN_GLUETUN_TOKEN"), lambda mac: (self.store.one("SELECT ip FROM devices WHERE mac=?", (mac,)) or {}).get("ip")), x["nic"]) if x.get("enabled") and cfg.get("control", {}).get("enabled") else None
         self.nuclei = nuclei.Nuclei(self, cfg["nuclei"].get("socket") or nuclei.SOCK) if cfg.get("nuclei", {}).get("enabled") else None
         self.finger = fingerbank.Fingerbank(self, secret("EZYOPN_FINGERBANK_KEY"), os.path.dirname(os.path.abspath(cfg.get("database", "/var/lib/ezyopn/ezyopn.db"))), cfg["fingerbank"].get("url") or fingerbank.URL) if cfg.get("fingerbank", {}).get("enabled") else None
+        self.rep = reputation.Reputation(self, reputation.VirusTotal(secret("EZYOPN_VIRUSTOTAL_KEY"))) if cfg.get("virustotal", {}).get("enabled") else None
         self.lookout = lookout.Lookout(self, os.path.dirname(os.path.abspath(cfg.get("database", "/var/lib/ezyopn/ezyopn.db"))))
         self.tail = tail.Tailscale(self)
         self.backup = backup.Backup(self, os.path.join(os.path.dirname(os.path.abspath(cfg.get("database", "/var/lib/ezyopn/ezyopn.db"))), "copie"), cfg.get("config_path", "/etc/ezyopn/ezyopn.toml"))
@@ -67,7 +68,7 @@ class Service:
         guard |= {"/api/group/save": self.group_save, "/api/group/delete": self.group_delete, "/api/group/pause": self.group_pause, "/api/group/extra": self.group_extra,
                   "/api/mode": self.mode_set, "/api/mode/save": self.mode_save, "/api/settings": self.settings_save, "/api/filters": lambda b: self.need() and self.filters.save(b),
                   "/api/vpn": self.vpn_save, **{f"/api/vpn/{k}": (lambda b, k=k: getattr(self.module(), k)(b)) for k in ("setup", "attempt", "who", "never", "power", "another", "rotation", "update")}, "/api/backup": self.backup.save, "/api/address": lambda b: self.address.save(b), "/api/update/back": self.update_back, "/api/investigate": self.investigate, "/api/brain": self.claude_save, "/api/tailscale": lambda b: self.need() and self.tail.save(b), "/api/countries": self.countries_save, "/api/protection": self.protect.save, "/api/protection/block": self.protect.block, "/api/apps": lambda b: self.ntopng().save(b), "/api/apps/update": lambda b: self.ntopng().update(b), "/api/scan": lambda b: self.scanner().start(b), "/api/scan/stop": lambda b: self.scanner().stop(b), "/api/sites": lambda b: self.need() and self.sites.save(b), "/api/site": lambda b: self.need() and self.filters.choose(b), "/api/watch": lambda b: self.need() and self.lookout.save(b), "/api/list/save": lambda b: self.need() and self.lookout.list_save(b), "/api/list/delete": lambda b: self.need() and self.lookout.list_delete(b), "/api/update": self.update_start, "/api/countries/confirm": self.countries_end, "/api/accept": self.accept, "/api/proposal": self.decide}
-        writes |= guard | {"/api/notify/test": self.notify_test, "/api/habits": self.habits.save, "/api/mute": self.mute, "/api/speed": lambda b: self.speed.start(), "/api/speed/auto": self.speed.save, "/api/brief/read": self.brief_read}
+        writes |= guard | {"/api/notify/test": self.notify_test, "/api/habits": self.habits.save, "/api/mute": self.mute, "/api/verify": self.verify, "/api/speed": lambda b: self.speed.start(), "/api/speed/auto": self.speed.save, "/api/brief/read": self.brief_read}
         c = cfg.get("control", {})
         self.control = control.Control(c, self.fw, self.store, self.world, self.audit, self.house) if c.get("enabled") else None
         if self.control and self.tunnel: self.control.plug_mac = self.tunnel.plugin.mac
@@ -138,6 +139,7 @@ class Service:
         """Allarme nell'app, evento al SIEM e avviso sul telefono."""
         self.store.insert("INSERT INTO alarms(ts,kind,mac,message,mute,about) VALUES(?,?,?,?,?,?)", (time.time(), kind, mac or "", text, mute, json.dumps(about) if about else ""))
         if kind == "site": return self.notify.push(kind, "Siti", "C'è un avviso sui siti. Aprilo in EzyOpn.")  # il sito e il dispositivo restano qui: niente SIEM, ntfy o webhook
+        if kind == "threat" and about and self.rep: self.rep.later(about)
         d = self.store.one("SELECT * FROM devices WHERE mac=?", (mac,)) if mac else None
         who = d and (d["custom_name"] or d["name"] or d["vendor"] or d["ip"])
         if self.siem_on and kind != "new_device": self.store.push([events.alarm(kind, f"{who}: {text}" if who else text, d and {**d, "name": who}, self.name)])
@@ -156,7 +158,7 @@ class Service:
         return {"control": bool(c), "control_error": c.error if c and not c.ready else None, "ai": self.ettore.model if self.ettore else None,
                 "ai_cloud": bool(self.ettore and self.ettore.cloud), "ai_auto": bool(self.ettore and self.ettore.auto), "detective": self.detective.view() if self.detective else None, "nets": c.nets() if c and c.ready else {},
                 "proposals": self.store.one("SELECT COUNT(*) n FROM proposals WHERE state='in attesa' AND ts>?", (time.time() - 86400,))["n"], "update": self.updates.available(), "traffic": bool(self.traffic), "line": bool(self.line),
-                "notify": bool(self.notify.sinks), "nuclei": bool(self.nuclei), "apps": bool(self.apps), "console": bool(self.console), "ha": bool(self.cfg.get("ha", {}).get("enabled")), "mcp": bool(self.cfg.get("mcp", {}).get("enabled"))}
+                "notify": bool(self.notify.sinks), "nuclei": bool(self.nuclei), "virustotal": bool(self.rep), "apps": bool(self.apps), "console": bool(self.console), "ha": bool(self.cfg.get("ha", {}).get("enabled")), "mcp": bool(self.cfg.get("mcp", {}).get("enabled"))}
 
     def investigate(self, b):
         if not self.detective: raise rules.RuleError("Le indagini non sono attive. Nel container esegui: ezyopn --enable-claude")
@@ -414,8 +416,16 @@ class Service:
             "SELECT dst, port, SUM(n) n FROM blocks WHERE mac=? AND hour>? GROUP BY dst, port ORDER BY n DESC LIMIT 12", (mac, h))}
 
     def alarms(self, q):
-        return [{**r, "about": json.loads(r["about"] or "null")} for r in self.store.rows("SELECT a.*, d.guess, d.ip, d.name, d.custom_name, d.vendor, d.random_mac, d.quarantine, h.mode hold, i.state inquiry FROM alarms a"
+        def more(r):
+            about = json.loads(r["about"] or "null")
+            ok = self.rep and about and r["kind"] != "site"  # i siti visitati in casa non escono
+            return {"about": about, "checked": self.rep.known(about) if ok else [], "targets": len(reputation.targets(about)) if ok else 0}
+        return [{**r, **more(r)} for r in self.store.rows("SELECT a.*, d.guess, d.ip, d.name, d.custom_name, d.vendor, d.random_mac, d.quarantine, h.mode hold, i.state inquiry FROM alarms a"
                                " LEFT JOIN devices d USING(mac) LEFT JOIN holds h USING(mac) LEFT JOIN inquiries i ON i.alarm=a.id ORDER BY a.handled, a.id DESC LIMIT 100")]
+
+    def verify(self, b):
+        if not self.rep: raise rules.RuleError("VirusTotal non è collegato. Nel container esegui: ezyopn --enable-virustotal")
+        return self.rep.check(b)
 
     def mute(self, b):
         """«Ignora sempre»: vale per quel tipo di avviso e quel dispositivo."""
@@ -531,7 +541,7 @@ class Service:
         for t in work: t.start()
         if self.sender: self.sender.start()
         if self.control: threading.Thread(target=self.control.loop, args=(self.stop,), daemon=True).start()
-        for t in (self.traffic, self.line, self.watch, self.filters, self.notify, self.protect, self.sites if self.control else None, self.lookout if self.control else None, self.tail if self.control else None, self.finger, self.apps, self.tunnel, self.backup, self.health, self.address):
+        for t in (self.traffic, self.line, self.watch, self.filters, self.notify, self.protect, self.sites if self.control else None, self.lookout if self.control else None, self.tail if self.control else None, self.finger, self.apps, self.tunnel, self.backup, self.health, self.address, self.rep):
             if t:
                 t.start()
                 if isinstance(t, threading.Thread): self.parts[t.name] = t
@@ -553,7 +563,7 @@ def main():
     ap.add_argument("--set-password", action="store_true", help="imposta la password dell'app e termina")
     ap.add_argument("--setup", action="store_true", help="configurazione guidata")
     extra = {"enable_control": "attiva pausa, blocco e regole", "disable_control": "toglie da OPNsense cio' che EzyOpn ha creato e disattiva le modifiche",
-             "enable_ai": "collega Ettore a Ollama", "enable_claude": "collega Claude, per le indagini sugli avvisi", "disable_claude": "scollega Claude e toglie la sua chiave", "enable_cloudflare": "accesso da fuori casa con Cloudflare",
+             "enable_ai": "collega Ettore a Ollama", "enable_claude": "collega Claude, per le indagini sugli avvisi", "disable_claude": "scollega Claude e toglie la sua chiave", "enable_virustotal": "verifica indirizzi e siti sospetti su VirusTotal", "disable_virustotal": "scollega VirusTotal e toglie la sua chiave", "enable_cloudflare": "accesso da fuori casa con Cloudflare",
              "enable_notify": "notifiche sul telefono", "enable_ha": "interruttori per Home Assistant e Alexa", "enable_mcp": "gestione da Claude, con la tua approvazione",
              "enable_fingerbank": "riconosce il tipo dei dispositivi con Fingerbank", "disable_fingerbank": "spegne il riconoscimento e cancella i risultati",
              "enable_nuclei": "controllo dei dispositivi con Nuclei", "disable_nuclei": "toglie Nuclei",

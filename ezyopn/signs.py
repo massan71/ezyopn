@@ -70,6 +70,7 @@ class Signs:
             if self.serious(mac): detail = ", ".join(filter(None, (detail, "oggi il dispositivo ha dato anche un segnale serio")))
             else: cat = "other"  # si annota senza avvisare
         self.svc.protect.record(cat, mac, other, text, detail, about=about or None, mute=mute)
+        if cat == "other" and text in DOUBT and self.svc.rep: self.svc.rep.later(about, mac, mute)
 
     def serious(self, mac):
         """Nell'ultimo giorno il dispositivo ha dato un segnale che da solo merita un allarme?"""

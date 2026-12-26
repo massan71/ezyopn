@@ -65,7 +65,7 @@ Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsen
 
 Appena installato legge soltanto. Tutto ciò che modifica la rete si attiva a parte. Usa l'API ufficiale e la libreria standard di Python, senza altre dipendenze.
 
-> In uso su un sistema vero con OPNsense 26.7: installazione, app, pausa, regole, traffico, linea, filtri DNS, siti visitati, blocco dei paesi, elenchi di indirizzi pericolosi, Suricata, plugin ntopng, Fingerbank, notifiche, Ettore, Tailscale e collegamento con Claude. Provati per ora solo con un OPNsense simulato: gruppi, modalità, quarantena, VPN per dispositivo, plugin VPN (il tunnel è provato con gluetun vero, le regole solo simulate), CrowdSec, controllo dei dispositivi con Nuclei, indagini con Claude, copia di sicurezza, Home Assistant e tunnel Cloudflare. Se qualcosa non va, apri una segnalazione.
+> In uso su un sistema vero con OPNsense 26.7: installazione, app, pausa, regole, traffico, linea, filtri DNS, siti visitati, blocco dei paesi, elenchi di indirizzi pericolosi, Suricata, plugin ntopng, Fingerbank, notifiche, Ettore, Tailscale e collegamento con Claude. Provati per ora solo con un OPNsense simulato: gruppi, modalità, quarantena, VPN per dispositivo, VirusTotal, plugin VPN (il tunnel è provato con gluetun vero, le regole solo simulate), CrowdSec, controllo dei dispositivi con Nuclei, indagini con Claude, copia di sicurezza, Home Assistant e tunnel Cloudflare. Se qualcosa non va, apri una segnalazione.
 
 EzyOpn è un progetto indipendente, non affiliato a OPNsense o Deciso.
 
@@ -151,6 +151,18 @@ Aggiunge il pulsante **Indaga** agli avvisi ([schermata](docs/indagine.png)). Cl
 - **Dati:** ad Anthropic vanno avviso, eventi di protezione, volumi di traffico, IP, produttore e problemi noti del dispositivo. I nomi di persone e dispositivi diventano sigle. MAC, registro dei siti e app usate non partono.
 - **Costo:** serve una chiave API di [platform.claude.com](https://platform.claude.com), a consumo. Stima per indagine, con i prezzi di dicembre 2026: meno di 1 centesimo di dollaro con Haiku 5.5, 5-11 con Sonnet 5.6, 9-22 con Opus 5.6, 18-44 con Fable 5.2. L'app mostra la stima prima e il costo dopo, e si ferma al tetto mensile che scegli.
 - **Quando:** solo se premi il pulsante. Se hai anche Ollama, le domande a Ettore restano a lui. Senza Claude, le indagini le fa Ollama.
+
+### Verifica con VirusTotal, facoltativa
+
+```bash
+pct exec 105 -- /usr/local/sbin/ezyopn --enable-virustotal
+```
+
+Aggiunge il pulsante **Verifica su VirusTotal** agli avvisi che riguardano un indirizzo o un sito: dice quanti motori lo considerano pericoloso. Nella pagina Protezione puoi verificare qualsiasi indirizzo e accendere il controllo automatico, che all'inizio è spento: verifica gli avvisi di protezione e i segnali incerti di ntopng, e trasforma questi ultimi in un allarme se almeno tre motori li confermano.
+
+- **Dati:** a VirusTotal va solo l'indirizzo o il nome del sito, mai il dispositivo. Non partono file, né gli avvisi sui siti. Con il controllo automatico possono partire nomi di siti contattati in casa, se hanno generato un segnale.
+- **Limiti:** serve una chiave gratuita, solo per uso personale. Il piano gratuito concede 4 ricerche al minuto e 500 al giorno: EzyOpn da solo ne usa al massimo 2 al minuto e 300 al giorno, e conserva ogni risposta per un giorno.
+- **Giudizio:** «nessuna segnalazione» non vuol dire sicuro, e uno o due motori sono spesso un errore. EzyOpn non blocca nulla da solo.
 
 ## 7. Le altre funzioni
 
@@ -316,6 +328,7 @@ Dentro il container:
 | `ezyopn --enable-ai` | Collega Ettore a Ollama |
 | `ezyopn --restore FILE` | Rimette una copia di sicurezza |
 | `ezyopn --enable-claude` | Indagini sugli avvisi con Claude; `--disable-claude` le toglie |
+| `ezyopn --enable-virustotal` | Verifica di indirizzi e siti; `--disable-virustotal` la toglie |
 | `ezyopn --enable-cloudflare` | Accesso da fuori casa |
 | `ezyopn --enable-console` | Console SSH di OPNsense, dalla rete di casa |
 | `ezyopn --enable-nuclei` | Controllo dei dispositivi |

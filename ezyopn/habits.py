@@ -104,7 +104,7 @@ class Habits:
             n, age = self._known(mac, now)
             if age < LEARN or not 0 < n <= QUIET: continue
             x = self.svc.protect.redpill.about(dst)
-            self.tell("place", mac, f"Parla con un posto mai visto: {self._name(dst)}. Di solito usa {n} ret{'e' if n == 1 else 'i'}" + (f". Red Pill: {x}" if x else ""))
+            self.tell("place", mac, f"Parla con un posto mai visto: {self._name(dst)}. Di solito usa {n} ret{'e' if n == 1 else 'i'}" + (f". Red Pill: {x}" if x else ""), about={"ip": dst})
 
     # --- controlli periodici, dal thread di Watch
     def night(self, hour=None):

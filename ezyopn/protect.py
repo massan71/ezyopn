@@ -101,7 +101,7 @@ class Protect(threading.Thread):
         self.wake, self.busy, self.errors, self.lock = threading.Event(), None, {}, threading.Lock()
         self.step, self.again, self.patience = "", {}, 240  # secondi concessi a Suricata per partire
 
-    def settings(self): return {"lists": False, "crowd": False, "behave": False, "pause": False, "ids": False, "signs": False, "free": [], "blocked": [], **self.svc.house.settings()["protect"]}
+    def settings(self): return {"lists": False, "crowd": False, "behave": False, "pause": False, "ids": False, "signs": False, "vt": False, "free": [], "blocked": [], **self.svc.house.settings()["protect"]}
 
     # --- eventi
     def record(self, cat, mac, other, text, detail="", n=1, about=None, mute=""):
@@ -259,7 +259,8 @@ class Protect(threading.Thread):
         if b.get("signs") is True:
             if not self.svc.apps: raise RuleError("Serve il plugin di ntopng: trovi il comando nella pagina App usate.")
             if not s["signs"]: self.store.set_meta("signs_last", None)
-        for k in ("lists", "crowd", "behave", "pause", "ids", "signs"):
+        if b.get("vt") is True and not self.svc.rep: raise RuleError("VirusTotal non è collegato. Nel container esegui: ezyopn --enable-virustotal")
+        for k in ("lists", "crowd", "behave", "pause", "ids", "signs", "vt"):
             if k in b: s[k] = b[k] is True
         if "free" in b:
             free = sorted({str(m).lower() for m in b["free"]})
@@ -267,7 +268,7 @@ class Protect(threading.Thread):
             s["free"] = free
         if b.get("crowd") is True and not self.fw.has_crowdsec(): raise RuleError("In OPNsense non c'è ancora l'alias «crowdsec»: segui i passi qui sotto.")
         self.svc.house.change(protect=s)
-        names = {"lists": "indirizzi pericolosi", "crowd": "CrowdSec", "behave": "comportamenti", "pause": "pausa automatica", "ids": "Suricata", "signs": "segnali di ntopng"}
+        names = {"lists": "indirizzi pericolosi", "crowd": "CrowdSec", "behave": "comportamenti", "pause": "pausa automatica", "ids": "Suricata", "signs": "segnali di ntopng", "vt": "verifica automatica con VirusTotal"}
         self.svc.audit("Protezione: " + (", ".join(names[k] for k in names if s[k]) or "spenta"), "app")
         for k in ("lists", "crowd", "ids"):
             if k in b:
@@ -308,7 +309,7 @@ class Protect(threading.Thread):
             crowd["set"] = self.fw.has_crowdsec()
             if self.store.meta("crowd_made"): crowd["count"] = self.svc.control.feed_sizes(["crowd"])["crowd"]
         except OpnError as e: log.debug("CrowdSec: %s", e)
-        return {**self.settings(), "plugin": bool(self.svc.apps), "signs_error": self.svc.apps and (self.svc.apps.signs_error or self.svc.apps.error), "crowdsec": crowd, "busy": self.busy, "step": self.step, "errors": self.errors, "cats": CATS, "times": [(start // step + i) * step * 3600 for i in range(n)], "step": step * 3600, "by_cat": by, "feeds": feeds,
+        return {**self.settings(), "virustotal": self.svc.rep and self.svc.rep.view(), "plugin": bool(self.svc.apps), "signs_error": self.svc.apps and (self.svc.apps.signs_error or self.svc.apps.error), "crowdsec": crowd, "busy": self.busy, "step": self.step, "errors": self.errors, "cats": CATS, "times": [(start // step + i) * step * 3600 for i in range(n)], "step": step * 3600, "by_cat": by, "feeds": feeds,
                 "ids_ready": bool(self.store.meta("ids_ready")), "ids_own": bool(made.get("own")), "redpill": {"count": len(self.redpill.ips), "date": self.redpill.date, "error": self.redpill.error},
                 "events": self.store.rows("SELECT t.cat, t.mac, t.text, t.detail, MAX(t.other) other, SUM(t.n) n, MAX(t.ts) ts, d.name, d.custom_name, d.vendor, d.ip FROM threats t LEFT JOIN devices d USING(mac)"
                                           " WHERE t.hour>=? GROUP BY t.cat, t.mac, t.text, t.detail ORDER BY MAX(t.ts) DESC LIMIT 40", (start,))}
