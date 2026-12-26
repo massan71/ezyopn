@@ -119,7 +119,7 @@ def run(config):
 EXTRA = {"control": '\n[control]\nenabled = false\nwan = "wan"\ntimezone = "Europe/Rome"\n',
          "ai": '\n[ai]\nenabled = false\nurl = ""\nmodel = ""\n',
          "notify": '\n[notify]\nenabled = false\nurl = "https://ntfy.sh"\ntopic = ""\nprivate = false\nwebhook = ""\napp_url = ""\n',
-         "ha": '\n[ha]\nenabled = false\n', "mcp": '\n[mcp]\nenabled = false\n', "fingerbank": '\n[fingerbank]\nenabled = false\n', "claude": '\n[claude]\nenabled = false\nmodel = ""\nlimit = 5\n', "virustotal": '\n[virustotal]\nenabled = false\n', "phone": '\n[phone]\nenabled = false\nhost = ""\nuser = ""\n', "nuclei": '\n[nuclei]\nenabled = false\n', "ntopng": '\n[ntopng]\nenabled = false\nurl = ""\nfingerprint = ""\nmac = ""\n',
+         "ha": '\n[ha]\nenabled = false\n', "mcp": '\n[mcp]\nenabled = false\n', "fingerbank": '\n[fingerbank]\nenabled = false\n', "claude": '\n[claude]\nenabled = false\nmodel = ""\nlimit = 5\n', "virustotal": '\n[virustotal]\nenabled = false\n', "phone": '\n[phone]\nenabled = false\nhost = ""\nuser = ""\n', "omada": '\n[omada]\nenabled = false\nhost = ""\nport = 8043\nfingerprint = ""\ncontroller = ""\nclient = ""\nsite = ""\n', "nuclei": '\n[nuclei]\nenabled = false\n', "ntopng": '\n[ntopng]\nenabled = false\nurl = ""\nfingerprint = ""\nmac = ""\n',
          "gluetun": '\n[gluetun]\nenabled = false\nurl = ""\nfingerprint = ""\nmac = ""\nnic = ""\n',
          "console": '\n[console]\nenabled = false\nuser = "root"\nport = 22\n',
          "access": '\n[access]\nenabled = false\nport = 8788\nteam = ""\naud = ""\nemails = []\n'}
@@ -353,6 +353,61 @@ def disable_virustotal(config):
     _forget(config, "EZYOPN_VIRUSTOTAL_KEY")
     _store(config, text, "virustotal", {"enabled": False})
     print("Fatto. La chiave è stata tolta dal container.")
+
+
+def enable_omada(config):
+    from .omada import Controller, OmadaError, address
+    from .phone import PhoneError
+    text, c = _load(config)
+    print("""
+EzyOpn legge dal controller Omada, ogni minuto e nella rete di casa, a quale access point o switch è collegato ogni dispositivo,
+con che segnale, e ti avvisa se un access point o uno switch non è raggiungibile. Legge soltanto: non cambia nulla in Omada.
+
+Prima, nel controller Omada:
+  1. apri Settings, Platform Integration, Open API e scegli Add New App;
+  2. modo «Client», ruolo «Viewer», e solo il sito di casa. Viewer basta: non dare un ruolo più alto;
+  3. copia Client ID e Client Secret. Non mandarli a nessuno: li incolli qui.
+""")
+    old = c.get("omada", {})
+    while True:
+        a = ask("Indirizzo del controller", f"{old['host']}:{old['port']}" if old.get("host") else "")
+        try:
+            u = urlsplit(a if "://" in a else "https://" + a)
+            host, port = address(u.hostname), u.port or 8043
+            fp = fingerprint(host, port)
+            box = Controller(host, port, fp)
+            v = box.info()["version"]
+        except (PhoneError, OmadaError, OSError, ValueError) as e:
+            print(f"Non funziona: {e}.")
+            continue
+        print(f"\nController Omada {v}. Impronta SHA-256 del suo certificato:\n  " + ":".join(re.findall("..", fp.upper())))
+        print("Confrontala con quella che il browser mostra per la pagina del controller.")
+        if yes("È la stessa?"): break
+    while True:
+        box.client, box.secret, box.token = ask("Client ID", old.get("client") or ""), getpass.getpass("Client Secret (non si vede mentre lo incolli): ").strip(), ""
+        try:
+            set_secrets("", {"K": box.secret})
+            sites = box.sites()
+            if not sites: raise OmadaError("il client non vede nessun sito: aggiungilo nella sua scheda")
+            names = [n for _, n in sites]
+            for i, n in enumerate(names, 1): print(f"  {i}. {n}")
+            box.site = sites[int(choose("Quale sito è casa tua?", [str(i + 1) for i in range(len(sites))])) - 1][0] if len(sites) > 1 else sites[0][0]
+            found = box.devices()
+            try: seen = len(box.clients())
+            except OmadaError as e: seen = None; print(f"Attenzione, non leggo chi è collegato: {e}")
+            break
+        except (OmadaError, ValueError) as e: print(f"Non funziona: {e}.")
+    print(f"Collegamento riuscito: {len(found)} apparecchi Omada" + (f", {seen} dispositivi collegati." if seen is not None else "."))
+    _store(config, text, "omada", {"enabled": True, "host": host, "port": port, "fingerprint": fp, "controller": box.cid, "client": box.client, "site": box.site}, {"EZYOPN_OMADA_SECRET": box.secret})
+    print("Fatto. Trovi la pagina Wi-Fi nell'app, e la posizione nella pagina di ogni dispositivo. Dai al controller un indirizzo che non cambia.")
+
+
+def disable_omada(config):
+    text, c = _load(config)
+    if not c.get("omada", {}).get("enabled"): return print("Omada non è collegato.")
+    _forget(config, "EZYOPN_OMADA_SECRET")
+    _store(config, text, "omada", {"enabled": False})
+    print("Fatto. La chiave è stata tolta dal container. L'app nella pagina Open API di Omada la elimini tu.")
 
 
 def _fritz(c):

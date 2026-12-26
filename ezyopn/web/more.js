@@ -343,6 +343,14 @@ function rescueCard(d) {
   return el("details", { class: "card" }, el("summary", {}, el("b", {}, "Accesso d'emergenza"), el("small", { class: "mute" }, " sospende tutti i blocchi")), el("div", {}, el("div", { class: "mute" }, "Per un po' non valgono pause, regole, elenchi, paesi e filtri. Se è protetto da una VPN, continua a usarla."),
     el("div", { class: "opts" }, act("15 minuti", "", go(15), say), act("1 ora", "", go(60), say), act("4 ore", "", go(240), say)), say));
 }
+const signal = r => r >= -60 ? "ottimo" : r >= -67 ? "buono" : r >= -75 ? "discreto" : "debole";
+function spotCard(d) {
+  const w = d.spot;
+  if (!w || !d.online) return null;
+  return el("a", { class: "card row1" + (w.weak ? " warn" : ""), href: "#omada" }, el("div", {}, el("b", {}, w.wifi ? `Wi-Fi: ${w.at || "access point sconosciuto"}` : `Via cavo: ${w.at || "switch sconosciuto"}` + (w.port ? `, porta ${w.port}` : "")),
+    w.wifi ? el("div", { class: "mute" }, [w.ssid ? `Rete «${w.ssid}»` : null, w.rssi ? `segnale ${signal(w.rssi)} (${w.rssi} dBm)` : null, w.band || null].filter(Boolean).join(", ")) : null,
+    w.weak ? el("div", {}, "Se va piano, il motivo può essere questo.") : w.busy ? el("div", { class: "mute" }, `Il canale è occupato al ${w.busy}%: può rallentare.`) : null), "›");
+}
 function fixedCard(d, f) {
   const say = saying(), box = el("input", { id: "fx", inputmode: "decimal", autocomplete: "off", maxlength: 15, value: f.ip || d.ip || "" });
   const put = ip => async () => { const r = await api("/api/fixed", { mac: d.mac, ip }); await show(); if (ip && !r.same) fail(new Error("Fatto. Lo prende quando si ricollega: spegni e riaccendi il suo Wi-Fi, o staccalo e riattaccalo."), document.querySelector("#fxsay") || say); };
@@ -844,6 +852,20 @@ Object.assign(pages, {
       test, fl && fluidCard(fl), el("h2", {}, "Interruzioni"),
       l.outages.length ? el("div", { class: "card list" }, ...l.outages.map(o => info(when(o.start), "", o.stop ? mins(Math.max(1, Math.round((o.stop - o.start) / 60))) : "In corso"))) : el("div", { class: "card" }, "Nessuna da quando EzyOpn misura la linea.")];
   },
+  async omada() {
+    const o = await api("/api/omada"), top = [back("Home", "#home"), el("h1", {}, "Wi-Fi e switch")];
+    if (o.none) return [...top, off("--enable-omada")];
+    const word = { ok: "Collegato", bad: "Non raggiungibile", busy: "Si riavvia", unknown: "Sconosciuto" }, dot = { ok: "ok", bad: "bad", busy: "wait", unknown: "wait" };
+    const group = (title, t) => { const l = o.devices.filter(d => t.includes(d.type)); return l.length ? [el("h2", {}, title), el("div", { class: "card list" }, ...l.map(d => { const full = d.air.filter(r => r.busy >= o.crowded);
+      return el("div", { class: "row" }, el("div", {}, el("b", { class: "key" }, el("i", { class: "dot " + dot[d.state] }), d.name), el("small", {}, [d.model, d.state === "ok" && d.clients != null ? (d.clients === 1 ? "1 dispositivo" : num(d.clients) + " dispositivi") : null, d.since ? "da " + when(d.since) : null].filter(Boolean).join(", ")),
+        d.air.length ? el("small", {}, d.air.map(r => `${r.band}: canale ${r.channel}` + (r.busy == null ? "" : `, occupato al ${r.busy}%`)).join(" · ")) : null, full.length ? el("small", {}, `Canale affollato a ${full.map(r => r.band).join(" e ")}: prova a cambiarlo in Omada.`) : null), el("div", { class: "num state-" + dot[d.state] }, word[d.state])); }))] : []; };
+    return [...top, o.error ? el("div", { class: "warn" }, `Non riesco a leggere Omada: ${o.error}. Il Wi-Fi può funzionare lo stesso.`) : null, o.partial ? el("div", { class: "warn" }, o.partial) : null,
+      o.at && !o.error && !o.partial ? el("div", { class: "card two" }, el("div", {}, el("div", { class: "mute" }, "Sul Wi-Fi"), el("div", { class: "big" }, num(o.wifi))), el("div", {}, el("div", { class: "mute" }, "Via cavo"), el("div", { class: "big" }, num(o.wired)))) : null,
+      !o.at && !o.error ? el("div", { class: "card" }, "In attesa della prima lettura.") : null,
+      ...group("Access point", ["ap"]), ...group("Switch", ["switch"]), ...group("Altri", ["gateway", "other"]),
+      o.weak.length ? el("h2", {}, "Segnale debole") : null, o.weak.length ? el("div", { class: "card list" }, ...o.weak.map(w => el("a", { class: "row", href: "#device/" + encodeURIComponent(w.mac) }, el("div", {}, el("b", {}, w.name), el("small", {}, w.at)), el("div", { class: "num" }, w.rssi + " dBm")))) : null,
+      o.at ? el("div", { class: "mute" }, "Ultima lettura riuscita: " + when(o.at) + ". Si ripete ogni minuto; l'avviso parte dopo tre letture negative di fila. Chi è via cavo si vede solo se passa da uno switch Omada.") : null];
+  },
   async phone() {
     const p = await api("/api/phone"), top = [back("Home", "#home"), el("h1", {}, "Telefono")];
     if (p.none) return [...top, off("--enable-phone")];
@@ -1029,7 +1051,7 @@ Object.assign(pages, {
   async settings() {
     const [s, brain, ck] = await Promise.all([api("/api/settings"), api("/api/brain"), api("/api/clock"), getCaps()]), say = saying();
     const save = async b => { try { await api("/api/settings", b); show(); } catch (x) { fail(x, say); } };
-    const kinds = { new_device: "Dispositivo nuovo", blocks: "Molti blocchi insoliti", upload: "Invio di dati insolito", line: "Interruzioni di Internet", firewall: "OPNsense non risponde", brief: "Riepilogo del mattino", proposal: "Proposte di Claude", threat: "Protezione: malware, attacchi, scansioni", strange: "Abitudini insolite", offline: "Dispositivi spariti o tornati", plan: "Limite dati del mese", port: "Nuove porte aperte", site: "Avvisi sui siti", vpn: "VPN Tailscale: nuovi dispositivi e scadenza", health: "Una funzione di EzyOpn si ferma", phone: "Linea telefonica non operativa" };
+    const kinds = { new_device: "Dispositivo nuovo", blocks: "Molti blocchi insoliti", upload: "Invio di dati insolito", line: "Interruzioni di Internet", firewall: "OPNsense non risponde", brief: "Riepilogo del mattino", proposal: "Proposte di Claude", threat: "Protezione: malware, attacchi, scansioni", strange: "Abitudini insolite", offline: "Dispositivi spariti o tornati", plan: "Limite dati del mese", port: "Nuove porte aperte", site: "Avvisi sui siti", vpn: "VPN Tailscale: nuovi dispositivi e scadenza", health: "Una funzione di EzyOpn si ferma", phone: "Linea telefonica non operativa", wifi: "Access point o switch non raggiungibile" };
     const sw = (on, label, fn) => el("button", { type: "button", role: "switch", class: "switch", "aria-checked": String(on), "aria-label": label, onclick: fn }), ntfy = s.sinks.ntfy;
     return [back("Home", "#home"), el("h1", {}, "Impostazioni"), say,
       el("div", { class: "card list" }, el("div", { class: "row" }, el("div", {}, el("b", {}, "Quarantena"), el("small", {}, "Un dispositivo nuovo resta senza Internet finché non lo accetti. Può passare qualche decina di secondi prima che sia isolato.")), sw(s.quarantine, "Quarantena", () => save({ quarantine: !s.quarantine }))),

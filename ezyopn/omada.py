@@ -1,0 +1,201 @@
+"""Wi-Fi e switch Omada di TP-Link: legge dal controller di casa dove si trova ogni dispositivo e se access point e switch sono accesi. Legge soltanto."""
+import hashlib, http.client, json, logging, re, ssl, threading, time
+from urllib.parse import urlencode
+from .inventory import clean
+from .phone import address
+
+log = logging.getLogger("omada")
+PORT, EVERY, REFUSED, BADLY, LIMIT, PAGES = 8043, 60, 900, 3, 8_000_000, 20
+STALE = (-44112, -44113)  # chiave temporanea scaduta o non valida
+BANDS = {0: "2,4 GHz", 1: "5 GHz", 2: "5 GHz", 3: "6 GHz"}
+RADIOS = {"wp2g": "2,4 GHz", "wp5g": "5 GHz", "wp5g2": "5 GHz (2)", "wp6g": "6 GHz"}
+TYPES = {"ap": "ap", "switch": "switch", "gateway": "gateway"}
+WEAK, BUSY = -75, 70  # dBm sotto cui il Wi-Fi fatica; percentuale di canale occupato
+
+
+class OmadaError(Exception):
+    def __init__(self, text, code=None):
+        super().__init__(text)
+        self.code = code
+class Refused(OmadaError): """Credenziali non accettate: inutile insistere ogni minuto."""
+
+
+def mac(v):
+    m = re.sub(r"[^0-9a-f]", "", str(v or "").lower())
+    return ":".join(re.findall("..", m)) if len(m) == 12 else ""
+
+
+def number(v, lo, hi): return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi else None
+
+
+def state(d):
+    """ok, bad, busy (si aggiorna o riavvia), unknown."""
+    x = d.get("detailStatus")
+    if isinstance(x, int): return "ok" if 14 <= x <= 17 else "busy" if 10 <= x <= 13 or x == 50 else "bad" if x in (0, 1) or 30 <= x <= 41 else "unknown"
+    x = d.get("statusCategory", d.get("status"))
+    return {0: "bad", 1: "ok", 3: "bad", 4: "bad", 14: "ok", 15: "ok", 16: "ok", 17: "ok"}.get(x, "unknown")
+
+
+class Controller:
+    def __init__(self, host, port, fingerprint, cid="", client="", secret="", site=""):
+        self.host, self.port, self.fp, self.cid, self.client, self.secret, self.site = host, port, fingerprint, cid, client, secret, site
+        self.token, self.old = "", False
+        self.ctx = ssl.create_default_context()  # il certificato e' fatto in casa: vale solo se l'impronta e' quella confermata
+        self.ctx.check_hostname, self.ctx.verify_mode = False, ssl.CERT_NONE
+
+    def _send(self, method, path, body=None, headers=None):
+        c = http.client.HTTPSConnection(self.host, self.port, timeout=15, context=self.ctx)
+        try:
+            c.connect()
+            if hashlib.sha256(c.sock.getpeercert(binary_form=True)).hexdigest() != self.fp: raise OmadaError("il certificato del controller è cambiato. Se l'hai rinnovato tu, ripeti ezyopn --enable-omada")
+            c.request(method, path, None if body is None else json.dumps(body), {"Accept": "application/json", **({} if body is None else {"Content-Type": "application/json"}), **(headers or {})})
+            r = c.getresponse()
+            raw = r.read(LIMIT + 1)
+            if r.status == 401: return {"errorCode": STALE[0], "msg": "accesso negato"}
+            if r.status == 403: raise OmadaError("al client manca il permesso", 403)
+            if r.status != 200: raise OmadaError(f"il controller ha risposto con l'errore {r.status}", r.status)
+            if len(raw) > LIMIT: raise ValueError
+            x = json.loads(raw)
+            if not isinstance(x, dict): raise ValueError
+            return x
+        except (OSError, http.client.HTTPException) as e:
+            log.debug("omada: %r", e)
+            raise OmadaError("il controller non risponde") from None
+        except ValueError: raise OmadaError("risposta non valida") from None
+        finally: c.close()
+
+    def info(self):
+        """Identificativo del controller: si legge senza accesso."""
+        r = self._send("GET", "/api/info").get("result") or {}
+        if not re.fullmatch(r"[0-9a-zA-Z]{8,64}", str(r.get("omadacId") or "")): raise OmadaError("non sembra un controller Omada")
+        self.cid = r["omadacId"]
+        return {"version": clean(str(r.get("controllerVer") or ""), 40)}
+
+    def login(self):
+        r = self._send("POST", "/openapi/authorize/token?grant_type=client_credentials", {"omadacId": self.cid, "client_id": self.client, "client_secret": self.secret})
+        t = (r.get("result") or {}).get("accessToken") if r.get("errorCode") == 0 else None
+        if not t or not re.fullmatch(r"[\x21-\x7e]{8,4000}", str(t)): raise Refused("Client ID o Client Secret non accettati")
+        self.token = str(t)
+
+    def call(self, method, path, body=None):
+        for again in (True, False):
+            if not self.token: self.login()
+            r = self._send(method, path, body, {"Authorization": f"AccessToken={self.token}"})
+            code = r.get("errorCode")
+            if code == 0: return r.get("result")
+            if code in STALE:
+                self.token = ""
+                if again: continue
+                raise Refused("il controller non accetta la chiave")
+            raise OmadaError(f"Omada: {clean(str(r.get('msg') or ''), 160) or 'errore'} ({code})", code)
+
+    def rows(self, method, path, body=None):
+        out = []
+        for page in range(1, PAGES + 1):
+            q = {"page": page, "pageSize": 200}
+            r = self.call(method, path + ("?" + urlencode(q) if body is None else ""), None if body is None else {**q, **body})
+            got = r.get("data") if isinstance(r, dict) else None
+            if not isinstance(got, list): raise OmadaError("risposta non valida")
+            out += [x for x in got if isinstance(x, dict)]
+            if len(got) < 200 or len(out) >= (r.get("totalRows") or 0): break
+        return out
+
+    def base(self, v=1): return f"/openapi/v{v}/{self.cid}/sites/{self.site}"
+    def sites(self): return [(str(s.get("siteId")), clean(str(s.get("name") or ""), 60)) for s in self.rows("GET", f"/openapi/v1/{self.cid}/sites") if re.fullmatch(r"[0-9a-zA-Z]{4,64}", str(s.get("siteId") or ""))]
+
+    def devices(self):
+        return [{"mac": mac(d.get("mac")), "name": clean(str(d.get("name") or d.get("model") or "Senza nome"), 60), "model": clean(str(d.get("model") or ""), 60), "type": TYPES.get(str(d.get("type") or "").lower(), "other"), "state": state(d), "clients": number(d.get("clientNum"), 0, 100000)}
+                for d in self.rows("GET", self.base() + "/devices") if mac(d.get("mac"))]
+
+    def clients(self):
+        """{mac: dove si trova}. Le versioni nuove hanno un elenco, le vecchie un altro."""
+        r = None
+        if not self.old:
+            try: r = self.rows("POST", self.base(2) + "/clients", {"scope": 1, "filters": {}})
+            except Refused: raise
+            except OmadaError as e:
+                if e.code is None: raise
+        if r is None:
+            r = self.rows("GET", self.base() + "/clients")
+            self.old = True
+        out = {}
+        for c in r:
+            m = mac(c.get("mac"))
+            if not m or c.get("active") is False: continue
+            if c.get("wireless"): out[m] = {"wifi": True, "ssid": clean(str(c.get("ssid") or ""), 40), "at": clean(str(c.get("apName") or ""), 60), "node": mac(c.get("apMac")), "rssi": number(c.get("rssi"), -120, -1), "band": BANDS.get(c.get("radioId"), "") if isinstance(c.get("radioId"), int) else "", "channel": number(c.get("channel"), 1, 300)}
+            else: out[m] = {"wifi": False, "at": clean(str(c.get("switchName") or c.get("gatewayName") or ""), 60), "node": mac(c.get("switchMac") or c.get("gatewayMac")), "port": number(c.get("port"), 1, 1000)}
+        return out
+
+    def radios(self, m):
+        """[{band, channel, busy}] di un access point."""
+        r = self.call("GET", f"{self.base()}/aps/{m.upper().replace(':', '-')}/radios")
+        out = []
+        for k, band in RADIOS.items():
+            x = r.get(k) if isinstance(r, dict) else None
+            if isinstance(x, dict) and str(x.get("actualChannel") or ""): out.append({"band": band, "channel": clean(str(x["actualChannel"]), 20).split("/")[0].strip(), "busy": number(x.get("busyUtil"), 0, 100)})
+        return out
+
+
+class Omada(threading.Thread):
+    def __init__(self, box, store, stop, tell):
+        super().__init__(daemon=True, name="omada")
+        self.box, self.store, self.stop, self.tell = box, store, stop, tell
+        self.devices, self.where, self.air, self.bad = [], {}, {}, {}
+        self.error, self.partial, self.at, self.refused, self.turn = None, None, None, False, 0
+
+    def step(self, now=None):
+        now = now or time.time()
+        try: found = self.box.devices()
+        except OmadaError as e:  # il controller spento non dice nulla sugli access point: continuano a lavorare da soli
+            if str(e) != self.error: log.warning("omada: %s", e)
+            self.error, self.refused, self.where = str(e), isinstance(e, Refused), {}
+            self.devices, self.bad = [{**d, "state": "unknown"} for d in self.devices], {}
+            return
+        self.error, self.refused, self.partial, self.at, self.devices = None, False, None, now, found
+        try: self.where = self.box.clients()
+        except OmadaError as e: self.where, self.partial = {}, f"Non leggo chi è collegato: {e}"
+        if self.turn % 5 == 0:
+            air = {}
+            for d in found:
+                if d["type"] != "ap" or d["state"] != "ok" or self.stop.is_set(): continue
+                try: air[d["mac"]] = self.box.radios(d["mac"])
+                except OmadaError as e: log.debug("canali di %s: %s", d["mac"], e)
+            self.air = air
+        self.turn += 1
+        self.judge(now)
+
+    def judge(self, now):
+        """Avvisa quando un apparecchio manca da tre letture e quando torna. Piu' apparecchi insieme fanno un avviso solo."""
+        down, seen = self.store.meta("omada_down") or {}, {d["mac"]: d for d in self.devices}
+        gone, back = [], []
+        for m, d in seen.items():
+            if d["state"] == "bad" and m not in down:
+                first, n = self.bad.get(m, (now, 0))
+                self.bad[m] = (first, n + 1)
+                if n + 1 >= BADLY: down[m] = first; gone.append(d)
+            elif d["state"] == "ok":
+                self.bad.pop(m, None)
+                if m in down: back.append((d, down.pop(m)))
+        self.bad = {m: x for m, x in self.bad.items() if m in seen and m not in down}
+        self.store.set_meta("omada_down", {m: t for m, t in down.items() if m in seen})
+        if gone: self.tell(gone, None)
+        for d, since in back: self.tell([d], since)
+
+    def run(self):
+        while not self.stop.is_set():
+            try: self.step()
+            except Exception: log.exception("omada")
+            self.stop.wait(REFUSED if self.refused else EVERY)
+
+    def spot(self, m):
+        """Dove si trova un dispositivo, oppure None."""
+        w = self.where.get(m)
+        if not w: return None
+        busy = next((r["busy"] for r in self.air.get(w["node"], []) if w.get("channel") and r["channel"] == str(w["channel"])), None)
+        return {**w, "weak": bool(w.get("rssi") and w["rssi"] < WEAK), "busy": busy if busy is not None and busy >= BUSY else None}
+
+    def view(self, name=lambda m: m):
+        down = self.store.meta("omada_down") or {}
+        weak = sorted(((m, w) for m, w in self.where.items() if w.get("rssi") and w["rssi"] < WEAK), key=lambda x: x[1]["rssi"])
+        return {"error": self.error, "partial": self.partial, "at": self.at, "devices": [{**d, "since": down.get(d["mac"]), "air": self.air.get(d["mac"], []) if d["state"] == "ok" else []} for d in self.devices],
+                "weak": [{"mac": m, "name": name(m), "at": w["at"], "rssi": w["rssi"]} for m, w in weak[:20]], "wifi": sum(w["wifi"] for w in self.where.values()), "wired": sum(not w["wifi"] for w in self.where.values()), "crowded": BUSY}

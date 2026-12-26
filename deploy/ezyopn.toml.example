@@ -87,6 +87,15 @@ enabled = false
 host = ""                      # indirizzo IP del FRITZ!Box nella rete di casa
 user = ""
 
+[omada]                        # Wi-Fi e switch TP-Link Omada: attiva con "ezyopn --enable-omada"
+enabled = false
+host = ""                      # indirizzo IP del controller nella rete di casa
+port = 8043
+fingerprint = ""
+controller = ""
+client = ""
+site = ""
+
 [nuclei]                       # controllo dei dispositivi: attiva con "ezyopn --enable-nuclei"
 enabled = false
 

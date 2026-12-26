@@ -39,6 +39,7 @@ Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsen
 - **Segnali di ntopng:** con il plugin facoltativo, avvisa di malware noti, dati nascosti nel DNS, siti dai nomi casuali, e propone di bloccare il sito o l'indirizzo. I segnali incerti, che in una casa sono quasi sempre falsi allarmi, restano nello storico e avvisano solo se il dispositivo ne ha dato anche uno serio.
 - **Allarmi:** dispositivi nuovi, una telecamera che invia molto più del solito, posti mai visti, orari insoliti, contatti a intervalli regolari, collegamenti aperti per ore, DNS esterni, porte aperte, limite dati, interruzioni ([schermata](docs/allarmi.png)).
 - **Linea Internet:** ritardo, perdite, storico delle interruzioni e prova di velocità ([schermata](docs/linea.png)).
+- **Wi-Fi e switch Omada:** dove si trova ogni dispositivo, con che segnale, e un avviso se un access point o uno switch non è raggiungibile.
 - **Telefono:** se hai un FRITZ!Box, dice se ogni numero è operativo e avvisa quando cade e quando torna.
 - **Sicurezza:** porte aperte da Internet, dispositivi esposti, aggiornamenti di OPNsense ([schermata](docs/sicurezza.png)).
 
@@ -70,7 +71,7 @@ Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsen
 
 Appena installato legge soltanto. Tutto ciò che modifica la rete si attiva a parte. Usa l'API ufficiale e la libreria standard di Python, senza altre dipendenze.
 
-> In uso su un sistema vero con OPNsense 26.7: installazione, app, pausa, regole, traffico, linea, filtri DNS, siti visitati, blocco dei paesi, elenchi di indirizzi pericolosi, Suricata, plugin ntopng, Fingerbank, notifiche, Ettore, Tailscale e collegamento con Claude. Provati per ora solo con un OPNsense simulato: IP fissi, aggiornamento di OPNsense, ricerca sicura, accesso d'emergenza, linea fluida e lenta, orologio di casa, DNS cifrato, scansione della rete, elenchi con indirizzi e nelle regole, gruppi, modalità, quarantena, VPN per dispositivo, VirusTotal, plugin VPN (il tunnel è provato con gluetun vero, le regole solo simulate), CrowdSec, linea telefonica dal FRITZ!Box, controllo dei dispositivi con Nuclei, indagini con Claude, copia di sicurezza, Home Assistant e tunnel Cloudflare. Se qualcosa non va, apri una segnalazione.
+> In uso su un sistema vero con OPNsense 26.7: installazione, app, pausa, regole, traffico, linea, filtri DNS, siti visitati, blocco dei paesi, elenchi di indirizzi pericolosi, Suricata, plugin ntopng, Fingerbank, notifiche, Ettore, Tailscale e collegamento con Claude. Provati per ora solo con un OPNsense simulato: Omada, IP fissi, aggiornamento di OPNsense, ricerca sicura, accesso d'emergenza, linea fluida e lenta, orologio di casa, DNS cifrato, scansione della rete, elenchi con indirizzi e nelle regole, gruppi, modalità, quarantena, VPN per dispositivo, VirusTotal, plugin VPN (il tunnel è provato con gluetun vero, le regole solo simulate), CrowdSec, linea telefonica dal FRITZ!Box, controllo dei dispositivi con Nuclei, indagini con Claude, copia di sicurezza, Home Assistant e tunnel Cloudflare. Se qualcosa non va, apri una segnalazione.
 
 EzyOpn è un progetto indipendente, non affiliato a OPNsense o Deciso.
 
@@ -276,6 +277,22 @@ Nel FRITZ!Box consenti prima l'accesso alle applicazioni (Rete domestica, Rete, 
 - **Dati:** il numero intero si vede solo nell'app. Ad avvisi, SIEM, Ettore e Claude vanno le ultime quattro cifre. La password resta nel container e non viaggia in chiaro; le risposte del box, nella rete di casa, non sono cifrate.
 
 Per toglierlo: `--disable-phone`.
+
+### Wi-Fi e switch Omada
+
+```bash
+pct exec 105 -- /usr/local/sbin/ezyopn --enable-omada
+```
+
+Per chi ha access point o switch TP-Link Omada con un controller in casa, software oppure hardware. EzyOpn legge ogni minuto, senza passare dal cloud di TP-Link, a quale access point o switch è collegato ogni dispositivo, segnale, canali occupati e stato degli apparecchi. Legge soltanto.
+
+Nel controller apri Settings, Platform Integration, Open API e crea un'app in modo «Client» con ruolo **Viewer**, limitata al sito di casa. La procedura chiede indirizzo, Client ID e Client Secret, e ti fa confrontare l'impronta del certificato.
+
+- **Avvisi:** dopo tre letture negative di fila, e quando l'apparecchio torna. Segnale debole e canali affollati si vedono nella pagina, senza avvisi.
+- **Se il controller è spento** lo stato è sconosciuto, non «guasto»: gli access point continuano a lavorare da soli.
+- **Dati:** il Client Secret resta nel container. Nomi degli access point e segnale possono arrivare a Ettore e a Claude, se li hai collegati.
+
+Per toglierlo: `--disable-omada`.
 
 ### Controllo dei dispositivi
 

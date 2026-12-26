@@ -145,7 +145,7 @@ const pages = {
         e.preventDefault();
         try { await api("/api/device", { mac: d.mac, name: input.value }); input.blur(); show(); } catch (x) { fail(x, say); }
       } }, el("label", { for: "nm" }, "Nome"), input, el("button", { class: "main" }, "Salva nome"), say),
-      fx ? fixedCard(d, fx) : null, noteCard(d), !d.online ? wakeCard(d) : null,
+      spotCard(d), fx ? fixedCard(d, fx) : null, noteCard(d), !d.online ? wakeCard(d) : null,
       el("div", { class: "card list" }, info("Indirizzo", d.mac, d.ip || "n.d."), info("Rete", "", d.interface || "n.d."), info("Produttore", "", d.random_mac ? "MAC casuale" : d.vendor || "Sconosciuto"), d.guess ? info(d.guess_score > 75 ? "Quasi certamente è" : d.guess_score > 50 ? "Probabilmente è" : "Forse è", [d.guess_kind !== d.guess && d.guess_kind, d.guess_from === "mac" ? "dedotto solo dal produttore" : "da come si presenta in rete"].filter(Boolean).join(", "), d.guess) : null, info("Prima volta", "", when(d.first_seen))),
       t ? el("h2", {}, `Traffico, 24 ore: ${size(t.down)} scaricati, ${size(t.up)} inviati`) : null,
       t?.top.length ? el("div", { class: "card list" }, ...t.top.map(x => info(site(x), x.name && x.dst, size(x.down + x.up)))) : null,
@@ -344,7 +344,7 @@ async function show(jump) {
     nav.hidden = false;
     if (!caps) await getCaps().catch(() => {});
     if (mine !== run) return;
-    for (const k of ["apps", "line", "phone"]) nav.querySelector(`[href="#${k}"]`).hidden = !caps?.[k];
+    for (const k of ["apps", "line", "phone", "omada"]) nav.querySelector(`[href="#${k}"]`).hidden = !caps?.[k];
     for (const a of nav.querySelectorAll("a")) a.hash === "#" + (UNDER[page] || page) ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
     if (jump || first) nav.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
     if (jump) scrollTo(0, 0);

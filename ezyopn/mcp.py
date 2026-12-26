@@ -36,6 +36,7 @@ class Server:
             "leggi_sicurezza": (lambda a: self.svc.watch.security(), "Controllo di sicurezza: porte aperte, aggiornamenti, quarantena, filtri", obj()),
             "leggi_protezione": (self.protection, "Protezione: cosa è acceso e gli ultimi eventi, come indirizzi pericolosi, scansioni e avvisi di Suricata", obj()),
             "leggi_linea": (lambda a: self.svc.line.view() if self.svc.line else "Misura della linea spenta", "Ritardo, perdite e interruzioni della linea Internet", obj()),
+            "leggi_omada": (self.omada, "Access point e switch Omada: se sono collegati, quanti dispositivi hanno, canali occupati e dispositivi con segnale debole", obj()),
             "leggi_telefono": (self.phone, "Linea telefonica: se ogni numero è operativo, e le ultime interruzioni. Dei numeri mostra solo le ultime cifre", obj()),
             "leggi_proposte": (self.proposals, "Proposte già fatte e il loro esito", obj()),
             "proponi_pausa": (self.pause, "Propone di togliere Internet a un dispositivo per un certo tempo, oppure di bloccarlo o liberarlo", obj(["dispositivo", "azione", "motivo"], dispositivo=I("id da leggi_dispositivi"),
@@ -135,7 +136,17 @@ class Server:
     def device(self, a):
         mac = self._mac(a["dispositivo"])
         t = self.svc.traffic.day(mac) if self.svc.traffic else {"top": []}
-        return {"bloccati_24h": self.svc.device({"mac": mac})["destinations"], "traffico_24h": [{"verso": x["name"] or x["dst"] or "altre", "MB_scaricati": round(x["down"] / 1e6, 1), "MB_inviati": round(x["up"] / 1e6, 1)} for x in t["top"]]}
+        return {"dove": self._spot(mac), "bloccati_24h": self.svc.device({"mac": mac})["destinations"], "traffico_24h": [{"verso": x["name"] or x["dst"] or "altre", "MB_scaricati": round(x["down"] / 1e6, 1), "MB_inviati": round(x["up"] / 1e6, 1)} for x in t["top"]]}
+
+    def _spot(self, mac):
+        w = self.svc.omada and self.svc.omada.spot(mac)
+        return w and ({"wifi": w["ssid"], "access_point": w["at"], "segnale_dBm": w["rssi"], "banda": w["band"], "canale_occupato_percento": w["busy"]} if w["wifi"] else {"via_cavo": w["at"], "porta": w["port"]}) or None
+
+    def omada(self, a):
+        if not self.svc.omada: return "Omada non collegato a EzyOpn"
+        v = self.svc.omada_page(None)
+        return {"errore": v["error"] or v["partial"], "letto": self._when(v["at"]), "apparecchi": [{"nome": d["name"], "tipo": d["type"], "modello": d["model"], "stato": {"ok": "collegato", "bad": "non raggiungibile", "busy": "si aggiorna o si riavvia"}.get(d["state"], "sconosciuto"), "dispositivi": d["clients"], "canali": d["air"]} for d in v["devices"]],
+                "segnale_debole": [{"dispositivo": x["name"], "access_point": x["at"], "dBm": x["rssi"]} for x in v["weak"]]}
 
     def phone(self, a):
         if not self.svc.phone: return "Linea telefonica non collegata a EzyOpn"
