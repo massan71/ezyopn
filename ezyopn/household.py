@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from .inventory import clean
 from .rules import TIME, RuleError, in_window
 
-KINDS = ("new_device", "blocks", "upload", "line", "firewall", "brief", "proposal", "threat", "strange", "offline", "plan", "port", "site", "vpn", "health")
+KINDS = ("new_device", "blocks", "upload", "line", "firewall", "brief", "proposal", "threat", "strange", "offline", "plan", "port", "site", "vpn", "health", "phone")
 # gli stessi codici accettati da OPNsense
 COUNTRIES = (
     "AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD "

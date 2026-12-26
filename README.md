@@ -39,6 +39,7 @@ Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsen
 - **Segnali di ntopng:** con il plugin facoltativo, avvisa di malware noti, dati nascosti nel DNS, siti dai nomi casuali, e propone di bloccare il sito o l'indirizzo. I segnali incerti, che in una casa sono quasi sempre falsi allarmi, restano nello storico e avvisano solo se il dispositivo ne ha dato anche uno serio.
 - **Allarmi:** dispositivi nuovi, una telecamera che invia molto più del solito, posti mai visti, orari insoliti, contatti a intervalli regolari, collegamenti aperti per ore, DNS esterni, porte aperte, limite dati, interruzioni ([schermata](docs/allarmi.png)).
 - **Linea Internet:** ritardo, perdite, storico delle interruzioni e prova di velocità ([schermata](docs/linea.png)).
+- **Telefono:** se hai un FRITZ!Box, dice se ogni numero è operativo e avvisa quando cade e quando torna.
 - **Sicurezza:** porte aperte da Internet, dispositivi esposti, aggiornamenti di OPNsense ([schermata](docs/sicurezza.png)).
 
 **Governare**
@@ -68,7 +69,7 @@ Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsen
 
 Appena installato legge soltanto. Tutto ciò che modifica la rete si attiva a parte. Usa l'API ufficiale e la libreria standard di Python, senza altre dipendenze.
 
-> In uso su un sistema vero con OPNsense 26.7: installazione, app, pausa, regole, traffico, linea, filtri DNS, siti visitati, blocco dei paesi, elenchi di indirizzi pericolosi, Suricata, plugin ntopng, Fingerbank, notifiche, Ettore, Tailscale e collegamento con Claude. Provati per ora solo con un OPNsense simulato: ricerca sicura, accesso d'emergenza, linea fluida e lenta, orologio di casa, DNS cifrato, scansione della rete, elenchi con indirizzi e nelle regole, gruppi, modalità, quarantena, VPN per dispositivo, VirusTotal, plugin VPN (il tunnel è provato con gluetun vero, le regole solo simulate), CrowdSec, controllo dei dispositivi con Nuclei, indagini con Claude, copia di sicurezza, Home Assistant e tunnel Cloudflare. Se qualcosa non va, apri una segnalazione.
+> In uso su un sistema vero con OPNsense 26.7: installazione, app, pausa, regole, traffico, linea, filtri DNS, siti visitati, blocco dei paesi, elenchi di indirizzi pericolosi, Suricata, plugin ntopng, Fingerbank, notifiche, Ettore, Tailscale e collegamento con Claude. Provati per ora solo con un OPNsense simulato: ricerca sicura, accesso d'emergenza, linea fluida e lenta, orologio di casa, DNS cifrato, scansione della rete, elenchi con indirizzi e nelle regole, gruppi, modalità, quarantena, VPN per dispositivo, VirusTotal, plugin VPN (il tunnel è provato con gluetun vero, le regole solo simulate), CrowdSec, linea telefonica dal FRITZ!Box, controllo dei dispositivi con Nuclei, indagini con Claude, copia di sicurezza, Home Assistant e tunnel Cloudflare. Se qualcosa non va, apri una segnalazione.
 
 EzyOpn è un progetto indipendente, non affiliato a OPNsense o Deciso.
 
@@ -253,6 +254,23 @@ pct exec 105 -- /usr/local/sbin/ezyopn --enable-fingerbank
 [Fingerbank](https://www.fingerbank.org) dice che tipo di apparecchio è ogni dispositivo. Serve una chiave gratuita, una sola per tutta la casa. EzyOpn ascolta gli annunci DHCP con un servizio a parte, che non risponde mai a nessuno, e invia solo l'impronta DHCP e le prime tre coppie del MAC. Mai nomi, indirizzi o MAC completi. Le impronte sconosciute entrano nell'archivio di Fingerbank.
 
 Vede solo la rete in cui si trova il container. All'inizio conosce solo il produttore; diventa preciso quando un dispositivo si ricollega. I nomi che hai scelto non cambiano. Per spegnerlo e cancellare tutto: `--disable-fingerbank`.
+
+### Linea telefonica
+
+```bash
+pct exec 105 -- /usr/local/sbin/ezyopn --enable-phone
+```
+
+Chiede ogni minuto a un FRITZ!Box della rete di casa, con TR-064, se i numeri VoIP sono registrati presso l'operatore. Avvisa dopo tre letture negative di fila e quando il numero torna. Legge soltanto.
+
+Nel FRITZ!Box consenti prima l'accesso alle applicazioni (Rete domestica, Rete, Impostazioni di rete) e crea un utente solo per EzyOpn, senza accesso da Internet, con il permesso per la telefonia. Riserva al box un indirizzo che non cambia.
+
+- **Cosa significa «operativo»:** il numero è registrato. Non prova che ogni chiamata riesca. Per linee analogiche e ISDN lo stato non è disponibile.
+- **Se manca Internet** cade anche il telefono: arriva solo l'avviso della linea. Se il FRITZ!Box non risponde, lo stato è sconosciuto, non «guasto».
+- **Con il plugin VPN** metti il FRITZ!Box in «Mai dalla VPN»: molti operatori registrano il telefono solo dalla linea di casa.
+- **Dati:** il numero intero si vede solo nell'app. Ad avvisi, SIEM, Ettore e Claude vanno le ultime quattro cifre. La password resta nel container e non viaggia in chiaro; le risposte del box, nella rete di casa, non sono cifrate.
+
+Per toglierlo: `--disable-phone`.
 
 ### Controllo dei dispositivi
 

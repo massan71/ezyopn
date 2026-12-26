@@ -112,6 +112,8 @@ class Watch(threading.Thread):
         if new: out.append(("Un dispositivo nuovo: " if len(new) == 1 else f"{len(new)} dispositivi nuovi: ") + ", ".join(w.name(d["mac"]) for d in new[:4] if d["mac"] in w.devices))
         cuts = s.rows("SELECT * FROM outages WHERE start>? OR stop>? OR stop IS NULL", (now - 86400,) * 2)
         if cuts: out.append(f"Internet è mancato {len(cuts)} volt{'a' if len(cuts) == 1 else 'e'}, in tutto {sum((c['stop'] or now) - c['start'] for c in cuts) / 60:.0f} minuti")
+        calls = s.rows("SELECT * FROM phone WHERE start>? OR stop>? OR stop IS NULL", (now - 86400,) * 2) if self.svc.phone else []
+        if calls: out.append(f"Il telefono non è stato operativo {len(calls)} volt{'a' if len(calls) == 1 else 'e'}")
         if a := s.one("SELECT COUNT(*) n FROM alarms WHERE handled=0")["n"]: out.append(f"{a} allarm{'e' if a == 1 else 'i'} da vedere")
         if c := cleanup(s, w): out.append(f"{len(c)} regol{'a' if len(c) == 1 else 'e'} da rivedere")
         return out

@@ -1,7 +1,7 @@
-import argparse, getpass, hashlib, json, logging, os, queue, signal, socket, ssl, sys, threading, time, tomllib
+import argparse, base64, getpass, hashlib, json, logging, os, queue, signal, socket, ssl, sys, threading, time, tomllib
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from . import address, api, apps, auth, backup, census, cipher, clock, console, control, detective, dns, ettore, events, filterlog, fingerbank, habits, health, household, inventory, line, lookout, mcp, notify, nuclei, protect, reputation, rules, shaper, sites, speed, stats, tail, traffic, tunnel, update, watch
+from . import address, api, apps, auth, backup, census, cipher, clock, console, control, detective, dns, ettore, events, filterlog, fingerbank, habits, health, household, inventory, line, lookout, mcp, notify, nuclei, phone, protect, reputation, rules, shaper, sites, speed, stats, tail, traffic, tunnel, update, watch
 from .opnsense import Opnsense, OpnError
 from .siem import Sender
 from .store import Store
@@ -40,6 +40,8 @@ class Service:
         self.notify = notify.Notifier(cfg.get("notify", {}) if cfg.get("notify", {}).get("enabled") else {}, os.environ.get("EZYOPN_NTFY_TOKEN", ""), self.stop, lambda: self.house.settings()["notify"], lambda u: self.address.follow(u))
         x = cfg.get("line", {})
         self.line = line.Line(x, self.store, self.stop, self.line_changed) if x.get("enabled", True) else None
+        x = cfg.get("phone", {})
+        self.phone = phone.Phone(phone.Fritz(phone.address(x["host"]), x["user"], base64.b64decode(secret("EZYOPN_PHONE_PASSWORD")).decode().rstrip("\n")), self.store, self.stop, self.phone_changed, lambda: bool(self.line and self.line.down)) if x.get("enabled") else None
         self.traffic = traffic.Traffic(self) if cfg.get("traffic", {}).get("enabled", True) else None
         self.updates = update.Updates()
         self.protect, self.habits = protect.Protect(self), habits.Habits(self)
@@ -61,7 +63,7 @@ class Service:
         reads = {"/api/status": lambda q: self.status(), "/api/home": self.home, "/api/devices": self.devices,
                  "/api/device": self.device, "/api/alarms": self.alarms}
         writes = {"/api/alarm": self.handle_alarm, "/api/device": self.rename, "/api/rule/preview": self.preview, "/api/ask": self.ask}
-        reads |= {"/api/caps": self.caps, "/api/rules": self.rules_page, "/api/people": self.people, "/api/settings": self.settings, "/api/filters": lambda q: self.filters.view() if self.filters else self.need(),
+        reads |= {"/api/caps": self.caps, "/api/phone": self.phone_page, "/api/rules": self.rules_page, "/api/people": self.people, "/api/settings": self.settings, "/api/filters": lambda q: self.filters.view() if self.filters else self.need(),
                   "/api/traffic": lambda q: self.traffic.day(q.get("mac")) if self.traffic else None, "/api/line": lambda q: {**(self.line.view() if self.line else {"off": True}), "test": self.speed.view(self.metered())},
                   "/api/security": lambda q: self.watch.security(), "/api/vpn": self.vpn, "/api/vpn/providers": lambda q: self.module().providers(q), "/api/vpn/places": lambda q: self.module().places(q), "/api/health": lambda q: self.health.view(), "/api/address": lambda q: self.address.view(), "/api/census": lambda q: self.census.view(), "/api/cipher": lambda q: self.need() and self.cipher.view(), "/api/fluid": lambda q: self.need() and self.fluid.view(), "/api/clock": lambda q: self.clock.view(), "/api/backup": lambda q: self.backup.view(), "/api/backup/file": self.backup.read, "/api/inquiry": lambda q: self.detective and self.detective.get(q), "/api/brain": lambda q: self.claude_ai.view() if self.claude_ai else {"off": True}, "/api/tailscale": lambda q: self.need() and self.tail.view(), "/api/countries": self.countries, "/api/habits": lambda q: self.habits.view(), "/api/sites": self.sites.view, "/api/watch": lambda q: self.need() and self.lookout.view(), "/api/scan": lambda q: self.scanner().view(q), "/api/apps": lambda q: self.ntopng().view(q), "/api/stats/dns": lambda q: self.stats.dns(), "/api/stats/blocks": self.stats.blocks, "/api/protection": lambda q: self.need() and self.protect.view(), "/api/update": lambda q: self.updates.view(q.get("now") == "1"), "/api/proposals": self.proposals}
         guard = {"/api/hold": lambda b: self.need().hold(str(b["mac"]), b["mode"], int(b["minutes"]) if b.get("minutes") else None),
@@ -147,7 +149,7 @@ class Service:
         d = self.store.one("SELECT * FROM devices WHERE mac=?", (mac,)) if mac else None
         who = d and (d["custom_name"] or d["name"] or d["vendor"] or d["ip"])
         if self.siem_on and kind != "new_device": self.store.push([events.alarm(kind, f"{who}: {text}" if who else text, d and {**d, "name": who}, self.name)])
-        if kind != "line": self.notify.push(kind, {"new_device": "Nuovo dispositivo", "blocks": "Attività insolita", "upload": "Attività insolita", "firewall": "Firewall", "threat": "Protezione", "strange": "Attività insolita", "offline": "Dispositivo", "plan": "Limite dati", "port": "Attenzione al firewall", "vpn": "VPN", "health": "Stato di EzyOpn"}.get(kind, "EzyOpn"),
+        if kind != "line": self.notify.push(kind, {"new_device": "Nuovo dispositivo", "blocks": "Attività insolita", "upload": "Attività insolita", "firewall": "Firewall", "threat": "Protezione", "strange": "Attività insolita", "offline": "Dispositivo", "plan": "Limite dati", "port": "Attenzione al firewall", "vpn": "VPN", "phone": "Telefono non operativo", "health": "Stato di EzyOpn"}.get(kind, "EzyOpn"),
                                             text if kind == "new_device" or not who else f"{who}. {text}", page or "alarms")
 
     def line_changed(self, down, start, stop):
@@ -157,11 +159,29 @@ class Service:
         self.alarm("line", None, text)
         self.notify.push("line", "Internet è tornato", text, "line")
 
+    def phone_changed(self, number, start, stop):
+        """Fuori dall'app, SIEM compreso, vanno solo le ultime quattro cifre."""
+        t = lambda x: datetime.fromtimestamp(x, self.tz).strftime("%H:%M")
+        n = phone.masked(number)
+        gone = f"Il numero {n} non è operativo dalle {t(start)}"
+        if not stop: return self.alarm("phone", None, gone, "phone")
+        text = f"Il numero {n} non è stato operativo dalle {t(start)} alle {t(stop)}, {max(1, round((stop - start) / 60))} min"
+        self.store.write("UPDATE alarms SET message=? WHERE kind='phone' AND message=? AND ts>=?", (text, gone, start))
+        if self.siem_on: self.store.push([events.alarm("phone_up", text, None, self.name)])
+        self.notify.push("phone", "Il telefono funziona di nuovo", text, "phone")
+
+    def phone_page(self, q):
+        if not self.phone: return {"none": True}
+        d = self.store.one("SELECT mac FROM devices WHERE ip=? ORDER BY online DESC, last_seen DESC", (self.cfg["phone"]["host"],))
+        v = {**household.VPN, **self.house.settings()["vpn"]}
+        through = bool(d and (v["on"] or v["gateway"] != tunnel.NAME) and v["gateway"] and d["mac"] not in v["free"] and (v["all"] or d["mac"] in v["macs"]))
+        return {**self.phone.view(), "vpn": through, "mac": d and d["mac"]}
+
     def caps(self, q):
         c = self.control
         return {"control": bool(c), "control_error": c.error if c and not c.ready else None, "ai": self.ettore.model if self.ettore else None,
                 "ai_cloud": bool(self.ettore and self.ettore.cloud), "ai_auto": bool(self.ettore and self.ettore.auto), "detective": self.detective.view() if self.detective else None, "nets": c.nets() if c and c.ready else {},
-                "proposals": self.store.one("SELECT COUNT(*) n FROM proposals WHERE state='in attesa' AND ts>?", (time.time() - 86400,))["n"], "update": self.updates.available(), "traffic": bool(self.traffic), "line": bool(self.line),
+                "proposals": self.store.one("SELECT COUNT(*) n FROM proposals WHERE state='in attesa' AND ts>?", (time.time() - 86400,))["n"], "update": self.updates.available(), "traffic": bool(self.traffic), "line": bool(self.line), "phone": bool(self.phone),
                 "notify": bool(self.notify.sinks), "nuclei": bool(self.nuclei), "virustotal": bool(self.rep), "apps": bool(self.apps), "console": bool(self.console), "ha": bool(self.cfg.get("ha", {}).get("enabled")), "mcp": bool(self.cfg.get("mcp", {}).get("enabled"))}
 
     def investigate(self, b):
@@ -403,7 +423,7 @@ class Service:
         by = {r["hour"]: r["n"] for r in self.store.rows("SELECT hour, SUM(n) n FROM blocks WHERE hour>? GROUP BY hour", (now - 24,))}
         n = self.store.one("SELECT COUNT(*) total, COALESCE(SUM(online),0) online FROM devices")
         return {"status": self.status(), "devices": n, "brief": self.store.one("SELECT * FROM briefs WHERE ts>? AND facts<>'' ORDER BY day DESC LIMIT 1", (time.time() - 86400,)),
-                "traffic": self.traffic.day() if self.traffic else None, "line": self.line.view() if self.line else None, "speed": self.speed.view(self.metered()), "vpn": self.tunnel.brief() if self.tunnel else None,
+                "traffic": self.traffic.day() if self.traffic else None, "line": self.line.view() if self.line else None, "phone": self.phone.brief() if self.phone else None, "speed": self.speed.view(self.metered()), "vpn": self.tunnel.brief() if self.tunnel else None,
                 "alarms": self.store.one("SELECT COUNT(*) n FROM alarms WHERE handled=0")["n"], "broken": [p["name"] for p in self.health.check() if p["state"] == "bad" and p["key"] != "firewall"],
                 "hours": [{"t": h * 3600, "n": by.get(h, 0)} for h in range(now - 23, now + 1)]}
 
@@ -562,7 +582,7 @@ class Service:
         for t in work: t.start()
         if self.sender: self.sender.start()
         if self.control: threading.Thread(target=self.control.loop, args=(self.stop,), daemon=True).start()
-        for t in (self.traffic, self.line, self.watch, self.filters, self.notify, self.protect, self.sites if self.control else None, self.lookout if self.control else None, self.tail if self.control else None, self.finger, self.apps, self.tunnel, self.backup, self.health, self.address, self.rep, self.census, self.cipher if self.control else None):
+        for t in (self.traffic, self.line, self.phone, self.watch, self.filters, self.notify, self.protect, self.sites if self.control else None, self.lookout if self.control else None, self.tail if self.control else None, self.finger, self.apps, self.tunnel, self.backup, self.health, self.address, self.rep, self.census, self.cipher if self.control else None):
             if t:
                 t.start()
                 if isinstance(t, threading.Thread): self.parts[t.name] = t
@@ -587,6 +607,7 @@ def main():
              "enable_ai": "collega Ettore a Ollama", "enable_claude": "collega Claude, per le indagini sugli avvisi", "disable_claude": "scollega Claude e toglie la sua chiave", "enable_virustotal": "verifica indirizzi e siti sospetti su VirusTotal", "disable_virustotal": "scollega VirusTotal e toglie la sua chiave", "enable_cloudflare": "accesso da fuori casa con Cloudflare",
              "enable_notify": "notifiche sul telefono", "enable_ha": "interruttori per Home Assistant e Alexa", "enable_mcp": "gestione da Claude, con la tua approvazione",
              "enable_fingerbank": "riconosce il tipo dei dispositivi con Fingerbank", "disable_fingerbank": "spegne il riconoscimento e cancella i risultati",
+             "enable_phone": "stato della linea telefonica, da un FRITZ!Box", "disable_phone": "scollega il FRITZ!Box e toglie la sua password",
              "enable_nuclei": "controllo dei dispositivi con Nuclei", "disable_nuclei": "toglie Nuclei",
              "enable_gluetun": "collega il plugin della VPN (lo fa il suo script di installazione)", "disable_gluetun": "scollega il plugin della VPN e libera la sua scheda in OPNsense",
              "enable_console": "console SSH di OPNsense nell'app, solo dalla rete di casa", "disable_console": "toglie la console",

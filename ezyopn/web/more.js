@@ -287,6 +287,8 @@ function lineLamp(h) {
 }
 const vpnLamp = v => lamp("#vpn", "vpn", !v.on ? "off" : v.up ? "ok" : v.busy ? "wait" : "bad", "VPN", !v.on ? "Spenta" : v.up ? "Accesa" : v.busy ? "Si collega…" : "Non risponde",
   !v.on ? ["Tutti escono dalla linea normale"] : [v.up && v.country ? land(v.country) : null, v.up ? v.ip : null, v.all ? (v.free ? "Tutti tranne " + v.free : "Tutta la casa") : v.n === 1 ? "1 dispositivo" : v.n + " dispositivi", v.up ? null : "Chi la usa è senza Internet"]);
+const phoneLamp = p => lamp("#phone", "phone", p.state, "Telefono", p.error ? "Non verificabile" : { ok: "Operativo", bad: p.lost === p.total ? "Non operativo" : "Operativo in parte", wait: "In attesa", off: p.total ? "Disattivato" : "Nessun numero" }[p.state],
+  [p.error ? "Il FRITZ!Box non dà risposta" : p.lost ? (p.lost === 1 ? "1 numero caduto" : p.lost + " numeri caduti") + " su " + p.total : p.total === 1 ? "1 numero" : p.total ? p.total + " numeri" : null, p.call && !p.error ? "In chiamata" : null]);
 
 // Tailscale: entrare in casa da fuori. L'accesso si fa sul sito di Tailscale, qui non passa nessuna chiave.
 let tailForm = null;
@@ -804,6 +806,18 @@ Object.assign(pages, {
       test, fl && fluidCard(fl), el("h2", {}, "Interruzioni"),
       l.outages.length ? el("div", { class: "card list" }, ...l.outages.map(o => info(when(o.start), "", o.stop ? mins(Math.max(1, Math.round((o.stop - o.start) / 60))) : "In corso"))) : el("div", { class: "card" }, "Nessuna da quando EzyOpn misura la linea.")];
   },
+  async phone() {
+    const p = await api("/api/phone"), top = [back("Home", "#home"), el("h1", {}, "Telefono")];
+    if (p.none) return [...top, off("--enable-phone")];
+    const word = { ok: "Operativo", call: "In chiamata", bad: "Non operativo", off: "Disattivato", unknown: "Sconosciuto" }, dot = { ok: "ok", call: "ok", bad: "bad", off: "off", unknown: "wait" };
+    return [...top, p.error ? el("div", { class: "warn" }, `Non riesco a leggere il FRITZ!Box: ${p.error}. Non vuol dire che la linea sia caduta.`) : null,
+      p.vpn ? el("a", { class: "card row1" + (p.lost ? " warn" : ""), href: "#vpn/never" }, el("div", {}, el("b", {}, "Il FRITZ!Box esce dalla VPN"), el("div", {}, "Molti operatori registrano il telefono solo dalla linea di casa. Mettilo in «Mai dalla VPN».")), "›") : null,
+      p.numbers.length ? el("div", { class: "card list" }, ...p.numbers.map(n => el("div", { class: "row" }, el("div", {}, el("b", { class: "key" }, el("i", { class: "dot " + dot[n.state] }), n.number), el("small", {}, [n.provider, n.since ? "da " + when(n.since) : null].filter(Boolean).join(", "))), el("div", { class: "num state-" + dot[n.state] }, word[n.state]))))
+        : el("div", { class: "card" }, p.at ? "Il FRITZ!Box non ha numeri VoIP. Per una linea analogica o ISDN lo stato non è disponibile." : "In attesa della prima lettura."),
+      p.at ? el("div", { class: "mute" }, "Ultima lettura riuscita: " + when(p.at) + ". Si ripete ogni minuto; l'avviso parte dopo tre letture negative di fila.") : null,
+      el("h2", {}, "Interruzioni"), p.outages.length ? el("div", { class: "card list" }, ...p.outages.map(o => info(when(o.start), o.number, o.stop ? mins(Math.max(1, Math.round((o.stop - o.start) / 60))) : "In corso"))) : el("div", { class: "card" }, "Nessuna da quando EzyOpn controlla il telefono."),
+      el("div", { class: "mute" }, "«Operativo» vuol dire che il numero è registrato presso l'operatore. Non è la prova che ogni chiamata riesca.")];
+  },
   async security() {
     const [list] = await Promise.all([api("/api/security"), getCaps()]), bad = list.filter(x => x.level === "warn").length, tag = { warn: "Da vedere", info: "Consiglio", ok: "A posto" };
     return [back("Home", "#home"), el("div", {}, el("h1", {}, "Sicurezza"), el("div", { class: "mute" }, bad ? (bad === 1 ? "Una cosa da vedere" : bad + " cose da vedere") : "Niente di urgente")),
@@ -977,7 +991,7 @@ Object.assign(pages, {
   async settings() {
     const [s, brain, ck] = await Promise.all([api("/api/settings"), api("/api/brain"), api("/api/clock"), getCaps()]), say = saying();
     const save = async b => { try { await api("/api/settings", b); show(); } catch (x) { fail(x, say); } };
-    const kinds = { new_device: "Dispositivo nuovo", blocks: "Molti blocchi insoliti", upload: "Invio di dati insolito", line: "Interruzioni di Internet", firewall: "OPNsense non risponde", brief: "Riepilogo del mattino", proposal: "Proposte di Claude", threat: "Protezione: malware, attacchi, scansioni", strange: "Abitudini insolite", offline: "Dispositivi spariti o tornati", plan: "Limite dati del mese", port: "Nuove porte aperte", site: "Avvisi sui siti", vpn: "VPN Tailscale: nuovi dispositivi e scadenza", health: "Una funzione di EzyOpn si ferma" };
+    const kinds = { new_device: "Dispositivo nuovo", blocks: "Molti blocchi insoliti", upload: "Invio di dati insolito", line: "Interruzioni di Internet", firewall: "OPNsense non risponde", brief: "Riepilogo del mattino", proposal: "Proposte di Claude", threat: "Protezione: malware, attacchi, scansioni", strange: "Abitudini insolite", offline: "Dispositivi spariti o tornati", plan: "Limite dati del mese", port: "Nuove porte aperte", site: "Avvisi sui siti", vpn: "VPN Tailscale: nuovi dispositivi e scadenza", health: "Una funzione di EzyOpn si ferma", phone: "Linea telefonica non operativa" };
     const sw = (on, label, fn) => el("button", { type: "button", role: "switch", class: "switch", "aria-checked": String(on), "aria-label": label, onclick: fn }), ntfy = s.sinks.ntfy;
     return [back("Home", "#home"), el("h1", {}, "Impostazioni"), say,
       el("div", { class: "card list" }, el("div", { class: "row" }, el("div", {}, el("b", {}, "Quarantena"), el("small", {}, "Un dispositivo nuovo resta senza Internet finché non lo accetti. Può passare qualche decina di secondi prima che sia isolato.")), sw(s.quarantine, "Quarantena", () => save({ quarantine: !s.quarantine }))),

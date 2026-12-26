@@ -105,7 +105,7 @@ const pages = {
       caps.update ? strip("update", "È pronta una nuova versione di EzyOpn", "#update", "pale") : null,
       h.brief ? el("div", { class: "card" }, el("details", {}, el("summary", { class: "brief" }, ico("note", "solid"), el("b", {}, "Riepilogo di oggi"), h.brief.text ? el("div", { class: "says" }, h.brief.text) : null), el("ul", {}, ...JSON.parse(h.brief.facts).map(x => el("li", {}, x)))),
         el("label", { class: "pick" }, el("input", { type: "checkbox", onchange: async e => { e.target.disabled = true; try { await api("/api/brief/read", { day: h.brief.day }); await show(); } catch (x) { e.target.checked = e.target.disabled = false; e.target.setCustomValidity(x.message); e.target.reportValidity(); } } }), el("span", {}, "Letto, cancellalo"))) : null,
-      el("div", { class: h.vpn ? "two" : "stackless" }, lineLamp(h), h.vpn ? vpnLamp(h.vpn) : null),
+      el("div", { class: h.vpn || h.phone ? "two" : "stackless" }, lineLamp(h), h.vpn ? vpnLamp(h.vpn) : null, h.phone ? phoneLamp(h.phone) : null),
       el("a", { class: "card dark", href: t ? "#traffic" : "#stats/firewall" }, el("div", { class: "two" },
         el("div", {}, el("div", { class: "mute key" }, ico(t ? "down" : "stop", "bare"), t ? "Scaricati, 24 ore" : "Collegamenti bloccati, 24 ore"), el("div", { class: "big" }, t ? size(t.down) : num(tot))),
         t ? el("div", {}, el("div", { class: "mute key" }, ico("up", "bare"), "Inviati"), el("div", { class: "big" }, size(t.up))) : null),
@@ -343,7 +343,7 @@ async function show(jump) {
     nav.hidden = false;
     if (!caps) await getCaps().catch(() => {});
     if (mine !== run) return;
-    for (const k of ["apps", "line"]) nav.querySelector(`[href="#${k}"]`).hidden = !caps?.[k];
+    for (const k of ["apps", "line", "phone"]) nav.querySelector(`[href="#${k}"]`).hidden = !caps?.[k];
     for (const a of nav.querySelectorAll("a")) a.hash === "#" + (UNDER[page] || page) ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
     if (jump || first) nav.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
     if (jump) scrollTo(0, 0);

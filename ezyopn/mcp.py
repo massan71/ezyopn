@@ -4,7 +4,7 @@ Un messaggio per richiesta, senza sessioni. Parla la revisione 2026-07-28 e quel
 """
 import base64, json, logging, time
 from datetime import datetime
-from . import rules
+from . import phone, rules
 from .events import VERSION
 from .opnsense import OpnError
 
@@ -36,6 +36,7 @@ class Server:
             "leggi_sicurezza": (lambda a: self.svc.watch.security(), "Controllo di sicurezza: porte aperte, aggiornamenti, quarantena, filtri", obj()),
             "leggi_protezione": (self.protection, "Protezione: cosa è acceso e gli ultimi eventi, come indirizzi pericolosi, scansioni e avvisi di Suricata", obj()),
             "leggi_linea": (lambda a: self.svc.line.view() if self.svc.line else "Misura della linea spenta", "Ritardo, perdite e interruzioni della linea Internet", obj()),
+            "leggi_telefono": (self.phone, "Linea telefonica: se ogni numero è operativo, e le ultime interruzioni. Dei numeri mostra solo le ultime cifre", obj()),
             "leggi_proposte": (self.proposals, "Proposte già fatte e il loro esito", obj()),
             "proponi_pausa": (self.pause, "Propone di togliere Internet a un dispositivo per un certo tempo, oppure di bloccarlo o liberarlo", obj(["dispositivo", "azione", "motivo"], dispositivo=I("id da leggi_dispositivi"),
                               azione={"type": "string", "enum": ["pausa", "blocco", "libera"]}, minuti=I("durata della pausa, 0 = senza scadenza"), motivo=S("perché, in una frase per la persona"))),
@@ -135,6 +136,13 @@ class Server:
         mac = self._mac(a["dispositivo"])
         t = self.svc.traffic.day(mac) if self.svc.traffic else {"top": []}
         return {"bloccati_24h": self.svc.device({"mac": mac})["destinations"], "traffico_24h": [{"verso": x["name"] or x["dst"] or "altre", "MB_scaricati": round(x["down"] / 1e6, 1), "MB_inviati": round(x["up"] / 1e6, 1)} for x in t["top"]]}
+
+    def phone(self, a):
+        if not self.svc.phone: return "Linea telefonica non collegata a EzyOpn"
+        v = self.svc.phone_page(None)
+        return {"errore": v["error"], "letto": self._when(v["at"]), "esce_dalla_vpn": v["vpn"],
+                "numeri": [{"numero": phone.masked(n["number"]), "stato": {"ok": "operativo", "call": "operativo, in chiamata", "bad": "non operativo", "off": "disattivato nel box"}.get(n["state"], "sconosciuto"), "da": self._when(n["since"])} for n in v["numbers"]],
+                "interruzioni": [{"numero": phone.masked(o["number"]), "inizio": self._when(o["start"]), "fine": self._when(o["stop"])} for o in v["outages"]]}
 
     def protection(self, a):
         self.svc.need()

@@ -82,6 +82,11 @@ enabled = false
 [fingerbank]                   # riconosce il tipo dei dispositivi: attiva con "ezyopn --enable-fingerbank"
 enabled = false
 
+[phone]                        # linea telefonica da un FRITZ!Box: attiva con "ezyopn --enable-phone"
+enabled = false
+host = ""                      # indirizzo IP del FRITZ!Box nella rete di casa
+user = ""
+
 [nuclei]                       # controllo dei dispositivi: attiva con "ezyopn --enable-nuclei"
 enabled = false
 

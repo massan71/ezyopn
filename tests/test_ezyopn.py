@@ -2,7 +2,7 @@ import base64, hashlib, http.client, io, json, os, re, shutil, socket, sqlite3, 
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from datetime import datetime
-from ezyopn import apps, auth, backup, census, cipher, clock, console, control, detective, dhcp, dns, fingerbank, doctor, ettore, habits, household, line, lookout, mcp, notify, protect, reputation, rules, shaper, scanner, setup, signs, sites, speed, tunnel, update, events, filterlog, inventory, traffic, watch
+from ezyopn import apps, auth, backup, census, cipher, clock, console, control, detective, dhcp, dns, fingerbank, doctor, ettore, habits, household, line, lookout, mcp, notify, phone, protect, reputation, rules, shaper, scanner, setup, signs, sites, speed, tunnel, update, events, filterlog, inventory, traffic, watch
 from ezyopn.__main__ import Service
 from ezyopn.store import Store
 from ezyopn.opnsense import Opnsense, OpnError
@@ -809,6 +809,87 @@ class EndToEnd(unittest.TestCase):
         l = line.Line({}, st, threading.Event(), lambda *a: told.append(a), lambda h: 20.0)  # riavvio durante il guasto
         l.step(now + 90); self.assertEqual(told[1:], [(False, now + 30, now + 90)])
         v = l.view(); self.assertEqual((v["down"], v["ms"], v["loss"], len(v["hours"])), (False, 16.0, 66.7, 24))
+
+    def fritz(self, accounts, user="ezyopn", password="parola è lunga"):
+        """Un FRITZ!Box finto che controlla davvero il digest."""
+        me = self; self.asked, self.fault = [], None
+        md5 = lambda x: hashlib.md5(x.encode()).hexdigest()
+        class F(BaseHTTPRequestHandler):
+            def do_POST(h):
+                body = h.rfile.read(int(h.headers["Content-Length"])).decode(); a = h.headers.get("Authorization", ""); me.asked.append((h.path, h.headers["SOAPAction"], a, body))
+                f = dict(re.findall(r'(\w+)="?([^",]+)"?', a))
+                good = f and f["response"] == md5(":".join((md5(f"{user}:F!Box SOAP-Auth:{password}"), f["nonce"], f["nc"], f["cnonce"], "auth", md5("POST:" + h.path))))
+                if not good: h.send_response(401); h.send_header("WWW-Authenticate", 'Digest realm="F!Box SOAP-Auth",nonce="ABCDEF0123456789",algorithm=MD5,qop="auth"'); h.send_header("Content-Length", "0"); h.end_headers(); return
+                action = h.headers["SOAPAction"].strip('"').split("#")[1]
+                if me.fault: st, x = me.fault
+                elif action.endswith("GetVoIPStatus"): st, x = 200, "<NewX_AVM-DE_VoIPStatus>registered</NewX_AVM-DE_VoIPStatus>"
+                else:
+                    l = "<X_AVM-DE_VoIPAccountList><AccountList>" + "".join(f"<Account><VoIPAccountIndex>{i}</VoIPAccountIndex><VoIPRegistrar>sip.example</VoIPRegistrar><VoIPNumber>{n}</VoIPNumber><VoIPUsername>segreto</VoIPUsername>" + (f"<X_AVM-DE_VoIPStatus>{s}</X_AVM-DE_VoIPStatus>" if s else "") + "</Account>" for i, (n, s) in enumerate(accounts)) + "</AccountList></X_AVM-DE_VoIPAccountList>"
+                    st, x = 200, "<NewX_AVM-DE_VoIPAccountList>" + l.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") + "</NewX_AVM-DE_VoIPAccountList>"
+                raw = f'<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><u:{action}Response xmlns:u="{phone.SERVICE}">{x}</u:{action}Response></s:Body></s:Envelope>'.encode()
+                h.send_response(st); h.send_header("Content-Length", str(len(raw))); h.end_headers(); h.wfile.write(raw)
+            def log_message(h, *a): pass
+        f = HTTPServer(("127.0.0.1", 0), F); threading.Thread(target=f.serve_forever, daemon=True).start(); self.addCleanup(lambda: (f.shutdown(), f.server_close()))
+        return f.server_port
+
+    def test_phone(self):
+        acc = [["0212345678", "registered"], ["0287654321", "not registered"], ["", ""], ["0299999999", "disabled"], ["0211112222", ""]]
+        port = self.fritz(acc); F = lambda pw="parola è lunga": phone.Fritz("127.0.0.1", "ezyopn", pw, port)
+        self.assertEqual([(n["number"], n["state"]) for n in F().numbers()], [("0212345678", "ok"), ("0287654321", "bad"), ("0299999999", "off"), ("0211112222", "ok")])
+        self.assertIn("<NewVoIPAccountIndex>4<", self.asked[-1][3]); self.assertNotIn("segreto", json.dumps(F().numbers())); self.assertNotIn("parola", json.dumps(self.asked))
+        with self.assertRaises(phone.Refused): F("sbagliata").numbers()
+        for fault, kind, word in (((500, "<errorCode>606</errorCode>"), phone.Refused, "permesso"), ((500, "<errorCode>820</errorCode>"), phone.PhoneError, "820"), ((404, ""), phone.PhoneError, "applicazioni"), ((200, "<x>"), phone.PhoneError, "valida"), ((200, "<!DOCTYPE a>"), phone.PhoneError, "valida")):
+            self.fault = fault
+            with self.assertRaises(kind) as e: F().numbers()
+            self.assertIn(word, str(e.exception))
+        self.fault = None
+        for bad in ("8.8.8.8", "127.0.0.1", "fritz.box", ""):
+            with self.assertRaises(phone.PhoneError): phone.address(bad)
+        # tre letture negative, poi il ritorno
+        st, told, cut = Store(self.d + "/p.db"), [], [False]
+        mk = lambda: phone.Phone(F(), st, threading.Event(), lambda *a: told.append(a), lambda: cut[0]); p, now = mk(), time.time() - 3600
+        del acc[1:]; a = acc[0]; p.step(now); self.assertEqual(p.brief()["state"], "ok"); a[1] = "not registered"
+        p.step(now + 60); p.step(now + 120); self.assertEqual((told, p.brief()["state"]), ([], "bad")); a[1] = "registered"; p.step(now + 180); a[1] = "not registered"  # un singolo sbalzo non conta
+        cut[0] = True; [p.step(now + 200 + i) for i in range(5)]; self.assertEqual(told, []); cut[0] = False  # manca Internet: basta quell'avviso
+        for k in (240, 300, 360, 420): p.step(now + k)
+        self.assertEqual(told, [(a[0], now + 240, None)])
+        self.fault = (500, "<errorCode>820</errorCode>"); p.step(now + 480); self.assertEqual((p.brief()["state"], p.view()["numbers"][0]["state"], len(told)), ("wait", "unknown", 1)); self.fault = None
+        p = mk(); p.step(now + 500); self.assertEqual(len(told), 1); a[1] = "connected"; p.step(now + 600); self.assertEqual(told[1:], [(a[0], now + 240, now + 600)]); self.assertTrue(p.brief()["call"])  # riavvio durante il guasto
+        a[1] = "not registered"; [p.step(now + 700 + i) for i in range(3)]; self.assertEqual(len(told), 3); a[1] = "disabled"; p.step(now + 800); self.assertEqual((len(told), p.open(), p.brief()["state"]), (3, {}, "off"))  # spento apposta: non e' un ritorno
+        a[1] = "not registered"; [p.step(now + 900 + i) for i in range(3)]; acc.clear(); p.step(now + 1000); self.assertEqual((len(told), p.open()), (4, {}))
+
+    def test_phone_in_service(self):
+        acc = [["0212345678", "registered"]]; port = self.fritz(acc)
+        with unittest.mock.patch.dict(os.environ, {"EZYOPN_PHONE_PASSWORD": base64.b64encode("parola è lunga".ljust(16, "\n").encode()).decode()}), unittest.mock.patch.object(phone, "address", lambda h: "127.0.0.1"), unittest.mock.patch.object(phone.Fritz.__init__, "__defaults__", (port,)):
+            s, th = self.controlled(phone={"enabled": True, "host": "192.168.1.51", "user": "ezyopn"})
+        try:
+            self.assertTrue(wait(lambda: s.phone.at)); self.assertTrue(s.caps(None)["phone"]); v = s.phone_page(None); self.assertEqual((v["state"], v["vpn"], v["numbers"][0]["number"]), ("ok", False, "0212345678"))
+            v0 = s.house.settings()["vpn"]; V = lambda **k: s.house.change(vpn={**v0, **k})
+            for k, want in (({"gateway": tunnel.NAME, "on": True, "all": True}, True), ({"gateway": tunnel.NAME, "on": False, "all": True}, False), ({"gateway": tunnel.NAME, "on": True, "all": True, "free": [v["mac"]]}, False), ({"gateway": "ALTRO", "macs": [v["mac"]]}, True), ({"gateway": "", "macs": []}, False)):
+                V(**k); self.assertEqual(s.phone_page(None)["vpn"], want, k)
+            V(); acc[0][1] = "not registered"; [s.phone.step() for _ in range(3)]
+            a = [x for x in s.alarms(None) if x["kind"] == "phone"]; self.assertEqual(len(a), 1); self.assertIn("…5678", a[0]["message"]); m = mcp.Server(s)
+            for t in (json.dumps(a), m._run("leggi_telefono", {})[0], json.dumps(ettore.snapshot(s, s.world(), datetime.now(s.tz)), ensure_ascii=False), json.dumps([r["event"] for r in s.store.rows("SELECT event FROM queue")])): self.assertNotIn("0212345678", t)
+            self.assertIn("non operativo", m._run("leggi_telefono", {})[0]); self.assertEqual(s.home(None)["phone"]["state"], "bad"); self.assertTrue([x for x in s.watch.facts() if "telefono" in x])
+            acc[0][1] = "registered"; s.phone.step(); a = [x for x in s.alarms(None) if x["kind"] == "phone"]; self.assertEqual(len(a), 1); self.assertIn(" alle ", a[0]["message"])
+            self.fault = (404, ""); s.phone.step(); self.assertEqual(next(x["state"] for x in s.health.check() if x["key"] == "phone"), "bad")
+        finally: s.stop.set(); th.join(20)
+
+    def test_enable_phone(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); p, env = self.d + "/ezyopn.toml", self.d + "/secrets.env"
+        with open(root + "/deploy/ezyopn.toml.example") as f: text = f.read().split("[phone]")[0]
+        with open(p, "w") as f: f.write(text.replace("/var/lib/ezyopn/ezyopn.db", self.d + "/x.db"))
+        with open(env, "w") as f: f.write("EZYOPN_APP_TOKEN=resta\n")
+        st = Store(self.d + "/x.db"); st.write("INSERT INTO devices(mac,ip,vendor,online,last_seen) VALUES('aa','192.168.1.17','AVM Audiovisuelles Marketing',1,1)")
+        port, seen, out = self.fritz([["0212345678", "registered"]], password="à"), [], io.StringIO(); real = phone.Fritz; import contextlib
+        with unittest.mock.patch("builtins.input", lambda q: seen.append(q) or ""), unittest.mock.patch("getpass.getpass", lambda q: "à"), unittest.mock.patch("subprocess.run"), unittest.mock.patch.object(phone, "Fritz", lambda h, u, w: real("127.0.0.1", u, w, port)), \
+                unittest.mock.patch.dict(os.environ, {"EZYOPN_API_KEY": KEY}), contextlib.redirect_stdout(out):
+            setup.enable_phone(p)
+            with open(p, "rb") as f: self.assertEqual(tomllib.load(f)["phone"], {"enabled": True, "host": "192.168.1.17", "user": "ezyopn"})
+            with open(env) as f: k = dict(l.strip().split("=", 1) for l in f)
+            self.assertEqual(base64.b64decode(k["EZYOPN_PHONE_PASSWORD"].strip("'")).decode().rstrip("\n"), "à"); self.assertIn("…5678: operativo", out.getvalue()); self.assertNotIn("0212345678", out.getvalue())
+            setup.disable_phone(p)
+        with open(env) as f: self.assertEqual(f.read(), "EZYOPN_APP_TOKEN=resta\n")
 
     def test_protection(self):
         s, th = self.controlled()

@@ -125,6 +125,7 @@ class Ettore:
 
 def snapshot(svc, w, now):
     """Il minimo che serve a Ettore: niente MAC, chiavi o email."""
+    from .phone import masked
     from .watch import cleanup
     dev = svc.devices(None)[:80]
     held = {h["mac"]: h["mode"] for h in svc.store.rows("SELECT * FROM holds")}
@@ -142,5 +143,6 @@ def snapshot(svc, w, now):
             "gruppi": [{"nome": g["name"], "dispositivi": [w.name(m) for m in g["macs"] if m in w.devices], "in_pausa": g["paused"], "minuti_usati_oggi": g["used"], "limite_minuti": g["daily"]} for g in svc.house.groups()],
             "linea_internet": {"funziona": not line.get("down"), "ritardo_ms": line.get("ms"), "perdite_percento": line.get("loss"), "interruzioni": [
                 {"inizio": datetime.fromtimestamp(o["start"], now.tzinfo).strftime("%d/%m %H:%M"), "minuti": round(((o["stop"] or now.timestamp()) - o["start"]) / 60)} for o in line["outages"][:5]]} if line else "non misurata",
+            "telefono": [{"numero": masked(n["number"]), "stato": {"ok": "operativo", "call": "operativo, in chiamata", "bad": "non operativo", "off": "disattivato"}.get(n["state"], "sconosciuto")} for n in svc.phone.now] if svc.phone else "non collegato",
             "regole_da_rivedere": [f"{c['sentence']}: {c['why']}" for c in cleanup(svc.store, w)],
             "regole_di_ezyopn": [rules.sentence(json.loads(r["spec"]), w) + ("" if r["active"] else " (spenta)") for r in svc.store.rows("SELECT * FROM rules LIMIT 40")]}

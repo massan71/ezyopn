@@ -3,8 +3,8 @@ import collections, http.client, json, logging, re, ssl, threading, time
 from urllib.parse import urlsplit
 
 log = logging.getLogger("notify")
-QUIET = {"new_device": "Nuovo dispositivo in rete", "blocks": "Attività insolita", "upload": "Attività insolita", "line": "Linea Internet", "firewall": "Firewall", "brief": "Riepilogo pronto", "proposal": "Una proposta da approvare", "threat": "Avviso di protezione", "strange": "Attività insolita", "offline": "Un dispositivo è cambiato di stato", "plan": "Limite dati", "port": "Novità nel firewall", "site": "C'è un avviso sui siti", "vpn": "Novità nella VPN", "health": "Una funzione si è fermata"}
-HIGH = {"port", "vpn", "threat", "new_device", "upload", "firewall"}
+QUIET = {"new_device": "Nuovo dispositivo in rete", "blocks": "Attività insolita", "upload": "Attività insolita", "line": "Linea Internet", "firewall": "Firewall", "brief": "Riepilogo pronto", "proposal": "Una proposta da approvare", "threat": "Avviso di protezione", "strange": "Attività insolita", "offline": "Un dispositivo è cambiato di stato", "plan": "Limite dati", "port": "Novità nel firewall", "site": "C'è un avviso sui siti", "vpn": "Novità nella VPN", "health": "Una funzione si è fermata", "phone": "Linea telefonica"}
+HIGH = {"port", "vpn", "threat", "new_device", "upload", "firewall", "phone"}
 
 
 def post(url, body, headers):

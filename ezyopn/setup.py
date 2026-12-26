@@ -1,5 +1,5 @@
 """Configurazione guidata: fa le domande, prova OPNsense e scrive i file."""
-import getpass, hashlib, json, os, re, secrets, shutil, socket, ssl, subprocess, sys, time, tomllib, urllib.request
+import base64, contextlib, getpass, hashlib, json, os, re, secrets, shutil, socket, sqlite3, ssl, subprocess, sys, time, tomllib, urllib.request
 from urllib.parse import urlsplit
 from . import auth
 from .opnsense import Opnsense, OpnError
@@ -119,7 +119,7 @@ def run(config):
 EXTRA = {"control": '\n[control]\nenabled = false\nwan = "wan"\ntimezone = "Europe/Rome"\n',
          "ai": '\n[ai]\nenabled = false\nurl = ""\nmodel = ""\n',
          "notify": '\n[notify]\nenabled = false\nurl = "https://ntfy.sh"\ntopic = ""\nprivate = false\nwebhook = ""\napp_url = ""\n',
-         "ha": '\n[ha]\nenabled = false\n', "mcp": '\n[mcp]\nenabled = false\n', "fingerbank": '\n[fingerbank]\nenabled = false\n', "claude": '\n[claude]\nenabled = false\nmodel = ""\nlimit = 5\n', "virustotal": '\n[virustotal]\nenabled = false\n', "nuclei": '\n[nuclei]\nenabled = false\n', "ntopng": '\n[ntopng]\nenabled = false\nurl = ""\nfingerprint = ""\nmac = ""\n',
+         "ha": '\n[ha]\nenabled = false\n', "mcp": '\n[mcp]\nenabled = false\n', "fingerbank": '\n[fingerbank]\nenabled = false\n', "claude": '\n[claude]\nenabled = false\nmodel = ""\nlimit = 5\n', "virustotal": '\n[virustotal]\nenabled = false\n', "phone": '\n[phone]\nenabled = false\nhost = ""\nuser = ""\n', "nuclei": '\n[nuclei]\nenabled = false\n', "ntopng": '\n[ntopng]\nenabled = false\nurl = ""\nfingerprint = ""\nmac = ""\n',
          "gluetun": '\n[gluetun]\nenabled = false\nurl = ""\nfingerprint = ""\nmac = ""\nnic = ""\n',
          "console": '\n[console]\nenabled = false\nuser = "root"\nport = 22\n',
          "access": '\n[access]\nenabled = false\nport = 8788\nteam = ""\naud = ""\nemails = []\n'}
@@ -353,6 +353,53 @@ def disable_virustotal(config):
     _forget(config, "EZYOPN_VIRUSTOTAL_KEY")
     _store(config, text, "virustotal", {"enabled": False})
     print("Fatto. La chiave è stata tolta dal container.")
+
+
+def _fritz(c):
+    """L'indirizzo di un apparecchio AVM gia' visto in rete, da proporre."""
+    try:
+        with contextlib.closing(sqlite3.connect(f"file:{c.get('database', '/var/lib/ezyopn/ezyopn.db')}?mode=ro", uri=True)) as db:
+            r = db.execute("SELECT ip FROM devices WHERE vendor LIKE 'AVM%' OR vendor LIKE 'FRITZ%' ORDER BY online DESC, last_seen DESC").fetchone()
+        return r[0] if r else ""
+    except sqlite3.Error: return ""
+
+
+def enable_phone(config):
+    from .phone import Fritz, PhoneError, address, masked
+    text, c = _load(config)
+    print("""
+EzyOpn chiede ogni minuto al FRITZ!Box se i numeri di telefono sono registrati presso l'operatore, e ti avvisa se cadono.
+Legge soltanto: non cambia nulla nel box.
+
+Prima, nel FRITZ!Box:
+  1. in Rete domestica, Rete, Impostazioni di rete, consenti l'accesso alle applicazioni;
+  2. in Sistema, Utenti FRITZ!Box, crea un utente solo per EzyOpn, senza accesso da Internet,
+     con il permesso per la telefonia (messaggi vocali, FRITZ!App Fon ed elenco chiamate).
+""")
+    old = c.get("phone", {})
+    while True:
+        try:
+            host, user = address(ask("Indirizzo del FRITZ!Box", old.get("host") or _fritz(c))), ask("Nome utente", old.get("user") or "ezyopn")
+            pw = getpass.getpass("Password (non si vede mentre la scrivi): ")
+            if not pw: raise PhoneError("manca la password")
+            found = Fritz(host, user, pw).numbers()
+            break
+        except PhoneError as e: print(f"Non funziona: {e}.")
+    if not found: print("Collegamento riuscito, ma il box non ha numeri VoIP: per una linea analogica o ISDN lo stato non è disponibile.")
+    if not found and not yes("Attivo lo stesso?"): return print("Nessuna modifica.")
+    said = {"ok": "operativo", "call": "operativo, in chiamata", "bad": "non operativo", "off": "disattivato nel box", "unknown": "stato sconosciuto"}
+    for n in found: print(f"  {masked(n['number'])}: {said[n['state']]}")
+    key = base64.b64encode(pw.ljust(16, "\n").encode()).decode()  # nel file dei segreti ogni carattere e' ammesso cosi'
+    _store(config, text, "phone", {"enabled": True, "host": host, "user": user}, {"EZYOPN_PHONE_PASSWORD": key})
+    print("Fatto. Trovi la pagina Telefono nell'app. Riserva al FRITZ!Box un indirizzo che non cambia.")
+
+
+def disable_phone(config):
+    text, c = _load(config)
+    if not c.get("phone", {}).get("enabled"): return print("Il telefono non è collegato.")
+    _forget(config, "EZYOPN_PHONE_PASSWORD")
+    _store(config, text, "phone", {"enabled": False})
+    print("Fatto. La password è stata tolta dal container. L'utente nel FRITZ!Box lo elimini tu.")
 
 
 def disable_claude(config):
