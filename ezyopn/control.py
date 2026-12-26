@@ -63,6 +63,10 @@ class Control:
             self._nets = (time.monotonic(), n)
         return n
 
+    def own_nats(self):
+        """Le nostre deviazioni: valgono sulle reti di casa, quindi non sono porte aperte da Internet."""
+        return {self._id("nat:" + n) for n in ("dnsall", "ntpall", "freedns", "vpndns")} if self.ready else set()
+
     def fresh_nets(self): self._nets = (0, {})
 
     def prepare(self):

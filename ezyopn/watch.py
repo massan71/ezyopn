@@ -143,7 +143,8 @@ class Watch(threading.Thread):
                 else: add("info", title, "Non leggibile adesso.")
         by_ip = {d["ip"]: m for m, d in w.devices.items() if d["ip"]}
         def forwards():
-            rs = [r for r in fw.table(FORWARDS) if str(r.get("disabled", "0")) != "1" and str(r.get("nordr", "0")) != "1" and not r.get("is_automatic")]
+            ours = self.svc.control.own_nats() if self.svc.control else set()
+            rs = [r for r in fw.table(FORWARDS) if str(r.get("disabled", "0")) != "1" and str(r.get("nordr", "0")) != "1" and not r.get("is_automatic") and r.get("uuid") not in ours]
             for r in rs[:20]:
                 t = str(r.get("target") or "")
                 add("warn", f"Porta {r.get('destination.port') or 'qualsiasi'} aperta da Internet", f"Porta a {w.name(by_ip[t]) if t in by_ip else t or 'un indirizzo'}" + (f", porta {r['local-port']}" if r.get("local-port") else "") + ". Se non la usi, toglila in Firewall, NAT, Destination NAT.")

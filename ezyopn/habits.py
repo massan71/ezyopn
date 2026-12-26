@@ -179,9 +179,10 @@ class Habits:
         for r in fw.table(INCOMING + wan):
             if str(r.get("enabled", "1")) == "1" and r.get("action") == "pass" and str(r.get("direction", "in")) != "out" and r.get("interface") and str(r.get("interfacenot", "0")) != "1" and not r.get("is_automatic"):
                 now["r" + str(r.get("uuid") or r.get("description"))] = f"una regola lascia entrare da Internet: «{str(r.get('description') or 'senza descrizione')[:80]}»"
+        ours = self.svc.control.own_nats() if self.svc.control else set()
         try:
             for r in fw.table(FORWARDS):
-                if str(r.get("disabled", "0")) != "1" and str(r.get("nordr", "0")) != "1" and not r.get("is_automatic"):
+                if str(r.get("disabled", "0")) != "1" and str(r.get("nordr", "0")) != "1" and not r.get("is_automatic") and r.get("uuid") not in ours:
                     now["f" + str(r.get("uuid"))] = f"porta {r.get('destination.port') or 'qualsiasi'} aperta da Internet verso {r.get('target') or 'un dispositivo'}"
         except OpnError: pass  # permesso facoltativo
         old = self.store.meta("doors")
