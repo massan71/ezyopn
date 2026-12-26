@@ -133,6 +133,7 @@ const pages = {
   },
   async device(mac) {
     const [d, , t, ppl] = await Promise.all([api("/api/device?mac=" + encodeURIComponent(mac)), getCaps(), api("/api/traffic?mac=" + encodeURIComponent(mac)).catch(() => null), api("/api/people")]);
+    const fx = caps.control ? await api("/api/fixed?mac=" + encodeURIComponent(mac)).catch(() => null) : null;
     const mine = ppl.groups.filter(g => g.macs.includes(mac));
     const input = el("input", { id: "nm", maxlength: 40, value: d.custom_name || "", placeholder: d.name || "Per esempio: TV soggiorno", autocomplete: "off" });
     const say = el("div", { class: "mute", role: "status" });
@@ -144,7 +145,7 @@ const pages = {
         e.preventDefault();
         try { await api("/api/device", { mac: d.mac, name: input.value }); input.blur(); show(); } catch (x) { fail(x, say); }
       } }, el("label", { for: "nm" }, "Nome"), input, el("button", { class: "main" }, "Salva nome"), say),
-      noteCard(d), !d.online ? wakeCard(d) : null,
+      fx ? fixedCard(d, fx) : null, noteCard(d), !d.online ? wakeCard(d) : null,
       el("div", { class: "card list" }, info("Indirizzo", d.mac, d.ip || "n.d."), info("Rete", "", d.interface || "n.d."), info("Produttore", "", d.random_mac ? "MAC casuale" : d.vendor || "Sconosciuto"), d.guess ? info(d.guess_score > 75 ? "Quasi certamente è" : d.guess_score > 50 ? "Probabilmente è" : "Forse è", [d.guess_kind !== d.guess && d.guess_kind, d.guess_from === "mac" ? "dedotto solo dal produttore" : "da come si presenta in rete"].filter(Boolean).join(", "), d.guess) : null, info("Prima volta", "", when(d.first_seen))),
       t ? el("h2", {}, `Traffico, 24 ore: ${size(t.down)} scaricati, ${size(t.up)} inviati`) : null,
       t?.top.length ? el("div", { class: "card list" }, ...t.top.map(x => info(site(x), x.name && x.dst, size(x.down + x.up)))) : null,
@@ -332,7 +333,7 @@ function fail(x, where) {
   view.prepend(el("div", { class: "warn net", role: "alert" }, x.message));
 }
 // Pagine senza una voce propria nel menu, e la voce sotto cui stanno.
-const UNDER = { inquiry: "alarms", device: "devices", scan: "devices", census: "security", dns: "filters", rule: "rules", habits: "alarms", watch: "alarms", list: "alarms", group: "people", mode: "modes", proposals: "claude", update: "settings", backup: "settings", address: "settings" };
+const UNDER = { inquiry: "alarms", device: "devices", scan: "devices", census: "security", dns: "filters", opnsense: "settings", rule: "rules", habits: "alarms", watch: "alarms", list: "alarms", group: "people", mode: "modes", proposals: "claude", update: "settings", backup: "settings", address: "settings" };
 async function show(jump) {
   const mine = ++run, [page, arg] = (location.hash.slice(1) || "home").split("/"), draw = pages[page] || pages.home;
   try {
@@ -350,6 +351,6 @@ async function show(jump) {
   } catch (x) { if (mine === run) fail(x); }
 }
 addEventListener("hashchange", () => show(true));
-const refresh = () => { if (!document.hidden && !nav.hidden && !/^#(rule$|ettore|group|mode\/|vpn|countries|update|backup|address|census|dns|protection|habits|list)/.test(location.hash) && !document.querySelector("dialog, button:disabled, details[open]") && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName)) show(); };
+const refresh = () => { if (!document.hidden && !nav.hidden && !/^#(rule$|ettore|group|mode\/|vpn|countries|update|backup|address|census|dns|opnsense|protection|habits|list)/.test(location.hash) && !document.querySelector("dialog, button:disabled, details[open]") && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName)) show(); };
 setInterval(refresh, 30000);
 document.addEventListener("visibilitychange", refresh);

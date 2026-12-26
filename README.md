@@ -61,6 +61,7 @@ Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsen
 - **Ettore:** il copilota, con l'API di Ollama. Risponde sulla rete, prepara le regole e scrive il riepilogo del mattino.
 - **Riconoscimento** del tipo di dispositivo con Fingerbank, facoltativo.
 - **DNS cifrato** con il fornitore che scegli, anche per chi ha impostato un altro DNS.
+- **IP fisso** ai dispositivi e **aggiornamento di OPNsense** con punto di ripristino.
 - **Linea fluida** anche durante i download, **linea lenta** al posto della pausa, **accesso d'emergenza** e **ricerca sicura**.
 - **Scansione della rete:** porte aperte e servizi di tutti i dispositivi, con un avviso quando ne compare una nuova.
 - **Controllo di sicurezza** di un dispositivo con Nuclei: falle note e password di fabbrica, facoltativo.
@@ -69,7 +70,7 @@ Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsen
 
 Appena installato legge soltanto. Tutto ciò che modifica la rete si attiva a parte. Usa l'API ufficiale e la libreria standard di Python, senza altre dipendenze.
 
-> In uso su un sistema vero con OPNsense 26.7: installazione, app, pausa, regole, traffico, linea, filtri DNS, siti visitati, blocco dei paesi, elenchi di indirizzi pericolosi, Suricata, plugin ntopng, Fingerbank, notifiche, Ettore, Tailscale e collegamento con Claude. Provati per ora solo con un OPNsense simulato: ricerca sicura, accesso d'emergenza, linea fluida e lenta, orologio di casa, DNS cifrato, scansione della rete, elenchi con indirizzi e nelle regole, gruppi, modalità, quarantena, VPN per dispositivo, VirusTotal, plugin VPN (il tunnel è provato con gluetun vero, le regole solo simulate), CrowdSec, linea telefonica dal FRITZ!Box, controllo dei dispositivi con Nuclei, indagini con Claude, copia di sicurezza, Home Assistant e tunnel Cloudflare. Se qualcosa non va, apri una segnalazione.
+> In uso su un sistema vero con OPNsense 26.7: installazione, app, pausa, regole, traffico, linea, filtri DNS, siti visitati, blocco dei paesi, elenchi di indirizzi pericolosi, Suricata, plugin ntopng, Fingerbank, notifiche, Ettore, Tailscale e collegamento con Claude. Provati per ora solo con un OPNsense simulato: IP fissi, aggiornamento di OPNsense, ricerca sicura, accesso d'emergenza, linea fluida e lenta, orologio di casa, DNS cifrato, scansione della rete, elenchi con indirizzi e nelle regole, gruppi, modalità, quarantena, VPN per dispositivo, VirusTotal, plugin VPN (il tunnel è provato con gluetun vero, le regole solo simulate), CrowdSec, linea telefonica dal FRITZ!Box, controllo dei dispositivi con Nuclei, indagini con Claude, copia di sicurezza, Home Assistant e tunnel Cloudflare. Se qualcosa non va, apri una segnalazione.
 
 EzyOpn è un progetto indipendente, non affiliato a OPNsense o Deciso.
 
@@ -191,6 +192,10 @@ OPNsense non ha permessi di sola lettura per queste pagine: ognuno dà anche la 
 **Siti visitati.** Il registro legge le statistiche di Unbound: si accendono in OPNsense, Reporting, Unbound DNS. È spento all'inizio, dura tre giorni (o uno, o sette) e si cancella quando lo spegni. Non va a Ettore, a Claude o al SIEM; i siti che scegli di bloccare o consentire compaiono invece nella cronologia delle modifiche. OPNsense conserva per conto suo le richieste per sette giorni. Mostra i nomi chiesti al DNS, non le pagine lette. Avvisa chi vive in casa prima di accenderlo.
 
 **Scansione della rete.** Dalla pagina Sicurezza. Prova oltre mille porte TCP su ogni dispositivo collegato, a ritmo lento, e riconosce il servizio che risponde; segnala quelli pericolosi, come Telnet, o un database che risponde senza password. La prima volta fa da riferimento, poi avvisa delle porte nuove. Con Nuclei attivo cerca anche falle note e password di fabbrica, solo dove c'è qualcosa di aperto. Parte quando la chiedi o, se vuoi, una notte alla settimana. Non usa Nmap: la sua licenza non è compatibile con quella di EzyOpn. OPNsense, EzyOpn, le porte delle stampanti e i dispositivi che escludi restano fuori.
+
+**Indirizzo IP fisso.** Nella pagina di un dispositivo: crea una riserva nel DHCP di OPNsense, Kea o Dnsmasq. Serve il permesso `Services: DHCP: Kea(v4)` oppure `Services: Dnsmasq DNS/DHCP: Settings`. Le riserve fatte a mano si vedono ma non si toccano.
+
+**Aggiornamento di OPNsense.** Dalle Impostazioni: controlla, mostra cosa cambia, crea un punto di ripristino (se OPNsense è su ZFS), installa e verifica che torni su. Il salto a una versione principale si fa da OPNsense. Servono i permessi `System: Firmware` e `System: Snapshots`. **Il primo è un permesso forte:** chi avesse la chiave di EzyOpn potrebbe installare programmi in OPNsense, quindi comandarlo del tutto. Senza, l'app funziona lo stesso e aggiorni da OPNsense.
 
 **Ricerca sicura.** Un interruttore nella pagina Filtri, per tutta la casa: usa la funzione di Unbound per Google, YouTube, Bing, DuckDuckGo e gli altri motori che OPNsense conosce. Spegnendola torna l'impostazione che c'era prima.
 

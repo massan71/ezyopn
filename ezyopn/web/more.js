@@ -343,6 +343,18 @@ function rescueCard(d) {
   return el("details", { class: "card" }, el("summary", {}, el("b", {}, "Accesso d'emergenza"), el("small", { class: "mute" }, " sospende tutti i blocchi")), el("div", {}, el("div", { class: "mute" }, "Per un po' non valgono pause, regole, elenchi, paesi e filtri. Se è protetto da una VPN, continua a usarla."),
     el("div", { class: "opts" }, act("15 minuti", "", go(15), say), act("1 ora", "", go(60), say), act("4 ore", "", go(240), say)), say));
 }
+function fixedCard(d, f) {
+  const say = saying(), box = el("input", { id: "fx", inputmode: "decimal", autocomplete: "off", maxlength: 15, value: f.ip || d.ip || "" });
+  const put = ip => async () => { const r = await api("/api/fixed", { mac: d.mac, ip }); await show(); if (ip && !r.same) fail(new Error("Fatto. Lo prende quando si ricollega: spegni e riaccendi il suo Wi-Fi, o staccalo e riattaccalo."), document.querySelector("#fxsay") || say); };
+  const body = f.state === "denied" ? [el("div", { class: "mute" }, `Per sceglierlo da qui, in OPNsense aggiungi all'utente ezyopn il permesso «${f.need}».`)]
+    : f.state === "none" ? [el("div", { class: "mute" }, "In OPNsense non trovo un server DHCP Kea o Dnsmasq acceso.")]
+    : f.state === "error" ? [el("div", { class: "mute" }, "Non leggibile adesso: " + f.error)]
+    : f.mine === false ? [el("div", {}, `Fisso: ${f.ip}`), el("div", { class: "mute" }, "Impostato a mano in OPNsense: si cambia da lì.")]
+    : [d.random_mac ? el("div", { class: "warn" }, "Usa un indirizzo Wi-Fi privato: se lo cambia, l'IP fisso non vale più. Sul telefono scegli «Fisso» o disattivalo per questa rete.") : null,
+      el("label", { for: "fx" }, f.ip ? "Sempre questo indirizzo" : "Dagli sempre lo stesso indirizzo"), box, el("div", { class: f.ip ? "two" : "" }, act(f.ip ? "Cambia" : "Rendi fisso", "main", () => put(box.value.trim())(), say), f.ip ? act("Togli", "", put(null), say) : null),
+      el("div", { class: "mute" }, "Meglio fuori dall'intervallo che OPNsense assegna da solo, oppure tieni quello di adesso.")];
+  return el("details", { class: "card" }, el("summary", {}, el("b", {}, "Indirizzo IP"), el("small", { class: "mute" }, f.ip ? ` fisso, ${f.ip}` : " assegnato da OPNsense")), el("div", {}, ...body, say, el("div", { id: "fxsay", role: "status" })));
+}
 function noteCard(d) {
   const box = el("textarea", { id: "nt", rows: 3, maxlength: 1000, placeholder: "Per esempio: comprata nel 2024, garanzia nel cassetto" }, d.note || ""), say = saying();
   return el("details", { class: "card", open: !!d.note }, el("summary", {}, el("b", {}, "Appunti")), el("div", {}, box, act("Salva appunti", "", async () => { await api("/api/device", { mac: d.mac, note: box.value }); say.textContent = "Salvati."; }, say), say, el("div", { class: "mute" }, "Restano qui: non vanno a Ettore, a Claude o al SIEM.")));
@@ -536,6 +548,32 @@ Object.assign(pages, {
       d.on ? el("div", { class: "card" }, sw("fallback", "Se non risponde, usa il DNS normale", "Acceso: la casa naviga sempre, anche senza cifratura. Spento: cifratura sempre, ma se il fornitore si ferma i siti non si aprono")) : null,
       el("div", { class: "card" }, sw("catch", "Porta tutti al DNS di casa", "Anche chi ha un altro DNS impostato, come 8.8.8.8: così valgono i filtri e la cifratura. Solo IPv4"), d.bypass ? null : el("div", { class: "mute" }, "I browser con un DNS cifrato proprio lo aggirano: blocca anche «Aggiramento» nei Filtri.")),
       el("div", { class: "mute" }, "Cifra le domande, non la navigazione: l'operatore vede ancora gli indirizzi a cui ti colleghi. I dispositivi in VPN con «Anche le richieste DNS» usano il DNS della VPN. Se dopo il cambio la casa non risolve più i nomi, EzyOpn torna da solo a com'era.")];
+  },
+  async opnsense() {
+    await getCaps();
+    const top = [back("Impostazioni", "#settings"), el("h1", {}, "Aggiornamento di OPNsense")];
+    if (!caps.control) return [...top, off("--enable-control")];
+    const u = await api("/api/opnsense"), f = u.found, l = u.last, say = saying(), again = () => setTimeout(() => location.hash === "#opnsense" && show(), 4000);
+    if (u.busy) { again(); return [...top, el("div", { class: "card", role: "status" }, el("b", {}, l.text + "…"), l.snapshot ? el("div", { class: "mute" }, "Punto di ripristino: " + l.snapshot) : null, el("div", {}, "Dura di solito da 5 a 20 minuti." + (l.reboot ? " A un certo punto Internet manca, finché OPNsense si riavvia." : "")), el("div", { class: "mute" }, "Puoi chiudere la pagina. Non spegnere OPNsense. Alla fine arriva una notifica."))]; }
+    if (u.denied) return [...top, el("div", { class: "card" }, el("b", {}, "Serve un permesso in più"), el("div", {}, "In OPNsense, System, Access, Users, aggiungi all'utente ezyopn «System: Firmware» e «System: Snapshots»."),
+      el("div", { class: "warn" }, "«System: Firmware» è un permesso forte: chi avesse la chiave di EzyOpn potrebbe installare programmi in OPNsense, cioè comandarlo del tutto. Se preferisci non darlo, continua ad aggiornare da OPNsense: il resto dell'app funziona lo stesso.")), el("button", { onclick: show }, "Ho aggiunto i permessi")];
+    if (u.checking) { again(); return [...top, el("div", { class: "card", role: "status" }, "OPNsense controlla se ci sono novità…")]; }
+    const check = act("Controlla adesso", f?.kind === "update" ? "" : "main", async () => { await api("/api/opnsense", { check: true }); await show(); }, say), list = el("div", { class: "stack" });
+    const go = async () => {
+      if (!confirm(`Aggiornare OPNsense${f.to ? " alla " + f.to : ""}?\n\n` + (f.reboot ? "Si riavvia: la casa resta senza Internet per qualche minuto." : "Alcuni servizi ripartono: Internet può fermarsi per qualche secondo.") + (u.snapshot ? "\n\nPrima creo un punto di ripristino." : "\n\nATTENZIONE: non posso creare un punto di ripristino."))) return show();
+      await api("/api/opnsense", { start: true, sure: !u.snapshot }); await show();
+    };
+    return [...top, l?.step === "failed" ? el("div", { class: "warn" }, l.text, l.snapshot ? el("div", {}, `Per tornare a prima: in OPNsense, System, Snapshots, attiva «${l.snapshot}» e riavvia. Se non si apre, scegli lo stesso nome nel menu di avvio, voce Boot Environments.`) : null) : l?.step === "done" ? el("div", { class: "card pale" }, `${l.text}, ${when(l.ts)}.`, l.snapshot ? el("div", { class: "mute" }, "Punto di ripristino conservato: " + l.snapshot) : null) : null,
+      u.error ? el("div", { class: "warn" }, u.error) : null,
+      el("div", { class: "card" }, el("b", {}, !f || f.kind === "error" ? "Non ancora controllato" : f.kind === "none" ? "Nessun aggiornamento" : f.kind === "upgrade" ? "C'è una versione nuova di OPNsense" : `C'è un aggiornamento${f.to ? ": " + f.to : ""}`),
+        f?.now ? el("div", { class: "mute" }, `Installata la ${f.now}` + (u.checked ? `, controllato ${when(u.checked)}` : "")) : null, f?.why ? el("div", { class: "mute" }, f.why) : null,
+        f?.kind === "upgrade" ? el("div", {}, "È un salto di versione: fallo da OPNsense, in System, Firmware, leggendo prima le note.") : null,
+        f?.kind === "update" ? el("div", {}, (f.count === 1 ? "Un pacchetto" : `${num(f.count)} pacchetti`) + (f.reboot ? ", con riavvio di OPNsense" : ", senza riavvio")) : null,
+        f?.kind === "update" ? el("button", { onclick: async ev => { const k = ev.currentTarget; k.disabled = true; try { const n = (await api("/api/opnsense", { news: true })).news; list.replaceChildren(...(n.length ? n.map(t => el("div", {}, t)) : [el("div", { class: "mute" }, "Note non disponibili.")])); k.remove(); } catch (x) { k.disabled = false; fail(x, say); } } }, "Cosa cambia") : null, list,
+        f?.kind === "update" ? act("Aggiorna OPNsense", "main", go, say) : null, check, say),
+      f?.kind === "update" && !u.snapshot ? el("div", { class: "warn" }, u.snapshot === null ? "Per il punto di ripristino aggiungi all'utente ezyopn il permesso «System: Snapshots»." : "Niente punto di ripristino: serve OPNsense installato su ZFS. Fai prima una copia della macchina in Proxmox.") : null,
+      el("div", { class: "card row1" }, el("div", {}, el("b", {}, "Controlla ogni giorno"), el("div", { class: "mute" }, "Ti avviso quando c'è qualcosa. L'installazione parte solo da te")), el("button", { type: "button", role: "switch", class: "switch", "aria-checked": String(u.auto), "aria-label": "Controlla ogni giorno", onclick: async () => { try { await api("/api/opnsense", { auto: !u.auto }); await show(); } catch (x) { fail(x, say); } } })),
+      el("div", { class: "mute" }, "Tengo gli ultimi due punti di ripristino creati da qui; quelli fatti da te non li tocco.")];
   },
   async census() {
     await getCaps();
@@ -1001,6 +1039,7 @@ Object.assign(pages, {
       caps.notify ? el("div", { class: "card list" }, ...s.kinds.map(k => el("div", { class: "row" }, el("div", {}, el("b", {}, kinds[k])), sw(s.notify.includes(k), kinds[k], () => save({ notify: s.notify.includes(k) ? s.notify.filter(x => x !== k) : [...s.notify, k] })))),
         el("div", { class: "row" }, el("div", {}, el("b", {}, "Prova"), el("small", {}, ntfy?.error ? "Ultimo invio non riuscito: " + ntfy.error : "Manda un avviso adesso")), act("Invia", "", async () => { await api("/api/notify/test", { ok: true }); show(); }, say))) : off("--enable-notify"),
       el("a", { class: "card row1", href: "#update" }, el("div", {}, el("b", {}, "Aggiornamento di EzyOpn"), el("div", { class: "mute" }, caps.update ? "Nuova versione disponibile" : "Controlla e installa da qui")), "›"),
+      caps.control ? el("a", { class: "card row1", href: "#opnsense" }, el("div", {}, el("b", {}, "Aggiornamento di OPNsense"), el("div", { class: "mute" }, "Con un punto di ripristino prima di cominciare")), "›") : null,
       el("h2", {}, "Indagini con Claude"), brain.off ? off("--enable-claude") : el("div", { class: "card" }, el("div", { class: "row1" }, el("b", {}, "Speso questo mese"), el("div", {}, `${money(brain.spent.usd)} $ su ${num(brain.limit)}`)), el("progress", { max: brain.limit, value: brain.spent.usd, "aria-label": "Spesa del mese" }),
         brain.error ? el("div", { class: "warn" }, brain.error) : null, el("b", {}, "Modello"), opts(brain.models.map(m => [m.id, m.name.replace("Claude ", "")]), brain.model, async v => { try { await api("/api/brain", { model: v }); await show(); } catch (x) { fail(x, say); } }),
         ...brain.models.filter(m => m.id === brain.model).map(m => el("div", { class: "mute" }, `Un'indagine costa ${guess(m)}, come stima.`)), el("b", {}, "Tetto al mese"), opts([[2, "2 $"], [5, "5 $"], [10, "10 $"], [20, "20 $"]], brain.limit, async v => { try { await api("/api/brain", { limit: v }); await show(); } catch (x) { fail(x, say); } }),

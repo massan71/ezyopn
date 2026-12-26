@@ -26,13 +26,20 @@ INCOMING = "/api/firewall/filter/search_rule?rowCount=-1&interface="
 STATES = "/api/diagnostics/firewall/query_states"
 DNS_SETUP = "/api/unbound/settings/get"
 SHAPE_PIPES, SHAPE_QUEUES, SHAPE_RULES = (f"/api/trafficshaper/settings/search_{k}?rowCount=-1" for k in ("pipes", "queues", "rules"))
+DHCP_RESERVED = {"kea": "/api/kea/dhcpv4/search_reservation?rowCount=-1", "dnsmasq": "/api/dnsmasq/settings/search_host?rowCount=-1"}
+DHCP_RANGES = {"kea": "/api/kea/dhcpv4/search_subnet?rowCount=-1", "dnsmasq": "/api/dnsmasq/settings/search_range?rowCount=-1"}
+DHCP_RUNS = {"kea": "/api/kea/service/status", "dnsmasq": "/api/dnsmasq/service/status"}
+FW_STATUS, FW_RUN, FW_LOG = "/api/core/firmware/status", "/api/core/firmware/running", "/api/core/firmware/upgradestatus"
+SNAPS, SNAPS_OK = "/api/core/snapshots/search?rowCount=-1", "/api/core/snapshots/is_supported"
 BACKUP = "/api/core/backup/download/this"
-ALLOWED = {ARP, TIME, RES, NETS, RULES, NDP, SYSTEM, STATS, TEMPLATE, FORWARDS, FILTERS, GEO, OURS, IDS, IDS_SETS, IDS_STATUS, DNS_ON, DNS_LOG, DNS_WHO, DNS_HOURS, DNS_ACTIVE, DNS_TOP, DNS_STATE, DNS_SETUP, SHAPE_PIPES, SHAPE_QUEUES, SHAPE_RULES, CROWD, TAIL, TAIL_STATUS, PORTS, ASSIGNED, PENDING, *LEASES.values()}
+ALLOWED = {ARP, TIME, RES, NETS, RULES, NDP, SYSTEM, STATS, TEMPLATE, FORWARDS, FILTERS, GEO, OURS, IDS, IDS_SETS, IDS_STATUS, DNS_ON, DNS_LOG, DNS_WHO, DNS_HOURS, DNS_ACTIVE, DNS_TOP, DNS_STATE, DNS_SETUP, *DHCP_RESERVED.values(), *DHCP_RANGES.values(), *DHCP_RUNS.values(), FW_STATUS, FW_RUN, FW_LOG, SNAPS, SNAPS_OK, SHAPE_PIPES, SHAPE_QUEUES, SHAPE_RULES, CROWD, TAIL, TAIL_STATUS, PORTS, ASSIGNED, PENDING, *LEASES.values()}
 _ID = "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
 WRITES = re.compile(f"/api/(firewall/(alias/(set_item|del_item)/{_ID}|alias/reconfigure|filter/(set_rule|del_rule)/{_ID}"
                     f"|filter/toggle_rule/{_ID}/[01]|filter/apply)|diagnostics/firewall/kill_states"
                     f"|unbound/(settings/(set_dnsbl|del_dnsbl|set_dot|del_dot)/{_ID}|settings/set|service/(dnsbl|reconfigure))"
                     f"|interfaces/assignment/(add_item|del_item/opt\\d{{1,3}}|reconfigure)|routing/settings/((set_gateway|del_gateway)/{_ID}|reconfigure)"
+                    f"|kea/(dhcpv4/(set|del)_reservation/{_ID}|service/reconfigure)|dnsmasq/(settings/(set|del)_host/{_ID}|service/reconfigure)"
+                    r"|core/(firmware/(check|update|changelog/[\d.]{4,12})|snapshots/(add|del/[0-9a-f-]{36}))"
                     f"|trafficshaper/(settings/(set|del)_(pipe|queue|rule)/{_ID}|service/reconfigure)"
                     f"|firewall/d_nat/((set_rule|del_rule)/{_ID}|apply)"
                     f"|tailscale/(settings/(set|set_subnet/{_ID}|del_subnet/{_ID})|service/reconfigure)"

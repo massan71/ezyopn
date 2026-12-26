@@ -371,6 +371,9 @@ class Control:
                 self.store.set_meta("free_made", False)
                 self.store.set_meta("emergency", {})
             shaper.turn_off(self.fw, self.store, self._id)
+            if self.store.meta("fixed"):
+                from .fixed import turn_off
+                turn_off(self.fw, self.store, self._id)
             if self.store.meta("ntp_nat"):
                 from .clock import turn_off
                 turn_off(self.fw, self.store, self._id, self.tag)

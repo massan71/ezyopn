@@ -161,9 +161,9 @@ class Watch(threading.Thread):
         def updates():
             i = fw.get("/api/diagnostics/system/system_information")
             v, t = str((i.get("versions") or [""])[0]), str(i.get("updates") or "")
-            if re.search("pending|in sospeso|in attesa", t, re.I): add("warn", "OPNsense ha aggiornamenti", f"{v}. Installali da System, Firmware.")
+            if re.search("pending|in sospeso|in attesa", t, re.I): add("warn", "OPNsense ha aggiornamenti", f"{v}. Installali da Impostazioni, Aggiornamento di OPNsense.")
             elif re.search("check for|verifica|controlla", t, re.I): add("ok", "Nessun aggiornamento noto per OPNsense", v)
-            else: add("info", "Aggiornamenti di OPNsense", f"{v}. Controlla in System, Firmware.")
+            else: add("info", "Aggiornamenti di OPNsense", f"{v}. Controlla in Impostazioni, Aggiornamento di OPNsense.")
         optional("Aggiornamenti di OPNsense", "Lobby: Dashboard", updates)
         q = [w.name(m) for m, d in w.devices.items() if d.get("quarantine")]
         if q: add("warn", "Un dispositivo in quarantena" if len(q) == 1 else f"{len(q)} dispositivi in quarantena", ", ".join(q[:5]) + ". Decidi se accettare o lasciare isolato.")

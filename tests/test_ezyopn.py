@@ -1,8 +1,8 @@
-import base64, hashlib, http.client, io, json, os, re, shutil, socket, sqlite3, ssl, struct, subprocess, sys, tarfile, tempfile, threading, time, tomllib, unittest, zoneinfo, urllib.error, urllib.request, unittest.mock
+import base64, hashlib, http.client, io, json, os, re, shutil, socket, sqlite3, ssl, struct, subprocess, sys, tarfile, tempfile, threading, time, tomllib, unittest, uuid, zoneinfo, urllib.error, urllib.request, unittest.mock
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from datetime import datetime
-from ezyopn import apps, auth, backup, census, cipher, clock, console, control, detective, dhcp, dns, fingerbank, doctor, ettore, habits, household, line, lookout, mcp, notify, phone, protect, reputation, rules, shaper, scanner, setup, signs, sites, speed, tunnel, update, events, filterlog, inventory, traffic, watch
+from ezyopn import apps, auth, backup, census, cipher, clock, console, control, detective, dhcp, dns, fingerbank, fixed, doctor, ettore, habits, household, line, lookout, mcp, notify, phone, protect, reputation, rules, shaper, scanner, setup, signs, sites, speed, tunnel, update, events, filterlog, inventory, traffic, watch, upgrade
 from ezyopn.__main__ import Service
 from ezyopn.store import Store
 from ezyopn.opnsense import Opnsense, OpnError
@@ -102,6 +102,20 @@ class EndToEnd(unittest.TestCase):
 
         self.nics, self.ports, self.gws, self.nat, self.todo = {"wan": {"if": "vtnet0", "descr": "WAN"}, "lan": {"if": "vtnet1", "descr": "LAN"}, "opt1": {"if": "vlan01", "descr": "IoT"}}, {"vtnet0": "vtnet0 (bc:24:11:00:00:01)", "vtnet1": "vtnet1 (bc:24:11:00:00:02)", "vlan01": "vlan01 iot"}, {}, {}, {}
         self.slow, self.fetch, self.queries, self.clients, self.dnson, self.crowd = 0, [], [], {}, "1", False
+        self.reserved, self.dhcpstarts, self.badip = {}, [], None
+        self.boot = {"status": {"status": "none", "product": {"product_version": "26.7.11_3"}}, "log": [], "zfs": True, "snaps": [{"name": "default", "uuid": str(uuid.uuid3(uuid.NAMESPACE_DNS, "1")), "active": "NR"}], "off": 0, "asked": []}
+        def boot(p, b):  # come Firmware e Snapshots di OPNsense
+            B = self.boot
+            if p[4] == "is_supported": return {"supported": B["zfs"]}
+            if p[4].startswith("search"): return {"rows": B["snaps"]}
+            if p[4] == "add": B["snaps"].append({"name": b["name"], "uuid": str(uuid.uuid3(uuid.NAMESPACE_DNS, b["name"])), "active": "-"}) if B["zfs"] != "guasto" else None; return {"status": "ok"}
+            if p[4] == "del": B["snaps"] = [x for x in B["snaps"] if x["uuid"] != p[5]]; return {"status": "ok"}
+            if p[4] == "running": return {"status": "ready"}
+            if p[4] == "status": return B["status"]
+            if p[4] == "upgradestatus":
+                x = B["log"].pop(0) if len(B["log"]) > 1 else B["log"][0] if B["log"] else ("error", "")
+                return x if x == "giu" else {"status": x[0], "log": x[1]}
+            B["asked"].append(p[4]); return {"status": "ok", "html": "<h1>26.7.12</h1><script>x()</script><ul><li>unbound: <b>fix</b> &amp; altro</li></ul>"} if p[4] == "changelog" else {"status": "ok"}
         self.pipes = {"pipe": {}, "queue": {}, "rule": {}}
         self.unbound = {"forwarding": {"enabled": "0"}, "dots": {"dot": []}}; self.unboundstarts = 0
         self.hours, self.totals = [], {"total": 0, "top": [], "top_blocked": [], "blocked": {"total": 0}}  # vuoti, come li scrive PHP
@@ -117,6 +131,10 @@ class EndToEnd(unittest.TestCase):
             def do_GET(s):
                 me.seen.append((s.command, s.headers.get("Authorization")))
                 if any(x in s.path for x in me.forbid): s.send_response(403); s.send_header("Content-Length", "2"); s.end_headers(); s.wfile.write(b"{}"); return
+                if s.path.startswith("/api/core/firmware") or "core/snapshots" in s.path or "dhcpv4/search" in s.path or "dnsmasq/settings/search" in s.path or s.path.endswith("service/status") and "ids" not in s.path:
+                    x = boot(s.path.split("?")[0].split("/"), None) if "/core/" in s.path else {"status": "running"} if "service/status" in s.path else {"rows": [{"uuid": "11111111-1111-4111-8111-111111111111", "subnet": "192.168.1.0/24"}]} if "subnet" in s.path else {"rows": [{"uuid": "r", "start_addr": "192.168.1.100", "end_addr": "192.168.1.199"}, {"uuid": "6", "start_addr": "::1"}]} if "range" in s.path else {"rows": [{**v, "uuid": k} for k, v in me.reserved.items()]}
+                    if x == "giu": s.close_connection = True; return
+                    raw = json.dumps(x).encode(); s.send_response(200); s.send_header("Content-Length", str(len(raw))); s.end_headers(); s.wfile.write(raw); return
                 if "interfaces/assignment" in s.path or "routing/" in s.path:
                     x = {"interface": {"if": {k: {"value": v, "selected": 0} for k, v in me.ports.items()}}} if s.path.endswith("get_item") else {"status": "pending" if me.todo else "ok"} if s.path.endswith("pending") else {"rows": [{**n, "uuid": k, "identifier": k, "pending_action": me.todo.get(k, "")} for k, n in me.nics.items() if me.todo.get(k) != "delete"]}
                     raw = json.dumps(x).encode(); s.send_response(200); s.send_header("Content-Length", str(len(raw))); s.end_headers(); s.wfile.write(raw); return
@@ -152,6 +170,13 @@ class EndToEnd(unittest.TestCase):
                         if ok: me.gws[p[-1]] = g
                     elif "del_gateway" in p: out = {"result": "deleted" if me.gws.pop(p[-1], None) else "failed"}
                     else: out = {"status": "ok"}
+                elif p[2] == "core": out = boot(p, b)
+                elif p[2] in ("kea", "dnsmasq"):
+                    if p[-1] == "reconfigure": me.dhcpstarts.append(p[2]); out = {"status": "ok"}
+                    elif p[-2].startswith("del_"): out = {"result": "deleted" if me.reserved.pop(p[-1], None) else "not found"}
+                    else:
+                        x = b.get("reservation") or b["host"]; ok = UUID.fullmatch(p[-1]) and (x.get("ip_address") or x.get("ip")) != me.badip and ("host" in b or x["subnet"].startswith("1111")); out = {"result": "saved"} if ok else {"result": "failed", "validations": {"reservation.ip_address": "Duplicate entry exists."}}
+                        if ok: me.reserved[p[-1]] = x
                 elif "trafficshaper" in p and p[-1] != "reconfigure":  # come TrafficShaper.xml: numeri unici, e chi e' in uso non si toglie
                     act, kind = p[-2].split("_"); mine = me.pipes[kind]
                     if act == "del": used = any(p[-1] in (x.get("target"), x.get("pipe")) for y in me.pipes.values() for x in y.values()); out = {"result": "failed" if used else "deleted" if mine.pop(p[-1], None) else "not found"}
@@ -1125,6 +1150,40 @@ class EndToEnd(unittest.TestCase):
         finally:
             s.stop.set(); th.join(20)
         srv = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); srv.bind(("127.0.0.1", 0)); threading.Thread(target=lambda: [srv.sendto(b"\x24\x02" + bytes(46), srv.recvfrom(100)[1]), srv.sendto(b"\xe4\x00" + bytes(46), srv.recvfrom(100)[1])], daemon=True).start(); self.assertEqual([clock.answers("127.0.0.1", srv.getsockname()[1]) for _ in "12"], [True, False]); srv.close()
+
+    def test_fixed_ip(self):
+        s, th = self.controlled(); F = s.fixed; ip = s.store.one("SELECT ip FROM devices WHERE mac=?", (self.TV,))["ip"]; cam = s.store.one("SELECT ip FROM devices WHERE mac=?", (self.CAM,))["ip"]
+        try:
+            for kind, a, h in (("kea", "ip_address", "hw_address"), ("dnsmasq", "ip", "hwaddr")):
+                s.fw.dhcp = kind; self.reserved.clear(); self.dhcpstarts.clear(); self.assertEqual((F.view(self.TV)["ip"], F.view(self.TV)["mine"]), ("", None)); self.assertTrue(F.save({"mac": self.TV, "ip": ip})["same"]); x, = self.reserved.values(); self.assertEqual((x[a], x[h], self.dhcpstarts, F.view(self.TV)["mine"]), (ip, self.TV, [kind], True))
+                for bad in ("10.9.9.9", "192.168.1.0", "192.168.1.255", "x", "", cam, s.fw_ip): self.assertRaises(rules.RuleError, F.save, {"mac": self.TV, "ip": bad})
+                self.assertFalse(F.save({"mac": self.TV, "ip": "192.168.1.60"})["same"]); self.assertEqual([x[a] for x in self.reserved.values()], ["192.168.1.60"]); self.assertRaisesRegex(rules.RuleError, "riservato", F.save, {"mac": self.CAM, "ip": "192.168.1.60"})
+                self.badip = "192.168.1.61"; self.assertRaises(OpnError, F.save, {"mac": self.TV, "ip": "192.168.1.61"}); self.assertEqual([x[a] for x in self.reserved.values()], ["192.168.1.60"]); self.assertRaises(OpnError, F.save, {"mac": self.CAM, "ip": "192.168.1.61"}); self.badip = None; self.assertEqual((len(self.reserved), list(s.store.meta("fixed"))), (1, [self.TV]))
+                self.reserved["mano"] = {a: "192.168.1.70", h: self.CAM.upper()}; self.assertIs(F.view(self.CAM)["mine"], False); self.assertRaisesRegex(rules.RuleError, "a mano", F.save, {"mac": self.CAM, "ip": "192.168.1.71"}); self.assertRaises(rules.RuleError, F.save, {"mac": self.CAM, "ip": None}); F.save({"mac": self.TV, "ip": None}); self.assertEqual((list(self.reserved), s.store.meta("fixed")), (["mano"], {}))
+            s.fw.dhcp = "none"; self.assertEqual(F.kind(), "kea"); self.forbid = ("kea", "dnsmasq"); self.assertEqual(F.view(self.TV)["state"], "denied"); self.forbid = (); F.save({"mac": self.TV, "ip": ip}); s.control.remove_all(); self.assertEqual(list(self.reserved), ["mano"])
+        finally:
+            s.stop.set(); th.join(20)
+
+    def test_upgrade(self):
+        s, th = self.controlled(); U, B = s.upgrade, self.boot; U.tick, sent = .01, []; s.notify.push = lambda *a, **k: sent.append(a[2]); done = lambda: wait(lambda: not U.busy()); new = {"status": "update", "status_reboot": "1", "product": {"product_version": "26.7.11_3", "product_latest": "26.7.12"}, "all_packages": {"opnsense": {"name": "opnsense", "new": "26.7.12_1"}, "php": {"name": "php", "new": "8"}}}
+        try:
+            v = U.view(); self.assertEqual((v["found"]["kind"], v["snapshot"], v["busy"]), ("none", True, False)); self.assertRaises(rules.RuleError, U.save, {"start": True})
+            B["status"] = new; U.save({"check": True}); self.assertTrue(wait(lambda: not U.checking)); f = U.view()["found"]; self.assertEqual((f["to"], f["count"], f["reboot"]), ("26.7.12_1", 2, True)); self.assertEqual(U.save({"news": True})["news"], ["26.7.12", "• unbound: fix & altro"])
+            # con riavvio: punto di ripristino, sparisce, torna. Intanto nessun allarme «non risponde»
+            self.pending = "x"; ver = {"v": "26.7.12_1"}; real = s.fw.get; s.fw.get = lambda p: {"versions": [f"OPNsense {ver['v']}-amd64"]} if p == "/api/diagnostics/system/system_information" else real(p)
+            B["log"] = [("done", "***GOT REQUEST TO CHECK*** ***DONE***")] * 2 + [("running", "***GOT REQUEST TO UPDATE***")] * 3 + ["giu", ("running", "Installo"), ("reboot", "***GOT REQUEST TO UPDATE*** ***REBOOT***"), ("reboot", "***GOT REQUEST TO UPDATE*** ***REBOOT***"), "giu", "giu", ("error", "")]; U.save({"start": True}); self.assertRaises(rules.RuleError, U.save, {"start": True}); done(); x = U.state(); self.assertEqual((x["step"], B["asked"][-1]), ("done", "update"), x); self.assertIn(x["snapshot"], [z["name"] for z in B["snaps"]]); self.assertIn("26.7.12_1", sent[-1])
+            # tiene solo due dei nostri punti, e mai quelli altrui
+            B["snaps"] += [{"name": f"ezyopn-2020010{i}-000000", "uuid": str(uuid.uuid4()), "active": "-"} for i in (1, 2)] + [{"name": "mio", "uuid": "m", "active": "-"}]; B["log"] = [("done", "***GOT REQUEST TO UPDATE*** ***DONE***")]; time.sleep(1.1); U.save({"start": True}); done(); names = [z["name"] for z in B["snaps"]]; self.assertEqual((len([z for z in names if z.startswith("ezyopn-")]), "mio" in names, "default" in names), (2, True, True))
+            # guasti: a meta', versione sbagliata, punto non creato, senza ZFS
+            B["log"] = [("done", "Partial update failure detected")]; time.sleep(1.1); U.save({"start": True}); done(); self.assertEqual(U.state()["step"], "failed"); ver["v"] = "26.7.11_3"; B["log"] = [("done", "***GOT REQUEST TO UPDATE*** ***DONE***")]; time.sleep(1.1); U.save({"start": True}); done(); self.assertIn("non con la 26.7.12", U.state()["text"])
+            B["zfs"], n = "guasto", len(B["asked"]); time.sleep(1.1); U.save({"start": True}); done(); self.assertIn("niente è cambiato", U.state()["text"]); self.assertEqual(len(B["asked"]), n); B["zfs"] = False; self.assertRaisesRegex(rules.RuleError, "ripristino", U.save, {"start": True}); ver["v"] = "26.7.12_1"; U.save({"start": True, "sure": True}); done(); self.assertEqual(U.state()["step"], "done")
+            B["status"] = {**new, "status": "upgrade"}; self.assertRaisesRegex(rules.RuleError, "salto", U.save, {"start": True})
+            B["status"] = new; ver["v"] = "26.7.12_1"; B["log"] = [("done", "***GOT REQUEST TO CHECK*** ***DONE***")]; U.save({"start": True, "sure": True}); done(); self.assertIn("occupato", U.state()["text"]); B["log"] = [("reboot", "***GOT REQUEST TO UPDATE*** ***REBOOT***"), "giu", ("reboot", "***GOT REQUEST TO UPDATE*** ***REBOOT***")]; U.save({"start": True, "sure": True}); done(); self.assertEqual(U.state()["step"], "done")
+            # EzyOpn riparte a meta': riprende a seguire
+            s.store.set_meta("fw_update", {"step": "reboot", "text": "", "to": "26.7.12_1", "started": time.time(), "ts": 1}); B["log"] = ["giu", ("error", "")]; again = upgrade.Upgrade(s); again.tick = .01; self.assertTrue(again.busy()); again.follow(); self.assertEqual(again.state()["step"], "done")
+            self.forbid = ("core/",); U.found = None; self.assertTrue(U.view()["denied"]); self.forbid = (); self.assertFalse(U.view()["denied"]); self.assertRaises(OpnError, s.fw.save, "/api/core/firmware/poweroff", {}); self.assertRaises(OpnError, s.fw.save, "/api/core/firmware/install/x", {})
+        finally:
+            s.stop.set(); th.join(20)
 
     def test_cipher(self):
         # la domanda e la prova cifrata, contro un server vero con un certificato di prova
