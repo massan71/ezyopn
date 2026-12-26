@@ -163,8 +163,8 @@ const pages = {
         x.handled ? null : x.kind === "site" ? siteAlarm(x) : x.kind === "threat" && x.about && caps.control ? threatAlarm(x) : x.quarantine ? el("div", { class: "two" }, act("Accetta", "main", async () => { await api("/api/accept", { mac: x.mac }); show(); }), act("Lascia isolato", "", async () => { await api("/api/alarm", { id: x.id }); show(); }))
           : !x.mac ? act("Segna come visto", "", async () => { await api("/api/alarm", { id: x.id }); show(); }) : el("div", { class: caps.control && !x.hold ? "two" : "" },
           caps.control && !x.hold ? act("Blocca", "stop", async () => { await hold(x.mac, "block"); await api("/api/alarm", { id: x.id }); show(); }) : null,
-          act(caps.control && !x.hold ? "È normale" : "Segna come visto", "", async () => { await api("/api/alarm", { id: x.id }); show(); })),
-        x.mute && !x.handled ? act(x.kind === "site" ? "Non avvisarmi più per questo dispositivo" : "Non avvisarmi più di questo", "", async () => { await api("/api/mute", { id: x.id }); show(); }) : null,
+          act(caps.control && !x.hold ? "Ignora allarme" : "Segna come visto", "", async () => { await api("/api/alarm", { id: x.id }); show(); })),
+        x.mute && !x.handled ? act(x.mac ? "Ignora sempre su questo dispositivo" : "Ignora sempre", "", async () => { await api("/api/mute", { id: x.id }); show(); }) : null,
         investigateButton(x)))
         : [el("div", { class: "card" }, "Nessun allarme. Ti avviso qui di dispositivi nuovi, comportamenti insoliti e interruzioni.")])];
   },

@@ -36,7 +36,7 @@ Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsen
 - **Stato:** una riga per ogni funzione, attiva, spenta o ferma, con il motivo e come sistemarla ([schermata](docs/stato.png)). Avvisa se qualcosa resta fermo.
 - **Copia di sicurezza:** ogni notte e prima di ogni aggiornamento, cifrata con una frase che conosci solo tu.
 - **Avvisi sui siti:** ti avvisa se un dispositivo chiede siti per adulti, scommesse, pirateria o altri elenchi, anche tuoi. Dall'avviso blocchi il sito o l'intero elenco ([schermata](docs/avvisi-siti.png)).
-- **Segnali di ntopng:** con il plugin facoltativo, avvisa di malware noti, dati nascosti nel DNS, siti dai nomi casuali e traffico mascherato, e propone di bloccare il sito o l'indirizzo.
+- **Segnali di ntopng:** con il plugin facoltativo, avvisa di malware noti, dati nascosti nel DNS, siti dai nomi casuali, e propone di bloccare il sito o l'indirizzo. I segnali incerti, che in una casa sono quasi sempre falsi allarmi, restano nello storico e avvisano solo se il dispositivo ne ha dato anche uno serio.
 - **Allarmi:** dispositivi nuovi, una telecamera che invia molto più del solito, posti mai visti, orari insoliti, contatti a intervalli regolari, collegamenti aperti per ore, DNS esterni, porte aperte, limite dati, interruzioni ([schermata](docs/allarmi.png)).
 - **Linea Internet:** ritardo, perdite, storico delle interruzioni e prova di velocità ([schermata](docs/linea.png)).
 - **Sicurezza:** porte aperte da Internet, dispositivi esposti, aggiornamenti di OPNsense ([schermata](docs/sicurezza.png)).

@@ -418,7 +418,7 @@ class Service:
                                " LEFT JOIN devices d USING(mac) LEFT JOIN holds h USING(mac) LEFT JOIN inquiries i ON i.alarm=a.id ORDER BY a.handled, a.id DESC LIMIT 100")]
 
     def mute(self, b):
-        """«Non avvisarmi più»: vale per quel tipo di avviso e quel dispositivo."""
+        """«Ignora sempre»: vale per quel tipo di avviso e quel dispositivo."""
         a = self.store.one("SELECT * FROM alarms WHERE id=?", (int(b["id"]),))
         if not a or not a["mute"]: return None
         self.house.change(mute=sorted({*self.house.settings()["mute"], a["mute"]}))

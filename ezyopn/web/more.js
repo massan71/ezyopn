@@ -321,7 +321,7 @@ function threatAlarm(x) {
   return el("div", { class: "stack" }, el("div", { class: "mute" }, "Propongo di bloccarlo:"), el("div", { class: "two" },
       a.site ? act("Blocca il sito", "stop", async () => { if (!askBlock(a.site)) return show(); await api("/api/site", { domain: a.site, what: "block" }); await done(); }) : null,
       a.ip ? act("Blocca l'indirizzo", "stop", async () => { if (!await blockIp(a.ip, x.mac)) return show(); await done(); }) : null),
-    el("div", { class: "two" }, x.mac && !x.hold ? act("Isola il dispositivo", "", async () => { if (!confirm(`Togliere la rete a ${name(x)}?`)) return show(); await hold(x.mac, "block"); await done(); }) : null, act("È normale", "", done)));
+    el("div", { class: "two" }, x.mac && !x.hold ? act("Isola il dispositivo", "", async () => { if (!confirm(`Togliere la rete a ${name(x)}?`)) return show(); await hold(x.mac, "block"); await done(); }) : null, act("Ignora allarme", "", done)));
 }
 // Indagini: il modello legge il fascicolo dell'avviso e propone, la persona decide.
 const money = n => Number(n).toLocaleString("it-IT", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -800,7 +800,7 @@ Object.assign(pages, {
         p.ids && p.ids_ready && !p.busy ? el("div", { class: "mute" }, "Attivo.") : null,
         p.ids && p.ids_own ? el("div", { class: "mute" }, "Era già acceso: EzyOpn legge gli avvisi e non cambia le tue impostazioni.") : null, p.errors.alerts ? el("div", { class: "mute" }, "Avvisi non leggibili: " + p.errors.alerts) : null],
         "Accendere Suricata in OPNsense?\n\nUsa parecchia memoria, in media tra mezzo e un gigabyte, e un po' di processore. Controlla la Home dopo qualche minuto."),
-      p.plugin ? part("signs", "Segnali di ntopng", "Malware noti, dati nascosti nel DNS, siti dai nomi casuali, traffico mascherato. Avvisa e propone il blocco", [p.signs && p.signs_error ? el("div", { class: "warn" }, "Non disponibili: " + p.signs_error) : null, p.signs ? el("div", { class: "mute" }, "Quello che segnala anche Suricata compare una volta sola. Alcuni antivirus usano il DNS in modo simile a chi nasconde dati.") : null],
+      p.plugin ? part("signs", "Segnali di ntopng", "Indirizzi malevoli, malware noti, dati nascosti nel DNS, siti dai nomi casuali. Avvisa e propone il blocco", [p.signs && p.signs_error ? el("div", { class: "warn" }, "Non disponibili: " + p.signs_error) : null, p.signs ? el("div", { class: "mute" }, "Quello che segnala anche Suricata compare una volta sola. I segnali incerti restano qui sotto, senza avvisarti, a meno che lo stesso dispositivo non ne abbia dato anche uno serio.") : null],
         "Accendere i segnali di ntopng?\n\nIl plugin analizza la copia del traffico di casa. Le app usate restano spente, se lo sono.")
         : el("a", { class: "card row1", href: "#apps" }, el("div", {}, el("b", {}, "Segnali di ntopng"), el("div", { class: "mute" }, "Facoltativi: servono i dati del plugin")), "›"),
       p.blocked.length ? el("details", { class: "card" }, el("summary", {}, el("b", {}, `Indirizzi bloccati da te, ${p.blocked.length}`)), el("div", {}, ...p.blocked.slice().reverse().map(x => el("div", { class: "row" }, el("div", {}, el("b", {}, x.ip), el("small", {}, when(x.ts))), act("Togli", "", async () => { await api("/api/protection/block", { ip: x.ip, on: false }); await show(); }, say))))) : null,

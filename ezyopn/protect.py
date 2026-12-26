@@ -104,7 +104,7 @@ class Protect(threading.Thread):
     def settings(self): return {"lists": False, "crowd": False, "behave": False, "pause": False, "ids": False, "signs": False, "free": [], "blocked": [], **self.svc.house.settings()["protect"]}
 
     # --- eventi
-    def record(self, cat, mac, other, text, detail="", n=1, about=None):
+    def record(self, cat, mac, other, text, detail="", n=1, about=None, mute=""):
         s = self.settings()
         if mac in s["free"]: return
         now = time.time()
@@ -114,7 +114,7 @@ class Protect(threading.Thread):
         if cat == "other" or not mac: return
         if self.store.one("SELECT 1 FROM alarms WHERE kind='threat' AND mac=? AND message LIKE ? ESCAPE '!' AND ts>?", (mac, text.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%", now - 86400)): return
         if self.store.one("SELECT COUNT(*) n FROM alarms WHERE kind='threat' AND ts>?", (now - 3600,))["n"] >= 10: return
-        self.svc.alarm("threat", mac, text + (f": {detail}" if detail else f", {other}" if other else ""), about=about)
+        self.svc.alarm("threat", mac, text + (f": {detail}" if detail else f", {other}" if other else ""), about=about, mute=mute)
 
     def blocked(self, items):
         """Collegamenti fermati dagli elenchi: (mac, destinazione, elenco)."""

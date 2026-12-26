@@ -80,7 +80,7 @@ class Habits:
             for mac, dst in asked: self.tell("dns", mac, f"Usa un DNS esterno ({dst}): può aggirare i filtri", days=30)
 
     def tell(self, sub, mac, text, days=1, kind="strange", about=None):
-        """Un avviso per dispositivo e per tipo, con una pausa prima del successivo. Rispetta «Non avvisarmi più»."""
+        """Un avviso per dispositivo e per tipo, con una pausa prima del successivo. Rispetta «Ignora sempre»."""
         if self.svc.carrier(mac): return False
         key = f"{sub}:{mac or ''}"
         last = self.store.meta("told", {})
