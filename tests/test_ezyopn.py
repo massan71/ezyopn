@@ -711,6 +711,8 @@ class EndToEnd(unittest.TestCase):
             # riepilogo
             s.house.save_settings({"brief": "00:00"}); s.watch.morning(force=True)
             b = s.home(None)["brief"]; self.assertIn("inviati", b["facts"]); self.assertIn("1 allarme da vedere", b["facts"])
+            s.brief_read({"day": b["day"]}); self.assertIsNone(s.home(None)["brief"]); self.assertEqual(s.store.one("SELECT text, facts FROM briefs"), {"text": "", "facts": ""}); s.watch.morning(); self.assertIsNone(s.home(None)["brief"])  # letto: non torna
+            s.watch.morning(force=True)
             # regole inutili
             c, spec = s.control, {"action": "block", "who": {"type": "devices", "macs": [self.TV]}, "what": {"type": "internet"}, "ports": "all", "when": None}
             ids = [c.add(x)["id"] for x in (spec, {**spec, "ports": "web"}, {**spec, "who": {"type": "devices", "macs": [self.CAM]}, "what": {"type": "address", "list": ["151.101.1.1"]}},
@@ -1172,6 +1174,12 @@ class EndToEnd(unittest.TestCase):
         self.assertTrue(150e6 < v["last"][0]["down"] < 330e6, v); self.assertGreater(v["last"][0]["up"], 1e6)  # circa 4 x 80 Mbit/s
         with self.assertRaises(rules.RuleError): p.start()  # non subito dopo
         p.store.set_meta("speed", []); ok[0] = False; p.start(); self.assertTrue(wait(lambda: not p.running, 20)); self.assertIn("429", p.error)
+        # da sola: ogni quattro ore, non a linea ferma, non con un limite di dati, non se la spegni
+        ok[0], now, runs = True, time.time(), []
+        with unittest.mock.patch.object(p, "start", lambda secs=None: runs.append(secs)):
+            p.tick(now=now + 14000); p.tick(down=True, now=now + 14500); p.tick(metered=True, now=now + 14500); self.assertEqual(runs, [])
+            p.tick(now=now + 14500); self.assertEqual(runs, [1.5]); p.save({"auto": False}); p.tick(now=now + 14500); self.assertEqual(len(runs), 1)
+            p.save({"auto": True}); p.tick(metered=True, now=now + 14500); self.assertEqual(len(runs), 2)
         srv.shutdown(); srv.server_close()
 
     def test_notify(self):
@@ -1375,9 +1383,11 @@ class EndToEnd(unittest.TestCase):
             self.refuse = True
             with self.assertRaises(OpnError): T.who({"macs": [self.TV]})
             self.assertTrue(s.house.settings()["vpn"]["all"]); self.refuse = False; s.control.tick()
+            b = s.home(None)["vpn"]; self.assertEqual((b["on"], b["up"], b["all"], b["ip"]), (True, True, True, "203.0.113.24"))
             # VPN caduta: un avviso solo, regole ancora li'
             up[0] = False; now = time.time()
             for t in (0, 60, 200, 400): T.poll(now + t)
+            self.assertEqual((s.home(None)["vpn"]["on"], s.home(None)["vpn"]["up"]), (True, False))
             al = [a for a in s.alarms(None) if a["kind"] == "vpn"]; self.assertEqual((len(al), "senza Internet" in al[0]["message"], bool(by("fuori dalla VPN"))), (1, True, True)); self.assertEqual({x["key"]: x["state"] for x in s.health.check()}["vpn"], "bad")
             # prova fallita: torna la configurazione di prima
             T.attempt({**good, "place": "Italy"}); settled(); self.assertEqual((T.info["config"]["place"], bool(T.info["error"])), ("Switzerland", True)); up[0] = True

@@ -56,11 +56,14 @@ class Watch(threading.Thread):
         super().__init__(daemon=True, name="watch")
         self.svc, self.store = svc, svc.store
 
+    def line(self):
+        self.svc.speed.tick(self.svc.metered(), bool(self.svc.line and self.svc.line.down))
+
     def run(self):
         n, h = 0, self.svc.habits
         while not self.svc.stop.wait(60):
             n += 1
-            for every, job in ((5, self.unusual), (30, self.hits), (1, self.morning), (360, self.svc.updates.check), (1, h.offline), (5, h.beacon), (5, h.long), (5, h.night), (10, h.plan), (15, h.ports), (1440, h.clean)):
+            for every, job in ((5, self.unusual), (1, self.line), (30, self.hits), (1, self.morning), (360, self.svc.updates.check), (1, h.offline), (5, h.beacon), (5, h.long), (5, h.night), (10, h.plan), (15, h.ports), (1440, h.clean)):
                 if n % every and not (every == 360 and n == 1): continue  # gli aggiornamenti anche appena acceso
                 try: job()
                 except Exception as e: log.warning("%s: %s", job.__name__, e)
@@ -71,6 +74,7 @@ class Watch(threading.Thread):
     def unusual(self, hour=None):
         """Confronta l'ora in corso con le abitudini dell'ultima settimana. Prima di tre giorni di dati non giudica."""
         hour = hour or int(time.time() // 3600)
+        own = self.svc.world().my_mac  # le prove di velocita' inviano molto
         def scan(table, col, floor, kind, text):
             start = self.store.one(f"SELECT MIN(hour) h FROM {table}")["h"]
             if start is None or start > hour - 72: return
@@ -79,7 +83,7 @@ class Watch(threading.Thread):
             for mac, h in by.items():
                 now, before = h.pop(hour, 0), list(h.values())
                 usual = sum(before) / span
-                if not self.svc.carrier(mac) and before and now > max(floor, 5 * usual, 1.5 * max(before)) and self._once(kind, mac): self.svc.alarm(kind, mac, text(now, usual))
+                if not self.svc.carrier(mac) and not (kind == "upload" and mac == own) and before and now > max(floor, 5 * usual, 1.5 * max(before)) and self._once(kind, mac): self.svc.alarm(kind, mac, text(now, usual))
         scan("usage", "up", 200 * MB, "upload", lambda n, u: f"Invia molti più dati del solito: {size(n)} in quest'ora, di solito {size(u)}")
         scan("blocks", "n", 300, "blocks", lambda n, u: f"Molti più blocchi del solito: {n} in quest'ora, di solito {u:.0f}")
 

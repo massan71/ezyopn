@@ -198,7 +198,7 @@ Per ripristinare: `pct push 105 copia.bak /root/copia.bak` e poi `pct exec 105 -
 
 **VPN creata a mano.** Con il [plugin](#plugin-vpn) questo passo non serve. Senza, crea prima in OPNsense la VPN, il suo gateway e la regola NAT in uscita. Se il gateway cade, OPNsense usa la linea normale; per evitarlo attiva «Skip rules when gateway is down» in Firewall, Settings, Advanced. Una regola «Consenti» creata nell'app viene prima e fa uscire dalla linea normale.
 
-**Traffico e linea.** Il traffico si calcola ogni 30 secondi dai collegamenti di OPNsense: quelli brevissimi possono sfuggire. La linea si misura con un collegamento a `1.1.1.1` e `8.8.8.8`; si cambiano o si spengono in `[line]`. La prova di velocità parte solo quando la chiedi, usa i server di Cloudflare e può consumare fino a 3 GB.
+**Traffico e linea.** Il traffico si calcola ogni 30 secondi dai collegamenti di OPNsense: quelli brevissimi possono sfuggire. La linea si misura con un collegamento a `1.1.1.1` e `8.8.8.8`; si cambiano o si spengono in `[line]`. La prova di velocità parte ogni quattro ore, o quando la chiedi; quella automatica si spegne in Linea Internet, ed è già spenta se hai impostato un limite di dati mensile. Usa i server di Cloudflare e può consumare fino a 3 GB.
 
 ### Riconoscimento dei dispositivi
 

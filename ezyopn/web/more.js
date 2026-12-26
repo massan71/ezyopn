@@ -269,6 +269,14 @@ async function vpnModule(v) {
 }
 let vpnStart = 0; // da quale passo ricominciare quando si cambia una cosa sola
 
+// Pagina principale: linea e VPN in una riga ciascuna.
+const homeRow = (href, a, b, x, sub) => el("a", { class: "row", href }, el("div", {}, el("b", {}, a), b ? el("small", {}, b) : null), el("div", { class: "num" }, x + " ›", sub ? el("small", {}, sub) : null));
+function lineRow(h) {
+  const l = h.line, x = h.speed, t = x.last[0];
+  return homeRow("#line", "Linea Internet", x.running ? "Misuro la velocità…" : t ? `${speed(t.down)} in arrivo, ${speed(t.up)} in invio, misurati ${when(t.ts)}` : "Velocità non ancora misurata", !l ? "Vedi" : l.down ? "Non funziona" : l.ms == null ? "In attesa" : "Funziona", l && !l.down && l.ms != null ? dec(l.ms) + " ms" : "");
+}
+const vpnRow = v => homeRow("#vpn", "VPN", v.on ? (v.all ? "Tutta la casa" : v.n === 1 ? "1 dispositivo" : v.n + " dispositivi") + (v.up && v.country ? ", esce da " + land(v.country) : "") : "Tutti escono dalla linea normale", !v.on ? "Spenta" : v.up ? "Accesa" : v.busy ? "Si collega…" : "Non risponde", v.up ? v.ip : "");
+
 // Tailscale: entrare in casa da fuori. L'accesso si fa sul sito di Tailscale, qui non passa nessuna chiave.
 let tailForm = null;
 async function tailCards() {
@@ -642,7 +650,9 @@ Object.assign(pages, {
       best ? el("div", { class: "two" }, ...[["down", "Scarica a"], ["up", "Invia a"]].map(([k, t]) => el("div", {}, el("div", { class: "mute" }, t), el("div", { class: "big" }, speed(best[k]))))) : null,
       best ? el("div", { class: "mute" }, "Misurata " + when(best.ts)) : null, x.error ? el("div", { class: "mute" }, "Prova non riuscita: " + x.error) : null,
       x.running ? el("div", { role: "status" }, x.running === "down" ? "Misuro lo scaricamento…" : "Misuro l'invio…") : act("Misura adesso", "main", async () => { await api("/api/speed", { ok: true }); await show(); }, say), say,
-      el("div", { class: "mute" }, "Dura una ventina di secondi e usa i server di Cloudflare. Consuma dati: su una linea da 1 Gbit/s fino a 3 GB. Sulle linee molto veloci può fermarsi prima, al limite del container."),
+      el("div", { class: "mute" }, "Dura una ventina di secondi e usa i server di Cloudflare. Consuma dati: su una linea da 1 Gbit/s fino a 3 GB. Quella automatica dura la metà. Sulle linee molto veloci può fermarsi prima, al limite del container."),
+      el("div", { class: "row1" }, el("div", {}, el("b", {}, "Misura da sola ogni 4 ore"), el("div", { class: "mute" }, "Su una linea da 1 Gbit/s circa 1 GB a prova, 6 al giorno.")),
+        el("button", { type: "button", role: "switch", class: "switch", "aria-checked": String(x.auto), "aria-label": "Misura da sola ogni 4 ore", onclick: async e => { e.currentTarget.disabled = true; try { await api("/api/speed/auto", { auto: !x.auto }); await show(); } catch (er) { fail(er, say); } } })),
       x.last.length > 1 ? el("details", {}, el("summary", {}, "Prove precedenti"), ...x.last.slice(1).map(p => info(when(p.ts), "", `${speed(p.down)} / ${speed(p.up)}`))) : null);
     if (l.off) return [back("Home", "#home"), el("h1", {}, "Linea Internet"), test, el("div", { class: "card" }, "La misura di ritardo e interruzioni è spenta nella configurazione.")];
     return [back("Home", "#home"), el("h1", {}, "Linea Internet"), l.down ? el("div", { class: "warn" }, "Internet non funziona in questo momento.") : null,

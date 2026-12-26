@@ -205,6 +205,12 @@ class Tunnel(threading.Thread):
                 **{k: i.get(k) for k in ("on", "up", "since", "version", "wanted", "config", "ip", "country", "city", "rx", "tx", "busy", "detail")}, "last_error": i.get("error"),
                 "next": self._next(v) if (v := self.settings())["every"] and v["on"] else None, "turns": self.store.meta("vpn_turns") or []}
 
+    def brief(self):
+        """Per la pagina principale."""
+        i, v = self.info or {}, self.settings()
+        on = bool(v["on"] and v["gateway"] == NAME)
+        return {"on": on, "up": bool(on and i.get("up") and not self.error), "busy": i.get("busy") or "", "country": i.get("country", ""), "ip": i.get("ip", ""), "all": v["all"], "n": len(v["macs"])}
+
     def providers(self, q):
         if not self.known or self.known[0] != (self.info or {}).get("version"): self.known = ((self.info or {}).get("version"), self._ask(self.plugin.providers))
         return self.known[1]
