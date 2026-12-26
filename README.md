@@ -60,6 +60,7 @@ Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsen
 - **Ettore:** il copilota, con l'API di Ollama. Risponde sulla rete, prepara le regole e scrive il riepilogo del mattino.
 - **Riconoscimento** del tipo di dispositivo con Fingerbank, facoltativo.
 - **DNS cifrato** con il fornitore che scegli, anche per chi ha impostato un altro DNS.
+- **Linea fluida** anche durante i download, **linea lenta** al posto della pausa, **accesso d'emergenza** e **ricerca sicura**.
 - **Scansione della rete:** porte aperte e servizi di tutti i dispositivi, con un avviso quando ne compare una nuova.
 - **Controllo di sicurezza** di un dispositivo con Nuclei: falle note e password di fabbrica, facoltativo.
 - **Plugin facoltativo: app usate** da ogni dispositivo e persona ([schermata](docs/app.png)).
@@ -67,7 +68,7 @@ Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsen
 
 Appena installato legge soltanto. Tutto ciò che modifica la rete si attiva a parte. Usa l'API ufficiale e la libreria standard di Python, senza altre dipendenze.
 
-> In uso su un sistema vero con OPNsense 26.7: installazione, app, pausa, regole, traffico, linea, filtri DNS, siti visitati, blocco dei paesi, elenchi di indirizzi pericolosi, Suricata, plugin ntopng, Fingerbank, notifiche, Ettore, Tailscale e collegamento con Claude. Provati per ora solo con un OPNsense simulato: DNS cifrato, scansione della rete, elenchi con indirizzi e nelle regole, gruppi, modalità, quarantena, VPN per dispositivo, VirusTotal, plugin VPN (il tunnel è provato con gluetun vero, le regole solo simulate), CrowdSec, controllo dei dispositivi con Nuclei, indagini con Claude, copia di sicurezza, Home Assistant e tunnel Cloudflare. Se qualcosa non va, apri una segnalazione.
+> In uso su un sistema vero con OPNsense 26.7: installazione, app, pausa, regole, traffico, linea, filtri DNS, siti visitati, blocco dei paesi, elenchi di indirizzi pericolosi, Suricata, plugin ntopng, Fingerbank, notifiche, Ettore, Tailscale e collegamento con Claude. Provati per ora solo con un OPNsense simulato: ricerca sicura, accesso d'emergenza, linea fluida e lenta, orologio di casa, DNS cifrato, scansione della rete, elenchi con indirizzi e nelle regole, gruppi, modalità, quarantena, VPN per dispositivo, VirusTotal, plugin VPN (il tunnel è provato con gluetun vero, le regole solo simulate), CrowdSec, controllo dei dispositivi con Nuclei, indagini con Claude, copia di sicurezza, Home Assistant e tunnel Cloudflare. Se qualcosa non va, apri una segnalazione.
 
 EzyOpn è un progetto indipendente, non affiliato a OPNsense o Deciso.
 
@@ -189,6 +190,16 @@ OPNsense non ha permessi di sola lettura per queste pagine: ognuno dà anche la 
 **Siti visitati.** Il registro legge le statistiche di Unbound: si accendono in OPNsense, Reporting, Unbound DNS. È spento all'inizio, dura tre giorni (o uno, o sette) e si cancella quando lo spegni. Non va a Ettore, a Claude o al SIEM; i siti che scegli di bloccare o consentire compaiono invece nella cronologia delle modifiche. OPNsense conserva per conto suo le richieste per sette giorni. Mostra i nomi chiesti al DNS, non le pagine lette. Avvisa chi vive in casa prima di accenderlo.
 
 **Scansione della rete.** Dalla pagina Sicurezza. Prova oltre mille porte TCP su ogni dispositivo collegato, a ritmo lento, e riconosce il servizio che risponde; segnala quelli pericolosi, come Telnet, o un database che risponde senza password. La prima volta fa da riferimento, poi avvisa delle porte nuove. Con Nuclei attivo cerca anche falle note e password di fabbrica, solo dove c'è qualcosa di aperto. Parte quando la chiedi o, se vuoi, una notte alla settimana. Non usa Nmap: la sua licenza non è compatibile con quella di EzyOpn. OPNsense, EzyOpn, le porte delle stampanti e i dispositivi che escludi restano fuori.
+
+**Ricerca sicura.** Un interruttore nella pagina Filtri, per tutta la casa: usa la funzione di Unbound per Google, YouTube, Bing, DuckDuckGo e gli altri motori che OPNsense conosce. Spegnendola torna l'impostazione che c'era prima.
+
+**Accesso d'emergenza.** Dalla pagina di un dispositivo: per 15 minuti, un'ora o quattro non valgono pause, blocchi, regole, elenchi, paesi e filtri DNS. Chi passa dalla VPN continua a usarla. Per saltare anche i filtri DNS serve il permesso `Firewall: NAT: Destination NAT`: in quel periodo il dispositivo usa il DNS senza filtri di Quad9.
+
+**Linea fluida e linea lenta.** Usano il Traffic Shaper di OPNsense e il permesso `Firewall: Shaper`. «Linea fluida», nella pagina Linea, divide la linea in modo equo con FQ-CoDel, così un download non rovina videochiamate e giochi; parte dal 90% della velocità misurata e, se Internet non risponde più, torna indietro. «Rallenta» porta un dispositivo, o un gruppo a tempo scaduto, a 1 Mbit/s; la rete di casa resta veloce. Con regole dello Shaper create a mano la linea fluida non si accende.
+
+**Orologio di casa.** Dalle Impostazioni: le richieste dell'ora verso Internet arrivano a OPNsense (solo IPv4, permesso `Firewall: NAT: Destination NAT`).
+
+**Appunti e accensione da remoto.** Nella pagina di ogni dispositivo. L'accensione usa Wake-on-LAN e funziona solo nella stessa rete di EzyOpn.
 
 **DNS cifrato.** Dalla pagina Filtri. Unbound manda le richieste a un fornitore con DNS over TLS: Quad9, DNS4EU, Cloudflare, Google o uno tuo. L'operatore non vede più quali siti cerchi, il fornitore sì; i filtri continuano a valere. EzyOpn prova prima il fornitore, compreso il certificato, poi controlla che la casa risolva ancora i nomi e altrimenti torna indietro. Se in OPNsense è acceso «Use System Nameservers», o c'è già un DNS over TLS per tutti i siti, te lo dice e non tocca nulla. «Porta tutti al DNS di casa» reindirizza anche chi ha impostato un altro DNS (solo IPv4) e chiede il permesso `Firewall: NAT: Destination NAT`.
 

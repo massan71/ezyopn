@@ -21,7 +21,7 @@ MODES = {"night": {"name": "Notte", "groups": [], "rules": [], "newcomers": "usu
          "away": {"name": "Vacanza", "groups": [], "rules": [], "newcomers": "quarantine", "when": None}}
 # «gateway» puo' essere uno creato a mano in OPNsense, oppure quello del plugin: solo per il plugin valgono on, all, free e dns
 VPN = {"gateway": "", "macs": [], "on": False, "all": False, "free": [], "dns": False, "every": 0, "places": []}
-DEFAULTS = {"quarantine": False, "brief": "", "notify": list(KINDS), "vpn": VPN, "filters": {}, "lists": [], "census": {}, "cipher": {}, "watch": {}, "claude": {}, "sites": {}, "apps": {}, "domains": {"allow": [], "block": []}, "geo": {"on": [], "free": []}, "geo_trial": None, "protect": {}, "habits": {}, "mute": [], "modes": MODES,
+DEFAULTS = {"quarantine": False, "brief": "", "notify": list(KINDS), "vpn": VPN, "filters": {}, "lists": [], "census": {}, "cipher": {}, "fluid": {}, "watch": {}, "claude": {}, "sites": {}, "apps": {}, "domains": {"allow": [], "block": []}, "geo": {"on": [], "free": []}, "geo_trial": None, "protect": {}, "habits": {}, "mute": [], "modes": MODES,
             "mode": None, "mode_until": None, "mode_skip": None}
 
 
@@ -105,8 +105,8 @@ class Household:
         if self.store.one("SELECT 1 FROM groups WHERE name=? AND id<>?", (name, int(gid or 0))): raise RuleError("C'è già un gruppo con questo nome.")
         with self.store.lock:
             if gid:
-                if not self.store.write("UPDATE groups SET name=?, daily=?, sched=? WHERE id=?", (name, daily, json.dumps(when), int(gid))): raise RuleError("Gruppo non trovato.")
-            else: gid = self.store.insert("INSERT INTO groups(name,daily,sched) VALUES(?,?,?)", (name, daily, json.dumps(when)))
+                if not self.store.write("UPDATE groups SET name=?, daily=?, sched=?, soft=? WHERE id=?", (name, daily, json.dumps(when), int(b.get("soft") is True), int(gid))): raise RuleError("Gruppo non trovato.")
+            else: gid = self.store.insert("INSERT INTO groups(name,daily,sched,soft) VALUES(?,?,?,?)", (name, daily, json.dumps(when), int(b.get("soft") is True)))
             self.store.write("DELETE FROM members WHERE gid=?", (int(gid),))
             for m in macs: self.store.write("INSERT INTO members VALUES(?,?)", (int(gid), m))
         return int(gid)
@@ -157,7 +157,7 @@ class Household:
             elif when and in_window(when, local): why = "orario"
             elif g["daily"] and gone >= g["daily"]:
                 why, until = "tempo finito", (local.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)).timestamp()
-            out.append({"id": g["id"], "name": g["name"], "macs": sorted(macs.get(g["id"], [])), "daily": g["daily"], "when": when, "used": gone,
+            out.append({"id": g["id"], "name": g["name"], "macs": sorted(macs.get(g["id"], [])), "daily": g["daily"], "when": when, "used": gone, "soft": bool(g["soft"]), "slowed": bool(g["soft"] and why and why != "a mano"),  # una pausa a mano toglie sempre Internet
                         "paused": why, "until": until, "extra_until": extra})
         return out
 

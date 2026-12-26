@@ -2,7 +2,7 @@
 import hashlib, json, logging, secrets, threading, time, uuid
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from . import rules
+from . import rules, shaper
 from .household import COUNTRIES, VPN
 from .opnsense import OURS, OpnError
 
@@ -23,6 +23,7 @@ class Control:
         self.fw, self.store, self.world, self.audit, self.home = fw, store, world, audit, home
         self.applied, self.was, self.vpn_error, self.vpn_applied, self.geo_error, self.geo_applied = {"block": None, "pause": None}, None, None, None, None, None
         self.lists_error, self.touched = None, lambda: None
+        self.slow_error, self.slow_applied, self.free_error, self.free_applied, self.free_dns = None, None, None, None, True
         self.plug_mac = ""  # scheda di casa del container di gluetun
         self.wan, self.tz = cfg.get("wan", "wan"), ZoneInfo(cfg.get("timezone", "Europe/Rome"))
         self.lock, self.ready, self.error, self._nets = threading.RLock(), False, None, (0, {})
@@ -92,9 +93,87 @@ class Control:
         out["block"] |= {r["mac"] for r in self.store.rows("SELECT mac FROM devices WHERE quarantine=1")}
         if self.home:
             for g in self.home.groups():
-                if g["paused"]: out["pause"] |= set(g["macs"])
-        safe = {w.my_mac} | {m for m, d in w.devices.items() if d["ip"] == w.firewall_ip}
+                if g["paused"] and not g["slowed"]: out["pause"] |= set(g["macs"])
+        safe = {w.my_mac} | {m for m, d in w.devices.items() if d["ip"] == w.firewall_ip} | self.rescued()
         return {m: {x for x in s if x in w.devices} - safe for m, s in out.items()}
+
+    # --- accesso d'emergenza: per un po' niente blocca il dispositivo
+    def rescued(self): return {m for m, t in (self.store.meta("emergency") or {}).items() if t > time.time()}
+
+    def rescue(self, mac, minutes):
+        """minutes: 0 per finire subito."""
+        with self.lock:
+            self._need()
+            w = self.world()
+            if mac not in w.devices: raise rules.RuleError("Dispositivo non conosciuto.")
+            if w.devices[mac].get("quarantine"): raise rules.RuleError("È in quarantena: accettalo, invece di dargli l'accesso d'emergenza.")
+            if minutes and not 5 <= minutes <= 1440: raise rules.RuleError("Durata non valida.")
+            old = self.store.meta("emergency") or {}
+            new = {m: t for m, t in old.items() if m != mac and t > time.time()} | ({mac: time.time() + minutes * 60} if minutes else {})
+            def all_():
+                self.push(w)
+                self._free(w)
+                self._vpn(w)
+                self._slow(w)
+            self.store.set_meta("emergency", new)
+            try: all_()
+            except OpnError:
+                self.store.set_meta("emergency", old)
+                try: all_()
+                except OpnError: pass  # ci riprova tick()
+                raise
+            if not minutes: self._close({mac}, w)
+            self.audit(f"Accesso d'emergenza {'per ' + str(minutes) + ' minuti a' if minutes else 'finito per'} {w.name(mac)}", "app")
+            return {"ok": True, "dns": self.free_dns}
+
+    def _free(self, w):
+        """Una regola che fa passare tutto verso Internet, prima di ogni blocco, e un DNS senza filtri."""
+        want = sorted(self.rescued() & set(w.devices))
+        if want == self.free_applied or not want and not self.store.meta("free_made"): return
+        name, nat = self.tag + "_free", self._id("nat:freedns")
+        self.free_applied = None
+        self.store.set_meta("free_made", True)
+        self._alias(name, "mac", want or [NOBODY], "accesso d'emergenza")
+        self._reload()
+        self._rule("free", {"action": "pass", "quick": "1", "interfacenot": "1", "interface": self.wan, "direction": "in", "ipprotocol": "inet46", "protocol": "any", "log": "0", "source_net": name, "source_not": "0", "destination_net": self.tag + "_local", "destination_not": "1"}, 7, "accesso d'emergenza", bool(want))
+        self._apply()
+        try:
+            if want: self.fw.save(f"/api/firewall/d_nat/set_rule/{nat}", {"rule": {"disabled": "0", "sequence": "1", "interface": ",".join(self.nets()), "ipprotocol": "inet", "protocol": "tcp/udp", "source": {"network": name, "not": "0"}, "destination": {"network": "any", "port": "53"},
+                                   "target": "9.9.9.10", "local-port": "53", "pass": "pass", "natreflection": "disable", "descr": "EzyOpn: DNS senza filtri, accesso d'emergenza"}})
+            else: self.fw.save(f"/api/firewall/d_nat/del_rule/{nat}", {}, ok=("deleted", "not found"))
+            self.fw.save("/api/firewall/d_nat/apply", {}, ok=None)
+            self.free_dns = True
+        except OpnError as e:  # senza il permesso cadono tutti i blocchi tranne i filtri DNS
+            log.warning("accesso d'emergenza, DNS: %s", e)
+            self.free_dns = False
+        if not want:
+            if "vpnfree" in self._vpn_parts(): return  # la sua copia per la VPN usa ancora l'elenco: si toglie al prossimo giro
+            self._drop("free", [name])
+            self._reload()
+            self.store.set_meta("free_made", False)
+        self.fw.arp()  # OPNsense risponde ancora?
+        self.free_applied = want
+
+    # --- linea lenta
+    def slowed(self, w):
+        """Chi va rallentato adesso: scelto a mano, o in un gruppo che a tempo scaduto rallenta invece di fermarsi."""
+        out = {r["mac"] for r in self.store.rows("SELECT mac FROM holds WHERE mode='slow'")}
+        if self.home:
+            for g in self.home.groups():
+                if g["slowed"]: out |= set(g["macs"])
+        want = self.wanted(w)
+        return {m for m in out if m in w.devices} - want["block"] - want["pause"] - self.rescued() - {w.my_mac, self.plug_mac} - {m for m, d in w.devices.items() if d["ip"] == w.firewall_ip}
+
+    def _slow(self, w):
+        nets, places = {v: k for k, v in self.nets().items()}, {}
+        for m in self.slowed(w):
+            d = w.devices[m]
+            if d.get("interface") in nets and (ips := [x for x in [d["ip"], *w.v6.get(m, [])] if x]): places.setdefault(nets[d["interface"]], []).extend(ips)
+        places = {k: sorted(set(v)) for k, v in places.items()}
+        if places == self.slow_applied or not places and not self.store.meta("shape_slow"): return
+        self.slow_applied = None
+        shaper.slow(self.fw, self.store, self._id, places)
+        self.slow_applied = places
 
     def push(self, w=None):
         """Porta OPNsense allo stato voluto. Restituisce False se qualche collegamento aperto non si e' chiuso."""
@@ -129,7 +208,7 @@ class Control:
             if mac not in w.devices: raise rules.RuleError("Dispositivo non conosciuto.")
             if mode and mac == w.my_mac: raise rules.RuleError("Bloccare il container di EzyOpn ti farebbe perdere il controllo.")
             if mode and w.devices[mac]["ip"] == w.firewall_ip: raise rules.RuleError("Questo è OPNsense: non si può bloccare.")
-            if mode not in (None, "pause", "block") or (minutes is not None and not 1 <= minutes <= 10080): raise rules.RuleError("Durata non valida.")
+            if mode not in (None, "pause", "block", "slow") or (minutes is not None and not 1 <= minutes <= 10080): raise rules.RuleError("Durata non valida.")
             old, q = self.store.one("SELECT * FROM holds WHERE mac=?", (mac,)), w.devices[mac].get("quarantine", 0)
             def put(row, quarantine):
                 self.store.write("DELETE FROM holds WHERE mac=?", (mac,))
@@ -137,8 +216,15 @@ class Control:
                 self.store.write("UPDATE devices SET quarantine=? WHERE mac=?", (quarantine, mac))
             row = (mac, mode, time.time() + minutes * 60 if minutes else None) if mode else None
             _, closed = self.attempt(lambda: put(row, q if mode or who == "orario" else 0), lambda: put(tuple(old.values()) if old else None, q))
+            if mode == "slow" or old and old["mode"] == "slow":
+                try: self._slow(w)
+                except OpnError:
+                    put(tuple(old.values()) if old else None, q)
+                    try: self.push(w), self._slow(w)
+                    except OpnError: pass  # ci riprova tick()
+                    raise
             name = w.name(mac)
-            text = {"pause": f"Internet in pausa per {name}" + (f", {minutes} minuti" if minutes else ""), "block": f"{name} bloccato", None: f"{name} di nuovo libero"}[mode]
+            text = {"pause": f"Internet in pausa per {name}" + (f", {minutes} minuti" if minutes else ""), "block": f"{name} bloccato", "slow": f"Linea lenta per {name}" + (f", {minutes} minuti" if minutes else ""), None: f"{name} di nuovo libero"}[mode]
             self.audit(text, who)
             return {"ok": True, "message": text, "closed": closed if mode else True}
 
@@ -274,6 +360,16 @@ class Control:
         """Toglie da OPNsense tutto cio' che EzyOpn ha creato."""
         with self.lock:
             self._vpn_off()
+            if self.store.meta("free_made"):
+                self.fw.save(f"/api/firewall/d_nat/del_rule/{self._id('nat:freedns')}", {}, ok=("deleted", "not found"))
+                self.fw.save("/api/firewall/d_nat/apply", {}, ok=None)
+                self._drop("free", [self.tag + "_free"])
+                self.store.set_meta("free_made", False)
+                self.store.set_meta("emergency", {})
+            shaper.turn_off(self.fw, self.store, self._id)
+            if self.store.meta("ntp_nat"):
+                from .clock import turn_off
+                turn_off(self.fw, self.store, self._id, self.tag)
             self._lists(None)
             for r in self.store.rows("SELECT * FROM rules"):
                 if json.loads(r["spec"])["what"]["type"] == "list": continue
@@ -285,7 +381,7 @@ class Control:
             if self.store.meta("crowd_made", False):
                 self._geo_drop(["bad_crowd", "bad_crowdin"])
                 self.store.set_meta("crowd_made", False)
-            if self.store.meta("dot_made") or self.store.meta("dot_nat"):
+            if self.store.meta("dot_made") or self.store.meta("dot_nat") or self.store.meta("safe_was") is not None:
                 from .cipher import turn_off
                 turn_off(self.fw, self.store, self._id, self.tag)
             if self.store.meta("ts_was"):
@@ -317,6 +413,13 @@ class Control:
             extra, w, failed = self._by_mode(), self.world(), None
             self._announce()
             self.push(w)
+            for what, name, field in ((self._free, "accesso d'emergenza", "free_error"), (self._slow, "linea lenta", "slow_error")):
+                try:
+                    what(w)
+                    setattr(self, field, None)
+                except OpnError as e:
+                    if str(e) != getattr(self, field): log.warning("%s: %s", name, e)
+                    setattr(self, field, str(e))
             for r in self.store.rows("SELECT * FROM rules"):
                 s = json.loads(r["spec"])
                 run = bool(r["active"]) and rules.in_window(s["when"], local) or r["id"] in extra
@@ -610,17 +713,18 @@ class Control:
         from .tunnel import NAME
         v = {**VPN, **self.home.settings()["vpn"]}
         if not v["gateway"]: return None
+        free = bool(self.rescued())
         safe = ({w.my_mac} | {m for m, d in w.devices.items() if d["ip"] == w.firewall_ip}) - {""}
         if v["gateway"] != NAME:
             macs = sorted(set(v["macs"]) & set(w.devices) - safe)
-            return (v["gateway"], macs, False, False, "", []) if macs else None
+            return (v["gateway"], macs, False, False, "", [], False) if macs else None
         plug = self.store.meta("vpn_plug") or {}
         if not (v["on"] and plug.get("ready")): return None
         if self.plug_mac: safe.add(self.plug_mac)  # il container del plugin deve uscire dalla linea normale, o il tunnel passerebbe da se stesso
         allow = [r["id"] for r in self.store.rows("SELECT id, spec FROM rules WHERE applied=1 ORDER BY id") if json.loads(r["spec"])["action"] == "pass"]
-        if v["all"]: return (NAME, sorted(set(v["free"]) & set(w.devices) | safe), True, v["dns"], plug["if"], allow)
+        if v["all"]: return (NAME, sorted(set(v["free"]) & set(w.devices) | safe), True, v["dns"], plug["if"], allow, free)
         macs = sorted(set(v["macs"]) & set(w.devices) - safe - set(v["free"]))  # «Mai dalla VPN» vince sempre
-        return (NAME, macs, False, v["dns"], plug["if"], allow) if macs else None
+        return (NAME, macs, False, v["dns"], plug["if"], allow, free) if macs else None
 
     def _vpn(self, w):
         if not self.home: return
@@ -630,7 +734,7 @@ class Control:
         inside = lambda x: set() if not x else set(w.devices) - set(x[1]) if x[2] else set(x[1])
         if not want: self._vpn_off()
         else:
-            gateway, macs, others, dns, nic, allow = want
+            gateway, macs, others, dns, nic, allow, free = want
             name, mark = self.tag + "_vpn", self.tag + "_via"
             who = {"source_net": name, "source_not": "1" if others else "0"}
             out = {**who, "destination_net": self.tag + "_local", "destination_not": "1"}
@@ -644,6 +748,7 @@ class Control:
                 for n in allow:  # le regole «Consenti» vengono prima della VPN: per questi dispositivi valgono, ma passando dalla VPN
                     r = self.store.one("SELECT spec FROM rules WHERE id=?", (n,))
                     rows[f"vpnr{n}"] = ({**self._names(n, json.loads(r["spec"]))[1], "ipprotocol": "inet", "gateway": gateway, "tagged": mark}, 5, f"regola {n}, tramite VPN")
+                if free: rows["vpnfree"] = ({**base, "source_net": self.tag + "_free", "source_not": "0", "destination_net": self.tag + "_local", "destination_not": "1", "action": "pass", "ipprotocol": "inet", "gateway": gateway, "tagged": mark, "log": "0"}, 5, "accesso d'emergenza, tramite VPN")
                 if dns: rows["vpndns6"] = ({**base, **who, "destination_net": "any", "destination_not": "0", "destination_port": "53", "protocol": "TCP/UDP", "action": "block", "ipprotocol": "inet6", "log": "0"}, 6, "DNS solo nella VPN")
             self.store.set_meta("vpn_parts", sorted(set(have) | set(rows) | ({"vpndns"} if nic and dns else set())))
             self._alias(name, "mac", macs or [NOBODY], "dispositivi fuori dalla VPN" if others else "dispositivi in VPN")

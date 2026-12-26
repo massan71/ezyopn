@@ -134,7 +134,7 @@ def snapshot(svc, w, now):
     return {"adesso": now.strftime("%A %d/%m/%Y %H:%M"), "firewall_collegato": svc.fw_error is None,
             "reti": [{"chiave": k, "nome": v} for k, v in w.nets.items()],
             "dispositivi": [{"id": i, "mac": d["mac"], "nome": w.name(d["mac"]), "produttore": d["vendor"], "tipo_probabile": d["guess"], "ip": d["ip"], "rete": d["interface"], "collegato": bool(d["online"]),
-                             "bloccati_24h": d["blocked"], "MB_scaricati_24h": round(gb.get(d["mac"], {}).get("down", 0) / 1e6), "MB_inviati_24h": round(gb.get(d["mac"], {}).get("up", 0) / 1e6), "stato": {"pause": "in pausa", "block": "bloccato"}.get(held.get(d["mac"]), "in quarantena" if d["quarantine"] else "libero")} for i, d in enumerate(dev, 1)],
+                             "bloccati_24h": d["blocked"], "MB_scaricati_24h": round(gb.get(d["mac"], {}).get("down", 0) / 1e6), "MB_inviati_24h": round(gb.get(d["mac"], {}).get("up", 0) / 1e6), "stato": {"slow": "rallentato", "pause": "in pausa", "block": "bloccato"}.get(held.get(d["mac"]), "in quarantena" if d["quarantine"] else "libero")} for i, d in enumerate(dev, 1)],
             "piu_bloccati_24h": [{"dispositivo": w.name(r["mac"]) if r["mac"] in w.devices else "esterno", "verso": r["dst"], "porta": r["port"], "volte": r["n"]} for r in svc.store.rows(
                 "SELECT mac, dst, port, SUM(n) n FROM blocks WHERE hour>? AND dst<>'' GROUP BY mac, dst, port ORDER BY n DESC LIMIT 25", (h,))],
             "allarmi_aperti": [{"quando": datetime.fromtimestamp(a["ts"], now.tzinfo).strftime("%d/%m %H:%M"), "testo": a["message"]} for a in svc.store.rows(

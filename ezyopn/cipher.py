@@ -71,8 +71,26 @@ def _nat_off(fw, store, _id, tag):
     store.set_meta("dot_nat", False)
 
 
+def safesearch(fw, store, on):
+    """La ricerca sicura di Unbound. Si ricorda com'era, per rimetterla uguale."""
+    g = (fw.get(DNS_SETUP).get("unbound") or {}).get("general") or {}
+    was = store.meta("safe_was")
+    if "safesearch_providers" in g:
+        x = g["safesearch_providers"]
+        now = ",".join(k for k, v in x.items() if str(v.get("selected")) == "1") if isinstance(x, dict) else str(x or "")
+        key, value = "safesearch_providers", ",".join(dict.fromkeys([*filter(None, now.split(",")), *(list(x) if isinstance(x, dict) else ["google", "youtube", "bing", "duckduckgo"])]))
+    elif "safesearch" in g: key, now, value = "safesearch", _value(g["safesearch"]) or "0", "1"  # OPNsense meno recente
+    else: raise OpnError("questa versione di OPNsense non ha la ricerca sicura: aggiornala")
+    if on and was is None: store.set_meta("safe_was", now)
+    if not on: value = "" if was is None else was
+    fw.save("/api/unbound/settings/set", {"unbound": {"general": {key: value}}})
+    fw.save("/api/unbound/service/reconfigure", {}, ok=("ok",), timeout=120)
+    if not on: store.set_meta("safe_was", None)
+
+
 def turn_off(fw, store, _id, tag):
     """Toglie da OPNsense cio' che abbiamo creato."""
+    if store.meta("safe_was") is not None: safesearch(fw, store, False)
     _nat_off(fw, store, _id, tag)
     made = store.meta("dot_made") or []
     for n in made: fw.save(f"/api/unbound/settings/del_dot/{_id(n)}", {}, ok=("deleted", "not found"))
@@ -87,7 +105,7 @@ class Cipher(threading.Thread):
         self.lock, self.step, self.error, self.ms, self.down = threading.Lock(), "", None, None, None
         self.probe, self.lookup, self.patience = probe, lookup, 45
 
-    def settings(self): return {"on": False, "provider": "quad9", "servers": [], "name": "", "fallback": True, "catch": False, **self.svc.house.settings()["cipher"]}
+    def settings(self): return {"on": False, "provider": "quad9", "servers": [], "name": "", "fallback": True, "catch": False, "safe": False, **self.svc.house.settings()["cipher"]}
 
     @staticmethod
     def server(s): return (s["servers"], s["name"]) if s["provider"] == "own" else PROVIDERS[s["provider"]][2:]
@@ -106,7 +124,7 @@ class Cipher(threading.Thread):
             if not 1 <= len(ips) <= 4 or not all(ipaddress.ip_address(x).is_global for x in ips): raise RuleError("Servono da uno a quattro indirizzi di Internet.")
             s["servers"] = ips
         if s["provider"] == "own" and not s["servers"]: raise RuleError("Scrivi indirizzo e nome del server.")
-        for k in ("on", "fallback", "catch"):
+        for k in ("on", "fallback", "catch", "safe"):
             if k in b: s[k] = b[k] is True
         if not c.ready: raise RuleError("OPNsense non è ancora pronto: riprova tra poco.")
         self.step, self.error = "Comincio", None
@@ -137,17 +155,19 @@ class Cipher(threading.Thread):
         if want or made: self.fw.save("/api/unbound/service/reconfigure", {}, ok=("ok",), timeout=120)
         self.store.set_meta("dot_made", want)
 
+    def _answers(self): return any(self.lookup(self.svc.fw_ip, n) for n in TRY)
+
     def _alive(self):
         """La casa risolve ancora? Unbound impiega qualche secondo a ripartire."""
         end = time.monotonic() + self.patience
         while time.monotonic() < end:
-            if any(self.lookup(self.svc.fw_ip, n) for n in TRY): return True
+            if self._answers(): return True
             if self.svc.stop.wait(min(1, self.patience / 10)): break
         return False
 
     def apply(self, s):
         old = self.settings()
-        if s["on"]:
+        if s["on"] and any(s[k] != old[k] for k in ("on", "provider", "servers", "name", "fallback")):
             if why := conflict(self.fw, {self._id(f"dot{i}") for i in range(4)}): raise RuleError(why)
             self.step = "Provo il fornitore"
             ips, name = self.server(s)
@@ -155,7 +175,7 @@ class Cipher(threading.Thread):
             if self.ms is None: raise RuleError("Il fornitore non risponde sulla porta 853, o il suo certificato non è valido. Niente è cambiato. Prova un altro fornitore: qualche operatore blocca quella porta.")
         keys = ("on", "provider", "servers", "name", "fallback")
         if any(s[k] != old[k] for k in keys):
-            before = any(self.lookup(self.svc.fw_ip, n) for n in TRY)
+            before = self._answers()
             if s["on"] and not old["on"] and not before: raise RuleError("Unbound non risponde a EzyOpn, quindi non potrei accorgermi di un problema. Controlla che in OPNsense Unbound DNS sia acceso e risponda alla rete del container.")
             self.step = "OPNsense riavvia il DNS"
             try:
@@ -167,8 +187,19 @@ class Cipher(threading.Thread):
                 try: self._write(old)
                 except OpnError as x: log.error("DNS cifrato non ripristinato: %s", x)
                 raise OpnError(f"Tornato tutto come prima: {e}") from None
-            self.svc.house.change(cipher={**s, "catch": old["catch"]})
+            old = {**s, "catch": old["catch"], "safe": old["safe"]}
+            self.svc.house.change(cipher=old)
             self.svc.audit("DNS cifrato " + (f"con {self.title(s)}" if s["on"] else "spento"), "app")
+        if s["safe"] != old["safe"]:
+            self.step = "OPNsense riavvia il DNS"
+            before = self._answers()
+            safesearch(self.fw, self.store, s["safe"])
+            if before and not self._alive():
+                safesearch(self.fw, self.store, old["safe"])
+                raise OpnError("Tornato tutto come prima: il DNS di casa non rispondeva più")
+            old = {**old, "safe": s["safe"]}
+            self.svc.house.change(cipher=old)
+            self.svc.audit("Ricerca sicura " + ("accesa" if s["safe"] else "spenta"), "app")
         if s["catch"] != old["catch"]:
             self.step = "Aggiorno le regole"
             self.catch(s["catch"])

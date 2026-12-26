@@ -49,6 +49,10 @@ class Health(threading.Thread):
             part("sites", "Siti visitati e avvisi", on, on and why, "sites" if s.sites.settings()["on"] else "watch", fix="In OPNsense, Reporting, Unbound DNS, scheda delle impostazioni: metti la spunta su Enabled" if S.off else UNBOUND if S.error else "")
             broken = [n for k, n in L.names().items() if (self.store.meta("lists", {}).get(k) or {}).get("error") and (k in L.settings()["on"] or k.startswith("mio"))]
             if broken: add("watchlists", "Elenchi di siti", "warn", "Non aggiornati: " + ", ".join(broken), "", "watch")
+            if c.slow_error: add("slow", "Linea lenta", "bad", c.slow_error, "In OPNsense aggiungi all'utente ezyopn il permesso «Firewall: Shaper»" if "403" in c.slow_error else "", "people")
+            if c.free_error: add("free", "Accesso d'emergenza", "bad", c.free_error)
+            x = s.fluid.settings()
+            part("fluid", "Linea fluida", x["on"], s.fluid.error if x["on"] else None, "line", fix="In OPNsense aggiungi all'utente ezyopn il permesso «Firewall: Shaper»")
             if c.lists_error: add("lists_fw", "Elenchi con indirizzi", "bad", c.lists_error, "", "watch")
             part("geo", "Blocco dei paesi", h["geo"]["on"], c.geo_error, "countries")
             v, T = h["vpn"], s.tunnel

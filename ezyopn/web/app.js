@@ -128,7 +128,7 @@ const pages = {
       el("div", { class: "chips" }, ...groups.map(g => el("button", { "aria-pressed": String(g === filter), onclick: () => { filter = g; show(); } }, g))),
       list.length ? el("div", { class: "card list" }, ...list.map(d => el("a", { class: "row", href: "#device/" + encodeURIComponent(d.mac) },
         el("div", {}, el("b", {}, name(d)), el("small", {}, [d.guess, d.interface, d.ip].filter(Boolean).join(", "))),
-        el("div", { class: "num" }, d.quarantine ? "Quarantena" : d.hold === "pause" ? "In pausa" : d.hold ? "Bloccato" : d.online ? "Collegato" : "Assente", el("small", {}, d.blocked ? num(d.blocked) + " bloccati" : "")))))
+        el("div", { class: "num" }, d.quarantine ? "Quarantena" : d.hold === "pause" ? "In pausa" : d.hold === "slow" ? "Rallentato" : d.hold ? "Bloccato" : d.online ? "Collegato" : "Assente", el("small", {}, d.blocked ? num(d.blocked) + " bloccati" : "")))))
         : el("div", { class: "card" }, "Nessun dispositivo qui.")];
   },
   async device(mac) {
@@ -138,12 +138,13 @@ const pages = {
     const say = el("div", { class: "mute", role: "status" });
     return [el("a", { class: "back", href: "#devices" }, "Tutti i dispositivi"),
       el("div", { class: "head" }, el("div", {}, el("h1", {}, name(d)), el("div", { class: "mute" }, d.online ? "Collegato" : "Assente, visto " + when(d.last_seen)))),
-      ...holdCard(d),
+      ...(d.emergency ? [] : holdCard(d)), rescueCard(d),
       ...mine.map(g => el("a", { class: "card row1", href: "#group/" + g.id }, el("div", {}, el("b", {}, g.name), el("div", { class: "mute" }, groupState(g))), "›")),
       el("form", { class: "card", onsubmit: async e => {
         e.preventDefault();
         try { await api("/api/device", { mac: d.mac, name: input.value }); input.blur(); show(); } catch (x) { fail(x, say); }
       } }, el("label", { for: "nm" }, "Nome"), input, el("button", { class: "main" }, "Salva nome"), say),
+      noteCard(d), !d.online ? wakeCard(d) : null,
       el("div", { class: "card list" }, info("Indirizzo", d.mac, d.ip || "n.d."), info("Rete", "", d.interface || "n.d."), info("Produttore", "", d.random_mac ? "MAC casuale" : d.vendor || "Sconosciuto"), d.guess ? info(d.guess_score > 75 ? "Quasi certamente è" : d.guess_score > 50 ? "Probabilmente è" : "Forse è", [d.guess_kind !== d.guess && d.guess_kind, d.guess_from === "mac" ? "dedotto solo dal produttore" : "da come si presenta in rete"].filter(Boolean).join(", "), d.guess) : null, info("Prima volta", "", when(d.first_seen))),
       t ? el("h2", {}, `Traffico, 24 ore: ${size(t.down)} scaricati, ${size(t.up)} inviati`) : null,
       t?.top.length ? el("div", { class: "card list" }, ...t.top.map(x => info(site(x), x.name && x.dst, size(x.down + x.up)))) : null,
@@ -200,10 +201,11 @@ function holdCard(d) {
   if (d.quarantine) return [el("div", { class: "state" }, el("div", {}, el("b", {}, "In quarantena"), el("div", {}, "È nuovo: non usa Internet e non raggiunge le altre reti.")),
     act("Accetta", "dark", async () => { await api("/api/accept", { mac: d.mac }); show(); }))];
   const say = el("div", { class: "mute", role: "alert" }), go = (m, t) => async () => { const r = await hold(d.mac, m, t); await show(); if (r.closed === false) fail(new Error("Fatto, ma i collegamenti già aperti possono durare ancora qualche minuto.")); };
-  if (d.hold) return [el("div", { class: "state" }, el("div", {}, el("b", {}, d.hold === "pause" ? "Internet in pausa" : "Bloccato"),
+  if (d.hold) return [el("div", { class: "state" }, el("div", {}, el("b", {}, d.hold === "pause" ? "Internet in pausa" : d.hold === "slow" ? "Linea lenta" : "Bloccato"),
     el("div", {}, d.hold_until ? "Fino a " + when(d.hold_until) : "Finché non lo riattivi tu")), act("Riattiva", "dark", go(null), say), say)];
   return [el("div", { class: "card" }, el("b", {}, "Metti Internet in pausa"),
     el("div", { class: "opts" }, act("30 minuti", "", go("pause", 30), say), act("1 ora", "", go("pause", 60), say), act("3 ore", "", go("pause", 180), say), act("Senza scadenza", "", go("pause"), say)),
+    el("details", { class: "keep" }, el("summary", {}, "Oppure rallenta la linea"), el("div", { class: "mute" }, "Un megabit al secondo: i messaggi passano, video e giochi no."), el("div", { class: "opts" }, act("1 ora", "", go("slow", 60), say), act("3 ore", "", go("slow", 180), say), act("Senza scadenza", "", go("slow"), say))),
     act("Blocca del tutto", "stop", async () => { if (!confirm(`Bloccare ${name(d)}?\n\nNon potrà usare Internet né raggiungere le altre reti.`)) return show(); await go("block")(); }, say), say)];
 }
 function trial(r, end_, undo = "Annulla regola") {

@@ -2,7 +2,7 @@ import base64, hashlib, http.client, io, json, os, re, shutil, socket, sqlite3, 
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from datetime import datetime
-from ezyopn import apps, auth, backup, census, cipher, console, control, detective, dhcp, dns, fingerbank, doctor, ettore, habits, household, line, lookout, mcp, notify, protect, reputation, rules, scanner, setup, signs, sites, speed, tunnel, update, events, filterlog, inventory, traffic, watch
+from ezyopn import apps, auth, backup, census, cipher, clock, console, control, detective, dhcp, dns, fingerbank, doctor, ettore, habits, household, line, lookout, mcp, notify, protect, reputation, rules, shaper, scanner, setup, signs, sites, speed, tunnel, update, events, filterlog, inventory, traffic, watch
 from ezyopn.__main__ import Service
 from ezyopn.store import Store
 from ezyopn.opnsense import Opnsense, OpnError
@@ -102,6 +102,7 @@ class EndToEnd(unittest.TestCase):
 
         self.nics, self.ports, self.gws, self.nat, self.todo = {"wan": {"if": "vtnet0", "descr": "WAN"}, "lan": {"if": "vtnet1", "descr": "LAN"}, "opt1": {"if": "vlan01", "descr": "IoT"}}, {"vtnet0": "vtnet0 (bc:24:11:00:00:01)", "vtnet1": "vtnet1 (bc:24:11:00:00:02)", "vlan01": "vlan01 iot"}, {}, {}, {}
         self.slow, self.fetch, self.queries, self.clients, self.dnson, self.crowd = 0, [], [], {}, "1", False
+        self.pipes = {"pipe": {}, "queue": {}, "rule": {}}
         self.unbound = {"forwarding": {"enabled": "0"}, "dots": {"dot": []}}; self.unboundstarts = 0
         self.hours, self.totals = [], {"total": 0, "top": [], "top_blocked": [], "blocked": {"total": 0}}  # vuoti, come li scrive PHP
         self.ids, self.sets, self.alerts = {"enabled": "0", "mode": "netmap", "interfaces": "wan"}, {f: "0" for f in protect.RULESETS + ["emerging-games.rules"]}, []
@@ -123,7 +124,7 @@ class EndToEnd(unittest.TestCase):
                     code = 404 if me.tail is None else 200; raw = json.dumps({"errorMessage": "Endpoint not found"} if code == 404 else {"settings": {**me.tail, "subnets": {"subnet4": me.tailnets or []}}} if "settings" in s.path else me.tailstate).encode()
                     s.send_response(code); s.send_header("Content-Length", str(len(raw))); s.end_headers(); s.wfile.write(raw); return
                 if "core/backup" in s.path: raw = b'<?xml version="1.0"?>\n<opnsense><system/>SEGRETO-FW</opnsense>'; s.send_response(200); s.send_header("Content-Length", str(len(raw))); s.end_headers(); s.wfile.write(raw); return
-                data = {"unbound": me.unbound} if s.path.endswith("unbound/settings/get") else {"enabled": me.dnson} if "overview/is_enabled" in s.path else {"rows": me.queries[:1000], "total": len(me.queries)} if "search_queries" in s.path else me.hours if s.path.endswith("rolling/24") else me.totals if "overview/totals" in s.path else {"status": "ok", "data": {"total": {"recursion": {"time": {"avg": "0.0321", "median": "0.01"}}}}} if "unbound/diagnostics" in s.path else {"1790000000": me.clients, "1790000600": me.clients} if "overview/rolling" in s.path else ({"uuid": "x"} if me.crowd else []) if "get_alias_u_u" in s.path else [{"mac": "aa:00:00:00:00:51", "ip": "2a00:1:2:3::51", "intf": "igb1", "intf_description": "LAN"}] if "get_ndp" in s.path else \
+                data = {"rows": [{**v, "uuid": k} for k, v in me.pipes[{"pipes": "pipe", "queues": "queue", "rules": "rule"}[s.path.split("search_")[1].split("?")[0]]].items()]} if "trafficshaper" in s.path else {"unbound": me.unbound} if s.path.endswith("unbound/settings/get") else {"enabled": me.dnson} if "overview/is_enabled" in s.path else {"rows": me.queries[:1000], "total": len(me.queries)} if "search_queries" in s.path else me.hours if s.path.endswith("rolling/24") else me.totals if "overview/totals" in s.path else {"status": "ok", "data": {"total": {"recursion": {"time": {"avg": "0.0321", "median": "0.01"}}}}} if "unbound/diagnostics" in s.path else {"1790000000": me.clients, "1790000600": me.clients} if "overview/rolling" in s.path else ({"uuid": "x"} if me.crowd else []) if "get_alias_u_u" in s.path else [{"mac": "aa:00:00:00:00:51", "ip": "2a00:1:2:3::51", "intf": "igb1", "intf_description": "LAN"}] if "get_ndp" in s.path else \
                     {"name": "fw", "versions": ["OPNsense 26.7.1-amd64"], "updates": me.pending} if "system_information" in s.path else {"status": "ok", "stats": me.stats} if "rule_stats" in s.path else \
                     {"rule": {"gateway": {"": {"value": "none", "selected": 1}, "WAN_GW": {"value": "WAN_GW - 198.51.100.1", "selected": 0}, "VPN_GW": {"value": "VPN_GW - 10.9.0.1", "selected": 0}, **{g["name"]: {"value": g["name"], "selected": 0} for g in me.gws.values()}}}} if s.path.endswith("filter/get_rule") else \
                     {"alias": {"geoip": {"url": "https://x/?license_key=SEGRETA", "usages": 0, "address_count": me.geo, "timestamp": "2026-12-22T10:00:00"}}} if "get_geo" in s.path else {"ids": {"general": {"enabled": me.ids["enabled"], "mode": {k: {"value": k, "selected": int(k == me.ids["mode"])} for k in ("pcap", "netmap", "divert")}, "interfaces": {k: {"value": k, "selected": int(k in me.ids["interfaces"].split(","))} for k in ("wan", "lan", "opt1")}}}} if "ids/settings/get" in s.path else \
@@ -151,6 +152,13 @@ class EndToEnd(unittest.TestCase):
                         if ok: me.gws[p[-1]] = g
                     elif "del_gateway" in p: out = {"result": "deleted" if me.gws.pop(p[-1], None) else "failed"}
                     else: out = {"status": "ok"}
+                elif "trafficshaper" in p and p[-1] != "reconfigure":  # come TrafficShaper.xml: numeri unici, e chi e' in uso non si toglie
+                    act, kind = p[-2].split("_"); mine = me.pipes[kind]
+                    if act == "del": used = any(p[-1] in (x.get("target"), x.get("pipe")) for y in me.pipes.values() for x in y.values()); out = {"result": "failed" if used else "deleted" if mine.pop(p[-1], None) else "not found"}
+                    else:
+                        x = b[kind]; ok = UUID.fullmatch(p[-1]) and x["description"] and (kind == "rule" and (x["target"] in me.pipes["pipe"] or x["target"] in me.pipes["queue"]) and x["interface"] in ("wan", "lan", "opt1") or kind != "rule" and x["number"].isdigit() and x["number"] not in {v["number"] for k, v in mine.items() if k != p[-1]} and (kind == "pipe" or x["pipe"] in me.pipes["pipe"]))
+                        out = {"result": "saved" if ok else "failed"}
+                        if ok: mine[p[-1]] = x
                 elif "d_nat" in p:
                     if "set_rule" in p: me.nat[p[-1]] = b["rule"]; out = {"result": "saved" if b["rule"]["source"]["network"] in {a["name"] for a in me.aliases.values()} else "failed"}
                     elif "del_rule" in p: out = {"result": "deleted" if me.nat.pop(p[-1], None) else "not found"}
@@ -175,6 +183,7 @@ class EndToEnd(unittest.TestCase):
                 elif "del_item" in p:  # un elenco usato da una regola non si elimina
                     n = me.aliases.get(p[-1], {}).get("name"); used = n and (any(n in (r["source_net"], r["destination_net"], r.get("destination_port")) for r in me.rules.values()) or any(r["source"]["network"] == n for r in me.nat.values()))
                     out = {"result": "failed"} if used else {"result": "deleted" if me.aliases.pop(p[-1], None) else "not found"}
+                elif s.path == "/api/unbound/settings/set": me.unbound["general"].update(b["unbound"]["general"]); out = {"result": "saved"}
                 elif "set_dot" in p:
                     x = b["dot"]; ok = UUID.fullmatch(p[-1]) and re.fullmatch(r"[\d.]+", x["server"]) and x["verify"] and x["port"].isdigit(); out = {"result": "saved" if ok else "failed"}
                     if ok: self_ = me.unbound["dots"]; self_["dot"] = {**(self_["dot"] or {}), p[-1]: {**x, "type": {"dot": {"value": "DNS over TLS", "selected": 1}}}}
@@ -1007,6 +1016,35 @@ class EndToEnd(unittest.TestCase):
         finally:
             s.stop.set(); th.join(20); fb.shutdown(); fb.server_close()
 
+    def test_speed_and_rescue(self):
+        s, th = self.controlled(); c, F = s.control, s.fluid; F.online = lambda: True; done = lambda: wait(lambda: not F.step); P = self.pipes; by = lambda k, d: next((x for x in P[k].values() if d in x["description"]), None); ip = {m: s.store.one("SELECT ip FROM devices WHERE mac=?", (m,))["ip"] for m in (self.TV, self.CAM)}
+        try:
+            # linea fluida: numeri altrui rispettati, regole altrui non toccate, ritorno se Internet cade
+            P["pipe"]["zz"] = {"number": "9111", "description": "mio"}; self.assertRaises(rules.RuleError, F.save, {"on": True}); self.assertRaises(rules.RuleError, F.save, {"on": True, "down": "x"}); s.store.set_meta("speed", [{"ts": 1, "down": 900e6, "up": 300e6}]); self.assertEqual(F.view()["measured"], {"down": 900, "up": 300})
+            F.save({"on": True, "down": "900", "up": 300}); done(); self.assertIsNone(F.error); x = by("pipe", "fluida, arrivo"); self.assertEqual((x["number"], x["bandwidth"], x["scheduler"], len(P["queue"]), sorted((r["interface"], r["direction"]) for r in P["rule"].values())), ("9112", "810000", "fq_codel", 2, [("wan", "in"), ("wan", "out")]))
+            F.online = iter([True] + [False] * 9).__next__
+            with unittest.mock.patch.object(shaper.time, "sleep", return_value=None): F.save({"down": 100}); done()
+            self.assertIn("come prima", F.error); self.assertEqual((by("pipe", "fluida, arrivo")["bandwidth"], F.settings()["down"]), ("810000", 900)); F.online = lambda: True
+            # linea lenta a mano, solo verso Internet, e solo per quel dispositivo
+            c.hold(self.TV, "slow", 60); r_ = [x for x in P["rule"].values() if "lenta" in x["description"]]; self.assertEqual(sorted((x["interface"], x["direction"], x["source"] if x["direction"] == "in" else x["destination"], x["source_not"] + x["destination_not"]) for x in r_), [("opt1", "in", ip[self.TV], "01"), ("opt1", "out", ip[self.TV], "10")]); self.assertEqual((s.device({"mac": self.TV})["hold"], s.device({"mac": self.TV})["slowed"], self.by_name("_pause")["content"]), ("slow", True, control.NOBODY)); k = len(self.posts); c.tick(); self.assertFalse([p for p in self.posts[k:] if "trafficshaper" in p[0]])
+            c.hold(self.TV, "pause"); self.assertIsNone(by("rule", "lenta")); c.hold(self.TV, None); self.assertIsNone(by("pipe", "lenta"))
+            # un gruppo che rallenta invece di fermarsi; la pausa a mano ferma comunque
+            now = datetime.now(c.tz); g = {"name": "Ragazzi", "macs": [self.TV, self.CAM], "when": {"days": list(range(7)), "from": "00:00", "to": "23:59"}, "soft": True}; i = s.group_save(g)["id"]
+            if now.strftime("%H:%M") < "23:58":
+                c.tick(); self.assertTrue(by("rule", "lenta")); self.assertEqual(self.by_name("_pause")["content"], control.NOBODY); s.group_pause({"id": i, "minutes": 0}); c.tick(); self.assertIsNone(by("rule", "lenta")); self.assertIn(self.TV, self.by_name("_pause")["content"]); s.group_save({**g, "id": i, "soft": False}); s.group_pause({"id": i, "minutes": None}); self.assertIn(self.TV, self.by_name("_pause")["content"])
+            # accesso d'emergenza: fuori dalla pausa, prima dei blocchi, con un DNS senza filtri. Poi tutto torna
+            self.assertTrue(c.rescue(self.TV, 60)["dns"]); self.assertNotIn(self.TV, self.by_name("_pause")["content"]); r = next(x for x in self.rules.values() if x["sequence"] == "7"); self.assertEqual((r["action"], r["enabled"], r["destination_not"], self.by_name("_free")["content"]), ("pass", "1", "1", self.TV)); self.assertEqual([x["target"] for x in self.nat.values()], ["9.9.9.10"]); self.assertGreater(s.device({"mac": self.TV})["emergency"], time.time())
+            s.store.set_meta("emergency", {self.TV: 1}); c.tick(); self.assertEqual(([x for x in self.rules.values() if x["sequence"] == "7"], self.by_name("_free"), self.nat), ([], None, {})); self.assertIn(self.TV, self.by_name("_pause")["content"]) if now.strftime("%H:%M") < "23:58" else None
+            self.forbid = ("d_nat",); self.assertFalse(c.rescue(self.TV, 60)["dns"]); self.forbid = (); c.rescue(self.TV, 0); s.store.write("UPDATE devices SET quarantine=1 WHERE mac=?", (self.CAM,)); self.assertRaises(rules.RuleError, c.rescue, self.CAM, 60); s.store.write("UPDATE devices SET quarantine=0"); self.assertRaises(rules.RuleError, c.rescue, self.TV, 2)
+            # orologio, accensione, appunti
+            s.clock.answers = lambda ip: False; self.assertRaises(rules.RuleError, s.clock.save, {"on": True}); s.clock.answers = lambda ip: True; self.assertTrue(s.clock.save({"on": True})["on"]); self.assertEqual([x["destination"]["port"] for x in self.nat.values()], ["123"])
+            sent = []; clock.wake("aa:bb:cc:dd:ee:ff", lambda p, a: sent.append((p, a[1]))); self.assertEqual((len(sent[0][0]), sent[0][0][:12], {x for _, x in sent}), (102, b"\xff" * 6 + bytes.fromhex("aabbccddeeff"), {7, 9})); self.assertRaises(rules.RuleError, clock.wake, "zz")
+            s.rename({"mac": self.TV, "note": "riga uno\nriga\x07 due"}); d = s.device({"mac": self.TV}); self.assertTrue(d["note"].startswith("riga uno\nriga")); self.assertNotIn("\x07", d["note"]); self.assertNotIn("riga uno", json.dumps([ettore.snapshot(s, s.world(), datetime.now(s.tz)), mcp.Server(s).status({})]))
+            c.rescue(self.TV, 60); c.remove_all(); self.assertEqual((self.nat, self.rules, self.aliases, list(P["pipe"]), P["queue"], P["rule"]), ({}, {}, {}, ["zz"], {}, {}))
+        finally:
+            s.stop.set(); th.join(20)
+        srv = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); srv.bind(("127.0.0.1", 0)); threading.Thread(target=lambda: [srv.sendto(b"\x24\x02" + bytes(46), srv.recvfrom(100)[1]), srv.sendto(b"\xe4\x00" + bytes(46), srv.recvfrom(100)[1])], daemon=True).start(); self.assertEqual([clock.answers("127.0.0.1", srv.getsockname()[1]) for _ in "12"], [True, False]); srv.close()
+
     def test_cipher(self):
         # la domanda e la prova cifrata, contro un server vero con un certificato di prova
         q = cipher.question("example.com"); self.assertEqual(len(q), 29); ok = q[:2] + b"\x81\x80\0\1\0\1\0\0\0\0" + q[12:] + b"\xc0\x0c\0\1\0\1\0\0\0\x3c\0\4\x5d\xb8\xd8\x22"; self.assertTrue(cipher.answered(q, ok)); self.assertFalse(cipher.answered(q, b"zz" + ok[2:])); self.assertFalse(cipher.answered(q, ok[:3] + b"\x82" + ok[4:]))
@@ -1033,6 +1071,9 @@ class EndToEnd(unittest.TestCase):
             # fornitore caduto: avvisa alla seconda prova
             C.probe = lambda *a: (_ for _ in ()).throw(OSError("giu'")); C.check(); self.assertFalse([a for a in s.alarms(None) if a["kind"] == "health"]); C.down -= 3600; C.check(); self.assertEqual(len([a for a in s.alarms(None) if a["kind"] == "health"]), 1); self.assertEqual(next(x for x in s.health.view()["parts"] if x["key"] == "cipher")["state"], "bad"); C.probe = lambda *a: 9; C.check(); self.assertFalse(C.view()["down"])
             C.save({"on": False}); done(); self.assertEqual((dots(), C.settings()["on"]), ([], False))
+            # ricerca sicura: si aggiunge a cio' che c'era, e spegnendola torna com'era
+            sel = lambda *on: {k: {"value": k, "selected": int(k in on)} for k in ("google", "duckduckgo", "bing", "youtube", "pixabay")}; self.unbound["general"] = {"safesearch_providers": sel("bing")}; C.save({"safe": True}); done(); self.assertIsNone(C.error); self.assertEqual(set(self.unbound["general"]["safesearch_providers"].split(",")), {"google", "duckduckgo", "bing", "youtube", "pixabay"}); C.save({"safe": False}); done(); self.assertEqual((self.unbound["general"]["safesearch_providers"], C.settings()["safe"]), ("bing", False))
+            self.unbound["general"] = {"safesearch": "0"}; C.save({"safe": True}); done(); self.assertEqual(self.unbound["general"]["safesearch"], "1"); C.save({"safe": False}); done(); self.assertEqual(self.unbound["general"]["safesearch"], "0"); self.unbound["general"] = {}; C.save({"safe": True}); done(); self.assertIn("aggiornala", C.error); self.assertFalse(C.settings()["safe"])
             for x in ({"forwarding": {"enabled": "1"}, "dots": {"dot": []}}, {"forwarding": {"enabled": "0"}, "dots": {"dot": {"zz": {"enabled": "1", "domain": "", "type": {"forward": {"selected": 1}}}}}}): self.unbound = x; C.save({"on": True}); done(); self.assertIn("In OPNsense", C.error); self.assertFalse(C.settings()["on"])
             self.unbound = {"forwarding": {"enabled": "0"}, "dots": {"dot": {"zz": {"enabled": "1", "domain": "casa.lan"}}}}; C.save({"on": True}); done(); self.assertIsNone(C.error); s.control.remove_all(); self.assertEqual((list(self.unbound["dots"]["dot"]), self.nat, self.aliases), (["zz"], {}, {}))
         finally:
@@ -1594,6 +1635,8 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual((r["out"]["action"], r["out"]["direction"], r["out"]["interface"], r["out"]["interfacenot"], r["out"]["tagged"]), ("block", "out", "opt2", "1", tag + "_via"))
             self.assertEqual((r["tag"]["quick"], r["tag"]["tag"], r["tag"]["destination_not"], r["twin"]["tagged"], r["twin"]["gateway"], r["twin"]["destination_port"], r["go"]["gateway"], self.by_name("_vpn")["content"]), ("0", tag + "_via", "1", tag + "_via", NEW, plain["destination_port"], NEW, self.TV))
             s.control.delete(n); self.assertEqual((by(f"regola {n}, tramite"), by("Consenti")), (None, None))  # gli elenchi in uso non si eliminano: prima va tolta la copia
+            # accesso d'emergenza: chi usa la VPN non ne esce, nemmeno cosi'
+            s.control.rescue(self.TV, 60); e = by("d'emergenza, tramite"); plain = next(x for x in self.rules.values() if x["description"].endswith("accesso d'emergenza")); self.assertEqual((e["gateway"], e["tagged"], e["source_net"], int(e["sequence"]) < int(plain["sequence"])), (NEW, tag + "_via", tag + "_free", True)); s.control.rescue(self.TV, 0); self.assertIsNone(by("d'emergenza, tramite")); s.control._free(s.world()); self.assertEqual((by("accesso d'emergenza"), self.nat, self.by_name("_free")), (None, {}, None))
             # tutta la casa: l'elenco diventa quello delle eccezioni, e il modulo e' sempre fuori
             T.who({"all": True, "free": [self.TV], "dns": True}); x, = self.nat.values()
             self.assertEqual((set(self.by_name("_vpn")["content"].split("\n")), by("Internet tramite VPN")["source_not"], x["target"], x["source"], x["interface"], x["pass"]), ({self.TV, PM}, "1", "172.31.77.2", {"network": tag + "_vpn", "not": "1"}, "lan,opt1", "pass"))
