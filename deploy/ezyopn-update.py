@@ -26,8 +26,9 @@ def get(url, limit):
 
 
 def download(into):
-    tag = str(json.loads(get(f"https://api.github.com/repos/{REPO}/releases/latest", 5_000_000))["tag_name"])
-    if not re.fullmatch(r"v?\d{1,5}(\.\d{1,5}){1,3}", tag): raise ValueError("versione non riconosciuta")
+    tags = [r["tag_name"] for r in json.loads(get(f"https://api.github.com/repos/{REPO}/releases?per_page=30", 5_000_000)) if not r["draft"] and not r["prerelease"] and re.fullmatch(r"v?\d{1,5}(\.\d{1,5}){1,3}", r["tag_name"])]
+    if not tags: raise ValueError("nessuna release trovata")
+    tag = max(tags, key=numbers)
     sha = json.loads(get(f"https://api.github.com/repos/{REPO}/commits/{tag}", 5_000_000))["sha"]
     if not re.fullmatch(r"[0-9a-f]{40}", sha): raise ValueError("versione non riconosciuta")
     with tarfile.open(fileobj=io.BytesIO(get(f"https://codeload.github.com/{REPO}/tar.gz/{sha}", 60_000_000)), mode="r:gz") as t: t.extractall(into, **({"filter": "data"} if hasattr(tarfile, "data_filter") else {}))

@@ -509,6 +509,28 @@ class EndToEnd(unittest.TestCase):
         finally:
             s.stop.set(); th.join(20); o.shutdown(); o.server_close()
 
+    def test_address(self):
+        import importlib.util
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sp = importlib.util.spec_from_file_location("net", root + "/deploy/ezyopn-net.py"); N = importlib.util.module_from_spec(sp); sp.loader.exec_module(N)
+        pve = "auto lo\niface lo inet loopback\n\nauto eth0\niface eth0 inet dhcp\n\nmtu 1500\n\niface eth0 inet6 auto\n"; new = N.rewrite(pve, "192.168.1.9/24", "192.168.1.1")
+        self.assertIn("iface eth0 inet static\n\taddress 192.168.1.9/24\n\tgateway 192.168.1.1\n\n\tmtu 1500\n".replace("\n\n\tmtu", "\n\nmtu"), new); self.assertIn("iface eth0 inet6 auto", new); two = N.rewrite(new, "192.168.1.8/24", "192.168.1.1"); self.assertNotIn("1.9", two); self.assertEqual(two.count("gateway"), 1)
+        for bad in ("auto lo\n", pve + "iface eth0 inet static\n", pve + "# --- BEGIN PVE ---\n"): self.assertRaises(ValueError, N.rewrite, bad, "x", "y")
+        import ipaddress; me, gw = ipaddress.ip_interface("192.168.1.5/24"), ipaddress.ip_address("192.168.1.1"); self.assertEqual(str(N.wanted("192.168.1.9", me, gw)), "192.168.1.9")
+        for bad in ("192.168.2.9", "192.168.1.1", "192.168.1.5", "192.168.1.255", "192.168.1.0", "1; rm", "", "192.168.1.9/24"): self.assertRaises(ValueError, N.wanted, bad, me, gw)
+        N.DIR = self.d; os.symlink("/etc/passwd", self.d + "/address-request"); self.assertEqual(N.take("address-request"), ""); self.assertIsNone(N.take("address-request"))
+        s, th = self.controlled(notify={"enabled": True, "webhook": "https://127.0.0.1:1/x"}); A = s.address; A.folder, A.state, A.unit = self.d, self.d + "/net.json", self.d + "/net.path"
+        try:
+            # i link delle notifiche seguono l'indirizzo attuale, i nomi restano
+            p = A.port; self.assertEqual([A.follow(u) for u in (f"https://192.168.1.77:{p}", "https://casa.esempio.it", "https://192.168.1.77:443", f"https://93.184.216.34:{p}", "")], [f"http://127.0.0.1:{p}", "https://casa.esempio.it", "https://192.168.1.77:443", f"https://93.184.216.34:{p}", ""])
+            s.notify.c["app_url"] = f"https://192.168.1.77:{p}/"; self.assertEqual(s.notify._link({"page": "alarms"}), f"http://127.0.0.1:{p}/#alarms")
+            self.assertRaises(rules.RuleError, A.save, {"ip": "192.168.1.200"}); open(A.unit, "w").close(); busy = s.store.one("SELECT ip FROM devices WHERE mac=?", (self.TV,))["ip"]
+            for bad in ("x", "8.8.8.8", "127.0.0.2", "0.0.0.0", "192.168.1.300", busy): self.assertRaises(rules.RuleError, A.save, {"ip": bad})
+            self.assertRaises(rules.RuleError, A.save, {"confirm": True}); A.save({"ip": "192.168.1.200"}); self.assertTrue(A.view()["busy"]); self.assertRaises(rules.RuleError, A.save, {"ip": "192.168.1.201"}); self.assertEqual(N.take("address-request"), "192.168.1.200")
+            json.dump({"step": "trial", "ip": "192.168.1.200", "old": "127.0.0.1", "ts": time.time(), "until": time.time() + 300}, f := open(A.state, "w")); f.close(); self.assertTrue(A.view()["busy"]); A.save({"confirm": True}); self.assertEqual(N.take("address-confirm"), "")
+            sent = []; s.notify.push = lambda *a, **k: sent.append(a); s.store.set_meta("own_ip", None); A.tick(); self.assertEqual(sent, []); A.ip = lambda: "192.168.1.200"; A.tick(); A.tick(); self.assertEqual(len(sent), 1); self.assertIn(f"192.168.1.200:{p}", sent[0][2])
+        finally:
+            s.stop.set(); th.join(20)
+
     def test_backup_and_health(self):
         with unittest.mock.patch.dict(os.environ, {"EZYOPN_API_KEY": KEY, "EZYOPN_API_SECRET": SECRET}): s, th = self.controlled(database=self.d + "/b.db"); B, H = s.backup, s.health; state = lambda: {p["key"]: p for p in H.check()}
         try:
@@ -1118,10 +1140,10 @@ class EndToEnd(unittest.TestCase):
         import importlib.util
         d = self.d; B = "b" * 40
         rel = {"tag_name": "v99.1", "body": "Testo\n\n- **Nuova** cosa con [guida](https://x.it/a)\n- `altro`\n"}
-        u = update.Updates(lambda p: rel if p == "/releases/latest" else 1 / 0, d + "/req", d + "/state", d + "/unit", d)
+        u = update.Updates(lambda p: [{"tag_name": "v0.2", "body": "- vecchia"}, rel, {"tag_name": "v100", "prerelease": True}, {"tag_name": "prova"}] if p == "/releases?per_page=30" else 1 / 0, d + "/req", d + "/state", d + "/unit", d)
         v = u.view(); self.assertEqual((v["available"], v["news"], v["ready"], v["busy"]), (True, ["Nuova cosa con guida", "altro"], False, False))
         def seen(tag): rel["tag_name"] = tag; u.at = 0; v = u.view(); return v["available"], v["news"], bool(v["error"])
-        self.assertEqual([seen(x) for x in ("v0.1", "v" + update.VERSION, "v0.9.9", "main")], [(False, [], False)] * 3 + [(False, [], True)])  # mai indietro, e solo versioni vere
+        self.assertEqual([seen(x) for x in ("v0.1", "v" + update.VERSION, "v0.9.9", "main")], [(False, [], False)] * 4)  # mai indietro, e solo versioni vere
         self.assertLess(update.number("0.9"), update.number("v0.24.1")); self.assertLess(update.number("0.24.1"), update.number("0.25"))
         u.fetch = lambda p: (_ for _ in ()).throw(urllib.error.HTTPError(p, 404, "x", {}, None)); u.at = 0; self.assertIsNone(u.view()["error"])
         with self.assertRaises(rules.RuleError): u.start()
@@ -1140,7 +1162,7 @@ class EndToEnd(unittest.TestCase):
                     i = tarfile.TarInfo(f"ezyopn-{B}/{n}"); i.size = len(c); t.addfile(i, io.BytesIO(c.encode()))
             G = "https://api.github.com/repos/massan71/ezyopn/"
             def get(url, limit):
-                if url == G + "releases/latest": return b'{"tag_name": "v99.1"}'
+                if url == G + "releases?per_page=30": return json.dumps([{"tag_name": t, "draft": False, "prerelease": t == "v100"} for t in ("v0.24.1", "v99.1", "v100", "v9.2")]).encode()
                 if url == G + "commits/v99.1": return json.dumps({"sha": B}).encode()
                 self.assertEqual(url, f"https://codeload.github.com/massan71/ezyopn/tar.gz/{B}"); return b.getvalue()
             return get

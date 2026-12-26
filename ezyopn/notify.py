@@ -52,7 +52,8 @@ class Sink(threading.Thread):
 
 
 class Notifier:
-    def __init__(self, cfg, token, stop, kinds):
+    def __init__(self, cfg, token, stop, kinds, follow=lambda u: u):
+        self.follow = follow  # se il link punta all'IP di EzyOpn, segue quello attuale
         self.c, self.kinds, self.token, self.sinks = cfg, kinds, token, {}
         if cfg.get("topic"):
             if not re.fullmatch(r"[\w-]{12,64}", cfg["topic"]): raise ValueError("notify.topic deve avere da 12 a 64 lettere, cifre, - o _")
@@ -62,7 +63,7 @@ class Notifier:
     def start(self):
         for s in self.sinks.values(): s.start()
 
-    def _link(self, i): return f"{self.c['app_url'].rstrip('/')}/#{i['page']}" if self.c.get("app_url") else ""
+    def _link(self, i): return f"{self.follow(self.c['app_url'].rstrip('/')).rstrip('/')}/#{i['page']}" if self.c.get("app_url") else ""
 
     def _ntfy(self, i):
         quiet = self.c.get("private", False)

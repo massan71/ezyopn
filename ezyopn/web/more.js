@@ -538,6 +538,30 @@ Object.assign(pages, {
       ...list("Da sistemare", bad), ...list("In attesa", wait), ...list("Attive", ok), off_.length ? el("details", { class: "card" }, el("summary", {}, el("b", {}, `Spente, ${off_.length}`)), el("div", {}, ...off_.map(row))) : null,
       el("div", { class: "mute" }, "Se una funzione resta ferma per mezz'ora ricevi un avviso.")];
   },
+  async address() {
+    const a = await api("/api/address"), l = a.last, say = saying(), here = location.hostname, head = [back("Impostazioni", "#settings"), el("h1", {}, "Indirizzo di EzyOpn")];
+    const link = ip => `http${a.tls ? "s" : ""}://${ip}:${a.port}/#address`, again = () => setTimeout(() => location.hash === "#address" && show(), 3000);
+    if (a.busy && l.step === "trial") {
+      again();
+      const left = Math.max(0, Math.round(l.until - Date.now() / 1000)), clock = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+      const no = act("Annulla", "", async () => { await api("/api/address", { cancel: true }); await show(); }, say);
+      return [...head, here === l.ip
+        ? el("div", { class: "card ok" }, el("b", {}, "Ci siamo: stai usando " + l.ip), el("div", {}, "Confermalo per tenerlo. L'app si stacca per qualche secondo e poi torna."), act("Tieni questo indirizzo", "main", async () => { await api("/api/address", { confirm: true }); await show(); }, say), no)
+        : el("div", { class: "card" }, el("b", {}, `${l.ip} è in prova, ancora ${clock}`), el("div", {}, "Aprilo e conferma da lì. Il browser avvisa di nuovo del certificato e ti chiede la password: è normale, per lui è un sito nuovo."), el("a", { class: "btn main center", href: link(l.ip) }, "Apri " + l.ip), no),
+        say, el("div", { class: "mute" }, `Se non confermi, EzyOpn resta su ${l.old}.`)];
+    }
+    if (a.busy) { again(); return [...head, el("div", { class: "card", role: "status" }, el("b", {}, l.text), el("div", { class: "mute" }, "Pochi secondi."))]; }
+    const moved = l?.step === "done", field = el("input", { id: "ip", inputmode: "decimal", autocomplete: "off", placeholder: a.ip, maxlength: 15 }), logs = moved && a.heard > l.ts;
+    return [...head, l?.step === "failed" ? el("div", { class: "warn" }, l.text) : null,
+      el("div", { class: "card" }, el("div", { class: "mute" }, "Indirizzo attuale"), el("b", { class: "big2" }, a.ip), el("div", { class: "mute" }, a.fixed ? "Fisso" : a.fixed === false ? "Assegnato dal router: può cambiare" : "")),
+      moved ? el("div", { class: "card" }, el("b", {}, `Cambiato da ${l.old}. Ora aggiorna:`), el("ol", { class: "tight" },
+        el("li", {}, logs ? "Log di OPNsense: arrivano, è tutto a posto." : `Log di OPNsense: in System, Settings, Logging, Remote metti ${a.ip} al posto di ${l.old}, porta ${a.log_port}. Finché non lo fai mancano blocchi e avvisi.`),
+        a.mcp ? el("li", {}, "Claude: rifai il collegamento con i comandi della pagina Claude, che hanno già il nuovo indirizzo.") : null, a.ha ? el("li", {}, `Home Assistant: nella configurazione metti ${a.ip}.`) : null, a.siem ? el("li", {}, "SIEM: se accetta solo certi indirizzi, aggiungi questo.") : null,
+        el("li", {}, "Sul telefono: togli l'app dalla schermata Home e aggiungila di nuovo dal nuovo indirizzo.")), el("div", { class: "mute" }, "Le notifiche usano già il nuovo indirizzo.")) : null,
+      !a.ready ? el("div", { class: "warn" }, "Manca il servizio che cambia l'indirizzo: aggiorna EzyOpn.") : el("form", { class: "card", onsubmit: async e => { e.preventDefault(); const go = e.submitter; go.disabled = true; try { await api("/api/address", { ip: field.value.trim() }); await show(); } catch (x) { go.disabled = false; fail(x, say); } } },
+        el("label", { for: "ip" }, "Nuovo indirizzo"), field, el("div", { class: "mute" }, "Nella stessa rete, libero e fuori dall'intervallo che OPNsense assegna da solo (DHCP), così non lo riceve nessun altro."), el("button", { class: "main" }, "Prova questo indirizzo"), say),
+      el("div", { class: "mute" }, "Prima lo provi: per cinque minuti EzyOpn risponde a tutti e due. Se non lo confermi, o se qualcosa non va, resta quello di adesso. Nelle impostazioni del container Proxmox continua a mostrare quello di prima: è normale.")];
+  },
   async backup() {
     const b = await api("/api/backup"), say = saying(), size_ = n => n < 1e6 ? Math.max(1, Math.round(n / 1e3)) + " kB" : dec(n / 1e6) + " MB", why = { notte: "automatica", aggiornamento: "prima di un aggiornamento", mano: "a mano" };
     const one = el("input", { id: "b1", type: "password", autocomplete: "new-password", minlength: 12 }), two = el("input", { id: "b2", type: "password", autocomplete: "new-password" });
@@ -857,6 +881,7 @@ Object.assign(pages, {
         el("div", { class: "mute" }, "Parte solo quando premi «Indaga». I nomi diventano sigle; MAC e registro dei siti non escono. Imposta un limite anche su platform.claude.com.")),
       el("h2", {}, "Riconoscimento dei dispositivi"), !s.finger ? off("--enable-fingerbank") : el("div", { class: "card" }, el("div", { class: "row1" }, el("b", {}, "Fingerbank"), el("div", {}, `${s.finger.known} su ${s.finger.total}`)), s.finger.error ? el("div", { class: "warn" }, "Fingerbank: " + s.finger.error) : null,
         el("div", { class: "mute" }, s.finger.heard ? `${s.finger.dhcp} riconosciuti dagli annunci DHCP, ultimo ${when(s.finger.heard)}.` : "Ancora nessun annuncio DHCP: per ora si vede solo il produttore. Arrivano quando un dispositivo si ricollega."), el("div", { class: "mute" }, "A Fingerbank vanno solo l'impronta DHCP e il produttore, mai nomi, indirizzi o MAC completi.")),
+      el("a", { class: "card row1", href: "#address" }, el("div", {}, el("b", {}, "Indirizzo di EzyOpn"), el("div", { class: "mute" }, "L'IP con cui si apre l'app e a cui arrivano i log")), "›"),
       el("a", { class: "card row1", href: "#backup" }, el("div", {}, el("b", {}, "Copia di sicurezza"), el("div", { class: "mute" }, "Impostazioni di EzyOpn e OPNsense, cifrate")), "›"),
       caps.apps ? null : el("a", { class: "card row1", href: "#apps" }, el("div", {}, el("b", {}, "Plugin: app usate"), el("div", { class: "mute" }, "Facoltativo, non installato")), "›"),
       caps.ha ? null : el("h2", {}, "Home Assistant e Alexa"), caps.ha ? null : off("--enable-ha")];

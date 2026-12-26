@@ -1,0 +1,7 @@
+[Unit]
+Description=Cambio dell'indirizzo di EzyOpn richiesto dall'app
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ezyopn-net
+TimeoutStartSec=1200

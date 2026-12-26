@@ -182,6 +182,8 @@ OPNsense non ha permessi di sola lettura per queste pagine: ognuno dà anche la 
 
 **Protezione.** Gli elenchi ([Red Pill](https://github.com/massan71/breach-monitor), Spamhaus DROP, abuse.ch, Emerging Threats) li scarica OPNsense. Di Red Pill si bloccano solo gli indirizzi con fiducia da 75 in su, senza le uscite di Tor; EzyOpn lo usa anche per dire di che minaccia si tratta, con un confronto fatto in casa. Suricata parte in solo avviso, sul lato di casa, con pochi gruppi di regole; se lo usavi già, EzyOpn legge gli avvisi e non cambia nulla. Il traffico tra dispositivi della stessa rete non si vede, e quello cifrato non si apre.
 
+**Indirizzo di EzyOpn.** Si cambia da Impostazioni. Il nuovo si prova per cinque minuti accanto al vecchio e resta solo se lo confermi aprendo l'app da lì. I link delle notifiche seguono sempre l'indirizzo attuale; nei log remoti di OPNsense, invece, va cambiato a mano. Da quel momento la rete del container si decide nell'app e Proxmox non la riscrive più: per tornare alle impostazioni di Proxmox elimina nel container `/etc/network/.pve-ignore.interfaces` e riavvialo.
+
 **Copia di sicurezza.** Si accende da Impostazioni con una frase segreta di almeno 12 caratteri. Contiene configurazione, chiavi, nomi, gruppi, regole e impostazioni; non statistiche, registro dei siti e password dell'app. EzyOpn non conserva la frase: se la perdi, le copie non si aprono. Restano nel container le ultime sette notti, tre prima degli aggiornamenti e tre fatte a mano. Per averle anche su un altro disco del nodo, nella shell di Proxmox (cambia il percorso):
 
 ```bash

@@ -1,0 +1,8 @@
+[Unit]
+Description=Attende la richiesta di un nuovo indirizzo per EzyOpn
+
+[Path]
+PathExists=/var/lib/ezyopn/address-request
+
+[Install]
+WantedBy=multi-user.target

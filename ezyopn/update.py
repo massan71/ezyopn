@@ -37,8 +37,9 @@ class Updates:
             if time.time() - self.at < (60 if force else 6 * 3600): return
             self.at = time.time()
             try:
-                r = self.fetch("/releases/latest")  # solo release pubblicate: ne' bozze ne' versioni di prova
-                if not number(r["tag_name"]): raise ValueError("versione non riconosciuta")
+                found = [r for r in self.fetch("/releases?per_page=30") if number(r["tag_name"]) and not r.get("draft") and not r.get("prerelease")]
+                if not found: raise ValueError("nessuna release trovata")
+                r = max(found, key=lambda r: number(r["tag_name"]))  # la piu' alta, anche se GitHub ne segna un'altra come ultima
                 self.latest, self.news, self.error = r["tag_name"].lstrip("v"), notes(r.get("body")), None
             except urllib.error.HTTPError as e:
                 self.error = None if e.code == 404 else str(e)  # 404: nessuna release
