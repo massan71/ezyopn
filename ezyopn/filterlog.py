@@ -4,6 +4,11 @@ import ipaddress, re
 LINE = re.compile(r"\bfilterlog(?:\[\d+\]:|:|\s+\S+\s+\S+\s+\S+)\s*(\S.*)$")
 
 
+def leftover(e):
+    """Un pacchetto TCP che non apre un collegamento: di solito e' la coda di uno gia' finito, per esempio un telefono che si risveglia."""
+    return bool(e.get("flags")) and "S" not in e["flags"]
+
+
 def parse(raw):
     m = LINE.search(raw)
     if not m:
@@ -20,6 +25,7 @@ def parse(raw):
         e["src"], e["dst"] = str(ipaddress.ip_address(f[i + 1])), str(ipaddress.ip_address(f[i + 2]))
         if e["proto"] in ("tcp", "udp"):
             e["sport"], e["dport"] = int(f[i + 3]), int(f[i + 4])
+        if e["proto"] == "tcp" and len(f) > i + 6: e["flags"] = f[i + 6]
         return e
     except (IndexError, ValueError):
         return None

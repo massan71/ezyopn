@@ -309,7 +309,7 @@ class Protect(threading.Thread):
             crowd["set"] = self.fw.has_crowdsec()
             if self.store.meta("crowd_made"): crowd["count"] = self.svc.control.feed_sizes(["crowd"])["crowd"]
         except OpnError as e: log.debug("CrowdSec: %s", e)
-        return {**self.settings(), "virustotal": self.svc.rep and self.svc.rep.view(), "plugin": bool(self.svc.apps), "signs_error": self.svc.apps and (self.svc.apps.signs_error or self.svc.apps.error), "crowdsec": crowd, "busy": self.busy, "step": self.step, "errors": self.errors, "cats": CATS, "times": [(start // step + i) * step * 3600 for i in range(n)], "step": step * 3600, "by_cat": by, "feeds": feeds,
+        return {**self.settings(), "virustotal": self.svc.rep and self.svc.rep.view(), "plugin": bool(self.svc.apps), "signs_error": self.svc.apps and (self.svc.apps.signs_error or self.svc.apps.error), "crowdsec": crowd, "busy": self.busy, "errors": self.errors, "cats": CATS, "times": [(start // step + i) * step * 3600 for i in range(n)], "step": step * 3600, "by_cat": by, "feeds": feeds,
                 "ids_ready": bool(self.store.meta("ids_ready")), "ids_own": bool(made.get("own")), "redpill": {"count": len(self.redpill.ips), "date": self.redpill.date, "error": self.redpill.error},
                 "events": self.store.rows("SELECT t.cat, t.mac, t.text, t.detail, MAX(t.other) other, SUM(t.n) n, MAX(t.ts) ts, d.name, d.custom_name, d.vendor, d.ip FROM threats t LEFT JOIN devices d USING(mac)"
                                           " WHERE t.hour>=? GROUP BY t.cat, t.mac, t.text, t.detail ORDER BY MAX(t.ts) DESC LIMIT 40", (start,))}

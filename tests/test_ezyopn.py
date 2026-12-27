@@ -36,6 +36,10 @@ def wait(fn, t=12):
 
 
 class Unit(unittest.TestCase):
+    def test_leftover(self):
+        row = lambda flags, proto="tcp", n="6": filterlog.parse(BSD + f"90,,,02f4bab0,igb1,match,block,in,4,0x0,,64,1,0,DF,{n},{proto},60,192.168.1.51,203.0.113.9,50000,443,0,{flags},1,2,3,mss")
+        self.assertEqual([filterlog.leftover(row(f)) for f in ("S", "SEC", "FA", "A", "R", "PA")], [False, False, True, True, True, True]); self.assertFalse(filterlog.leftover(row("", "udp", "17"))); self.assertFalse(filterlog.leftover(filterlog.parse(BSD + V4)))
+
     def test_filterlog(self):
         for h in (BSD, R5424):
             e = filterlog.parse(h + V4)
@@ -367,6 +371,7 @@ class EndToEnd(unittest.TestCase):
             ck = {"Cookie": hd["Set-Cookie"].split(";")[0]}
             # blocchi, nome personale, allarmi
             u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            for _ in range(4): u.sendto((BSD + "90,,,02f4bab0,igb1,match,block,in,4,0x0,,64,1,0,DF,6,tcp,60,192.168.1.51,203.0.113.8,50000,443,0,FA,1,2,3,mss").encode(), s.udp.getsockname())  # residui: non sono blocchi
             for _ in range(3): u.sendto((BSD + V4).encode(), s.udp.getsockname())
             u.close()
             self.assertTrue(wait(lambda: self.call(local, "GET", "/api/home", **ck)[1]["hours"][-1]["n"] == 3))

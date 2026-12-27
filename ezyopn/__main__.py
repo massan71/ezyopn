@@ -611,8 +611,9 @@ class Service:
                 e = filterlog.parse(raw.decode("utf-8", "replace"))
                 if not e: continue
                 denied = e["action"] in ("block", "reject")
-                self.blocked += denied
-                if denied:
+                late = denied and e["tracker"] not in causes and filterlog.leftover(e)  # scartato da OPNsense, non fermato da una regola
+                self.blocked += denied and not late
+                if denied and not late:
                     dev = self.by_ip.get(e["src"]) or self.by_ip.get(e["dst"]) or {"mac": ""}
                     hits.append((dev["mac"], e["dst"], e.get("dport", 0)))
                     if s := self.by_ip.get(e["src"]): self.protect.guard.see(s["mac"], e["dst"], e.get("dport", 0))
