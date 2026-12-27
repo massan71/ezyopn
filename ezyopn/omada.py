@@ -26,6 +26,15 @@ def mac(v):
     return ":".join(re.findall("..", m)) if len(m) == 12 else ""
 
 
+def share(x):
+    """Quanto e' occupato un canale. Secondo la versione Omada manda il totale o solo le parti, come numero o come testo."""
+    def one(k):
+        m = re.fullmatch(r"\s*(\d{1,3})(?:\.\d+)?\s*%?\s*", str(x.get(k) if x.get(k) is not None else ""))
+        return int(m[1]) if m and int(m[1]) <= 100 else None
+    parts = [v for v in map(one, ("txUtil", "rxUtil", "interUtil")) if v is not None]
+    return one("busyUtil") if one("busyUtil") is not None else min(100, sum(parts)) if parts else None
+
+
 def number(v, lo, hi): return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi else None
 
 
@@ -185,7 +194,7 @@ class Controller:
         out = []
         for k, band in RADIOS.items():
             x = r.get(k) if isinstance(r, dict) else None
-            if isinstance(x, dict) and str(x.get("actualChannel") or ""): out.append({"band": band, "channel": clean(str(x["actualChannel"]), 20).split("/")[0].strip(), "busy": number(x.get("busyUtil"), 0, 100)})
+            if isinstance(x, dict) and str(x.get("actualChannel") or ""): out.append({"band": band, "channel": clean(str(x["actualChannel"]), 20).split("/")[0].strip(), "busy": share(x)})
         return out
 
 
@@ -209,6 +218,9 @@ class Omada(threading.Thread, Wifi):
         self.error, self.refused, self.partial, self.at, self.devices = None, False, None, now, found
         try: self.where = self.box.clients()
         except OmadaError as e: self.where, self.partial = {}, f"Non leggo chi è collegato: {e}"
+        else:
+            for d in found:
+                if d["clients"] is None and d["type"] in ("ap", "switch"): d["clients"] = sum(w["node"] == d["mac"] for w in self.where.values())  # alcune versioni non danno il conteggio
         slow = self.turn % 5 == 0
         if slow:
             air = {}
