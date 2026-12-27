@@ -22,6 +22,7 @@ CATS = {"list": "Indirizzi pericolosi", "malware": "Malware", "exploit": "Attacc
 # porte che un dispositivo di casa non ha motivo di cercare su molti indirizzi
 PORTS = {21: "FTP", 22: "SSH", 23: "Telnet", 135: "RPC", 139: "NetBIOS", 445: "condivisione file", 1433: "SQL Server", 2323: "Telnet", 3306: "MySQL", 3389: "desktop remoto", 5432: "PostgreSQL",
          5555: "ADB", 5900: "VNC", 6379: "Redis", 7547: "TR-069", 8291: "Winbox", 37215: "router Huawei", 52869: "UPnP"}
+TORRENT = ", probabile scambio BitTorrent"
 WINDOW, WIDE, TALL, MAIL = 600, 20, 100, 10
 
 
@@ -72,6 +73,12 @@ def classify(sig):
     return "other", "Avviso"
 
 
+def peer(port):
+    """Porte tipiche di chi scambia con BitTorrent. Quelle dei siti e dei server di comando piu' comuni restano fuori."""
+    p = int(port) if str(port or "").isdigit() else 0
+    return 6881 <= p <= 6999 or p >= 10000
+
+
 class Guard:
     """Ricorda per dieci minuti chi ha cercato cosa. Riceve i collegamenti in corso e quelli bloccati."""
     def __init__(self): self.seen, self.lock = {}, threading.Lock()
@@ -117,8 +124,14 @@ class Protect(threading.Thread):
         self.svc.alarm("threat", mac, text + (f": {detail}" if detail else f", {other}" if other else ""), about=about, mute=mute)
 
     def blocked(self, items):
-        """Collegamenti fermati dagli elenchi: (mac, destinazione, elenco)."""
-        for mac, dst, feed in items: self.record("list", mac, dst, "Ha cercato un indirizzo pericoloso", self.redpill.about(dst) or NAMES[feed])
+        """Collegamenti fermati dagli elenchi: (mac, destinazione, elenco, porta)."""
+        for mac, dst, feed, *port in items:
+            soft = feed not in ("c2", "mine") and self.torrent(mac, port and port[0])
+            self.record("other" if soft else "list", mac, dst, "Ha cercato un indirizzo pericoloso", (self.redpill.about(dst) or NAMES[feed]) + (TORRENT if soft else ""))
+
+    def torrent(self, mac, port):
+        """Vero se la persona ha detto «Bittorrent OK» per questo dispositivo e la porta e' da scambio: si annota senza allarme. I blocchi restano."""
+        return peer(port) and bool(self.store.one("SELECT 1 FROM devices WHERE mac=? AND p2p=1", (mac,)))
 
     def contact(self, mac, dst):
         """Collegamento in corso verso un indirizzo segnalato con fiducia piu' bassa: si annota, senza bloccare ne' allarmare."""
@@ -198,7 +211,8 @@ class Protect(threading.Thread):
             cat, text = classify(sig)
             if dev and self.svc.apps and cat != "other" and self.svc.apps.signs.twin(dev["mac"], other, True): continue  # gia' segnalato da ntopng
             ip = outside(other) if "53" not in (str(r.get("dest_port")), str(r.get("src_port"))) else None
-            self.record(cat, dev and dev["mac"], other, text, sig + (f" ({x})" if (x := self.redpill.about(other)) else ""), about={"ip": ip} if ip else None)
+            soft = cat == "list" and dev and self.torrent(dev["mac"], r.get("dest_port"))
+            self.record("other" if soft else cat, dev and dev["mac"], other, text, sig + (TORRENT if soft else "") + (f" ({x})" if (x := self.redpill.about(other)) else ""), about={"ip": ip} if ip else None)
         if top > last: self.store.set_meta("ids_last", top)
 
     # --- lavoro in secondo piano: Suricata impiega minuti a scaricare le regole

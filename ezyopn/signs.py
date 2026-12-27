@@ -42,8 +42,10 @@ class Signs:
             if not kind: continue
             if not out: kind = {"attack": "hit", "bad": "seen"}.get(kind, kind)
             cat = {"attack": "exploit", "hit": "exploit", "maybe": "exploit", "seen": "scan", "hidden": "behave", "clear": "other"}.get(kind, "malware")
+            detail = name if site else f"verso {other}, porta {port}" if dns else ""
+            if kind in ("bad", "seen") and not name and self.svc.protect.torrent(mac, port): cat, detail = "other", "probabile scambio BitTorrent"
             about = {"ip": None if dns else outside(other), "site": site}
-            self.tell(cat, mac, "" if dns else other, TEXTS[kind], name if site else f"verso {other}, porta {port}" if dns else "", about, what=kind, where="" if kind in ("looks", "hidden") else site and base(site) or other)
+            self.tell(cat, mac, "" if dns else other, TEXTS[kind], detail, about, what=kind, where="" if kind in ("looks", "hidden") else site and base(site) or other)
         self.names = {k: v for k, v in list(self.names.items())[-20000:] if v[0] > now - WINDOW}
         under, random = {}, {}
         for (mac, name), (_, dga) in self.names.items():

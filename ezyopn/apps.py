@@ -155,7 +155,10 @@ class Apps(threading.Thread):
                 self.store.db.execute("DELETE FROM apps WHERE hour<?", (hour - 24 * s["days"],))
             self.last, self.at, self.ok = new, now, now
         if s["watch"]:
-            for mac, app in sly: self.svc.habits.tell("uso " + WATCH[app], mac, f"Sta usando {WATCH[app]}", days=14, quiet=True, was=["app-" + a.lower() for a, t in WATCH.items() if t == WATCH[app]])  # WireGuard, OpenVPN e simili sono la stessa notizia
+            fine = {r["mac"] for r in self.store.rows("SELECT mac FROM devices WHERE p2p=1")}
+            for mac, app in sly:
+                if app == "BITTORRENT" and mac in fine: continue
+                self.svc.habits.tell("uso " + WATCH[app], mac, f"Sta usando {WATCH[app]}", days=14, quiet=True, was=["app-" + a.lower() for a, t in WATCH.items() if t == WATCH[app]])  # WireGuard, OpenVPN e simili sono la stessa notizia
 
     def signals(self):
         """Avvisi seri di ntopng, per la pagina Protezione. Un errore qui non ferma la misura delle app."""

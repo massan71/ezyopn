@@ -33,7 +33,7 @@ function bars(hours, key, show, label) {
 }
 const axis = hours => el("div", { class: "axis" }, ...[0, 6, 12, 18].map(i => el("span", {}, hour(hours[i].t))), el("span", {}, "ora"));
 
-let range = "hour", span = "day";
+let range = "hour", span = "day", flow = "up";
 // Senza un nome proprio, due apparecchi della stessa marca si distinguono dalla fine dell'indirizzo.
 const distinct = x => name(x) + (x.custom_name || x.name || !x.vendor || !x.ip ? "" : " ." + x.ip.split(".").pop());
 const speed = b => b >= 1e9 ? dec(b / 1e9) + " Gbit/s" : b >= 1e6 ? dec(b / 1e6) + " Mbit/s" : dec(Math.round(b / 1e3)) + " kbit/s";
@@ -366,10 +366,16 @@ function banCard(d) {
   const say = saying(), set = on => async () => { await api("/api/omada/exclude", { mac: d.mac, on }); await show(); };
   if (d.banned === true) return el("div", { class: "card" }, el("b", {}, "Escluso dal Wi-Fi"), el("div", { class: "mute" }, "L'hai escluso da Omada: si riammette da lì."));
   if (d.banned) return el("div", { class: "state" }, el("div", {}, el("b", {}, "Escluso dal Wi-Fi"), el("div", {}, "Da " + when(d.banned) + ", finché non lo riammetti tu")), act("Riammetti", "dark", set(false), say), say);
-  if (!d.spot?.wifi) return null;
+  if (!d.spot?.wifi || d.safe) return null;
   return el("details", { class: "card" }, el("summary", {}, el("b", {}, "Escludi dal Wi-Fi"), el("small", { class: "mute" }, " fuori da tutta la rete")), el("div", {}, el("div", {}, "Non potrà più collegarsi al Wi-Fi di casa: niente Internet e niente altri dispositivi. Vale finché non lo riammetti."),
     d.random_mac ? el("div", { class: "warn" }, "Usa un indirizzo Wi-Fi privato: se lo cambia, può rientrare. Per tenerlo fuori davvero, cambia anche la password del Wi-Fi.") : null,
     act("Escludi dal Wi-Fi", "stop", async () => { if (!confirm(`Escludere ${name(d)} dal Wi-Fi?\n\nSe è il telefono che stai usando, perdi subito il collegamento e dovrai riammetterlo da un altro dispositivo.`)) return show(); await set(true)(); }, say), say));
+}
+function traitCard(d) {
+  const say = saying(), row = (key, title, text) => el("div", { class: "row1" }, el("div", {}, el("b", {}, title), el("div", { class: "mute" }, text)),
+    el("button", { type: "button", role: "switch", class: "switch", "aria-checked": String(!!d[key]), "aria-label": title, onclick: async e => { const b = e.currentTarget; b.disabled = true; try { await api("/api/trait", { mac: d.mac, key, on: !d[key] }); await show(); } catch (x) { b.disabled = false; fail(x, say); } } }));
+  return el("div", { class: "card" }, caps.control && !d.quarantine ? row("safe", "Intoccabile", "Niente pausa, blocco, quarantena o linea lenta, nemmeno con un gruppo. Filtri, elenchi, paesi e regole per tutta la rete valgono ancora.") : null,
+    row("p2p", "Bittorrent OK", "Qui BitTorrent è normale: niente avvisi per il suo uso e per gli indirizzi sospetti incontrati scambiando. Restano i blocchi e gli avvisi di malware."), say);
 }
 function fixedCard(d, f) {
   const say = saying(), box = el("input", { id: "fx", inputmode: "decimal", autocomplete: "off", maxlength: 15, value: f.ip || d.ip || "" });
@@ -408,7 +414,7 @@ function threatAlarm(x) {
   return el("div", { class: "stack" }, el("div", { class: "mute" }, "Propongo di bloccarlo:"), el("div", { class: "two" },
       a.site ? act("Blocca il sito", "stop", async () => { if (!askBlock(a.site)) return show(); await api("/api/site", { domain: a.site, what: "block" }); await done(); }) : null,
       a.ip ? act("Blocca l'indirizzo", "stop", async () => { if (!await blockIp(a.ip, x.mac)) return show(); await done(); }) : null),
-    el("div", { class: "two" }, x.mac && !x.hold ? act("Isola il dispositivo", "", async () => { if (!confirm(`Togliere la rete a ${name(x)}?`)) return show(); await hold(x.mac, "block"); await done(); }) : null, act("Ignora allarme", "", done)));
+    el("div", { class: "two" }, x.mac && !x.hold && !x.safe ? act("Isola il dispositivo", "", async () => { if (!confirm(`Togliere la rete a ${name(x)}?`)) return show(); await hold(x.mac, "block"); await done(); }) : null, act("Ignora allarme", "", done)));
 }
 // Indagini: il modello legge il fascicolo dell'avviso e propone, la persona decide.
 const money = n => Number(n).toLocaleString("it-IT", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -874,6 +880,17 @@ Object.assign(pages, {
       t.top.length ? el("div", { class: "card list" }, ...t.top.map((x, k) => el("a", { class: "row", href: "#device/" + encodeURIComponent(x.mac) }, el("div", { class: "grow" }, el("b", { class: "key" }, el("i", { class: k < 5 ? "c" + slot.get(x.mac) : "cx" }), distinct(x)), el("small", {}, `${size(x.down)} scaricati, ${size(x.up)} inviati`), el("progress", { max, value: x.down + x.up, "aria-hidden": "true" })), el("div", { class: "num" }, size(x.down + x.up)))))
         : el("div", { class: "card" }, "Ancora nessun dato. Le prime misure arrivano entro un minuto o due."),
       el("div", { class: "mute" }, "Conta solo il traffico verso Internet, da quando EzyOpn è acceso.")];
+  },
+  async where(mac) {
+    const q = "?mac=" + encodeURIComponent(mac || ""), [d, w] = await Promise.all([api("/api/device" + q), api("/api/where" + q + "&by=" + flow), getCaps()]);
+    const max = Math.max(1, ...w.rows.map(x => x[flow]), w.more[flow], w.pile?.[flow] || 0), word = x => flow === "up" ? `${size(x.down)} scaricati` : `${size(x.up)} inviati`;
+    const row = (title, small, x, warn) => el("div", { class: "row" }, el("div", { class: "grow" }, el("b", {}, title), small ? el("small", {}, small) : null, warn ? el("small", {}, "Segnalato: " + warn) : null, el("progress", { max, value: x[flow], "aria-hidden": "true" })), el("div", { class: "num" }, size(x[flow]), el("small", {}, word(x))));
+    return [back(name(d), "#device/" + encodeURIComponent(d.mac)), el("h1", {}, "Dove va il traffico"), w.error ? el("div", { class: "warn" }, "Misura ferma: " + w.error) : null,
+      el("div", { class: "mute" }, `Ultime 24 ore: ${size(w.up)} inviati, ${size(w.down)} scaricati`),
+      opts([["up", "Inviati"], ["down", "Scaricati"]], flow, v => flow = v),
+      w.rows.length || w.pile ? el("div", { class: "card list" }, ...w.rows.map(x => row(site(x), [x.name && x.dst, x.port && (x.from_outside ? `aperto da Internet, porta ${x.port}` : `porta ${x.port}`)].filter(Boolean).join(", "), x, x.warn)),
+        w.more.n ? row(w.more.n === 1 ? "Un'altra destinazione" : `Altre ${num(w.more.n)} destinazioni`, "Più piccole di queste", w.more) : null, w.pile ? row("Molte destinazioni piccole", "Non registrate una per una", w.pile) : null) : el("div", { class: "card" }, "Ancora nessun dato."),
+      el("div", { class: "mute" }, "Per ogni ora EzyOpn registra le 200 destinazioni più grandi. Il nome è quello che dichiara il server: spesso è del servizio cloud, non dell'app.")];
   },
   async line() {
     await getCaps();

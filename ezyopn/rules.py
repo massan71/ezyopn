@@ -77,6 +77,7 @@ def check(spec, w):
             if any(m not in w.devices for m in macs): raise RuleError("Uno dei dispositivi non è conosciuto.")
             if any(w.devices[m]["ip"] == w.firewall_ip for m in macs): raise RuleError("OPNsense non può essere il dispositivo di una regola.")
             if block and w.my_mac in macs: raise RuleError("Bloccare il container di EzyOpn ti farebbe perdere il controllo.")
+            if block and (s := [w.name(m) for m in macs if w.devices[m].get("safe")]): raise RuleError(f"{s[0]} è intoccabile: toglilo dalla regola, o spegni «Intoccabile» nella sua pagina.")
             who = {"type": "devices", "macs": macs}
         elif who["type"] == "network":
             if who["net"] not in w.nets: raise RuleError("Rete non trovata.")

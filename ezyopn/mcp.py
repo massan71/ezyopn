@@ -133,12 +133,19 @@ class Server:
         gb = {t["mac"]: t for t in self.svc.traffic.day()["top"]} if self.svc.traffic else {}
         return [{"id": by[d["mac"]], "nome": w.name(d["mac"]), "produttore": d["vendor"], "tipo_probabile": d["guess"] or None, "rete": d["interface"], "ip": d["ip"], "collegato": bool(d["online"]), "visto": self._when(d["last_seen"]),
                  "stato": "quarantena" if d["quarantine"] else {"slow": "rallentato", "pause": "in pausa", "block": "bloccato"}.get(d["hold"], "libero"), "bloccati_24h": d["blocked"],
-                 "MB_24h": round(sum(gb.get(d["mac"], {}).get(x, 0) for x in ("down", "up")) / 1e6)} for d in self.svc.devices(None) if d["mac"] in by]
+                 **({"intoccabile": True} if d["safe"] else {}), **({"bittorrent_ok": True} if d["p2p"] else {}), "MB_24h": round(sum(gb.get(d["mac"], {}).get(x, 0) for x in ("down", "up")) / 1e6)} for d in self.svc.devices(None) if d["mac"] in by]
 
     def device(self, a):
         mac = self._mac(a["dispositivo"])
-        t = self.svc.traffic.day(mac) if self.svc.traffic else {"top": []}
-        return {"dove": self._spot(mac), "bloccati_24h": self.svc.device({"mac": mac})["destinations"], "traffico_24h": [{"verso": x["name"] or x["dst"] or "altre", "MB_scaricati": round(x["down"] / 1e6, 1), "MB_inviati": round(x["up"] / 1e6, 1)} for x in t["top"]]}
+        say = lambda x, v: {"verso": v, "MB_scaricati": round(x["down"] / 1e6, 1), "MB_inviati": round(x["up"] / 1e6, 1)}
+        t = {k: self.svc.traffic.where(mac, k, 15) for k in ("down", "up")} if self.svc.traffic else {}
+        rows = {x["dst"]: x for k in t for x in t[k]["rows"]}
+        if t:
+            pile, left = t["up"]["pile"] or {"down": 0, "up": 0}, {k: t["up"][k] - sum(x[k] for x in rows.values()) for k in ("down", "up")}
+            left = {k: max(0, left[k] - pile[k]) for k in left}
+        flow = [{**say(x, x["name"] or x["dst"]), **({"indirizzo": x["dst"]} if x["name"] else {}), "porta": x["port"], **({"aperto_da_internet": True} if x["from_outside"] else {}), **({"segnalato": x["warn"]} if x["warn"] else {})} for x in sorted(rows.values(), key=lambda x: -x["down"] - x["up"])]
+        if t: flow += [say(left, "tutte le altre destinazioni")] * any(left.values()) + [say(pile, "molte piccole destinazioni, non registrate una per una")] * any(pile.values())
+        return {"dove": self._spot(mac), "bloccati_24h": self.svc.device({"mac": mac})["destinations"], "traffico_24h": flow}
 
     def _spot(self, mac):
         w = self.svc.omada and self.svc.omada.spot(mac)
@@ -205,6 +212,7 @@ class Server:
         mac, w, m = self._mac(a["dispositivo"]), self.svc.world(), int(a.get("minuti") or 0)
         mode = {"pausa": "pause", "blocco": "block", "libera": None}[a["azione"]]
         if not 0 <= m <= 10080: raise Fail("Durata non valida.")
+        if mode and w.devices[mac].get("safe"): raise Fail(f"{w.name(mac)} è intoccabile: la persona non vuole che venga fermato.")
         text = {"pause": f"Internet in pausa per {w.name(mac)}" + (f", {m} minuti" if m else ", senza scadenza"), "block": f"Blocca del tutto {w.name(mac)}", None: f"Libera {w.name(mac)}"}[mode]
         return self._propose("hold", {"mac": mac, "mode": mode, "minutes": m or None if mode == "pause" else None}, text, a["motivo"])
 

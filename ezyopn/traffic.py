@@ -3,6 +3,7 @@ import concurrent.futures, ipaddress, logging, socket, threading, time
 
 log = logging.getLogger("traffic")
 EVERY, BUSY = 30, 150_000  # un dispositivo "usa Internet" se in mezzo minuto scambia almeno 150 kB
+ROOM = 200  # destinazioni all'ora per dispositivo: oltre queste, le piu' piccole si sommano insieme
 SHARED = ipaddress.ip_network("100.64.0.0/10")
 
 
@@ -17,7 +18,7 @@ class Traffic(threading.Thread):
     def __init__(self, svc):
         super().__init__(daemon=True, name="traffic")
         self.svc, self.store, self.error, self.last = svc, svc.store, None, None
-        self.names, self.pool, self.seen, self.hour = {}, concurrent.futures.ThreadPoolExecutor(4, "rdns"), {}, 0
+        self.ports, self.names, self.pool, self.seen, self.hour = {}, {}, concurrent.futures.ThreadPoolExecutor(4, "rdns"), {}, 0
 
     def measure(self, rows):
         """{(mac, destinazione): [scaricati, inviati]} dall'ultima lettura."""
@@ -33,6 +34,7 @@ class Traffic(threading.Thread):
             self.svc.protect.contact(dev["mac"], there)
             self.svc.lookout.touch(dev["mac"], there)
             up, down = (int(b[0]), int(b[1])) if r.get("direction") == "in" else (int(b[1]), int(b[0]))
+            if str(r.get("dst_port")).isdigit() and len(self.ports) < 20_000: self.ports[(dev["mac"], there)] = (int(r["dst_port"]), r.get("direction") == "in")
             key = (r["id"], r.get("iface"))
             now[key] = (up, down)
             was = self.last.get(key, (0, 0)) if self.last is not None else (up, down)
@@ -49,12 +51,24 @@ class Traffic(threading.Thread):
         with self.store.lock, self.store.db:
             if hour != self.hour:
                 self.hour, self.seen = hour, {}
+                if len(self.ports) >= 20_000: self.ports = {}
                 self.store.db.execute("DELETE FROM usage WHERE hour<?", (hour - 24 * 8,))
-            for (mac, dst), (down, up) in sums.items():  # al massimo 200 destinazioni l'ora per dispositivo
-                s = self.seen.setdefault(mac, set())
-                if dst not in s and len(s) >= 200: dst = ""
-                s.add(dst)
-                self.store.db.execute("INSERT INTO usage VALUES(?,?,?,?,?) ON CONFLICT DO UPDATE SET down=down+excluded.down, up=up+excluded.up", (hour, mac, dst, down, up))
+            for (mac, dst), (down, up) in sums.items():
+                if mac not in self.seen:  # dopo un riavvio si riprende da cio' che c'e' gia'
+                    self.seen[mac] = {r[0]: r[1] for r in self.store.db.execute("SELECT dst, down+up FROM usage WHERE hour=? AND mac=? AND dst<>''", (hour, mac))}
+                s = self.seen[mac]
+                if dst not in s and len(s) >= ROOM:
+                    low = min(s, key=s.get)
+                    if s[low] < down + up:  # il posto va a chi scambia di piu': il piu' piccolo finisce nel mucchio
+                        old = self.store.db.execute("SELECT down, up FROM usage WHERE hour=? AND mac=? AND dst=?", (hour, mac, low)).fetchone()
+                        self.store.db.execute("DELETE FROM usage WHERE hour=? AND mac=? AND dst=?", (hour, mac, low))
+                        self._add(hour, mac, "", *(old or (0, 0)))
+                        del s[low]
+                    else: dst = ""
+                if dst: s[dst] = s.get(dst, 0) + down + up
+                self._add(hour, mac, dst, down, up)
+
+    def _add(self, *row): self.store.db.execute("INSERT INTO usage VALUES(?,?,?,?,?) ON CONFLICT DO UPDATE SET down=down+excluded.down, up=up+excluded.up", row)
 
     def poll(self, secs=EVERY):
         first = self.last is None
@@ -108,6 +122,18 @@ class Traffic(threading.Thread):
         if len(self.names) > 5000: self.names.clear()
         for f in done: self.names[todo[f]] = f.result()
         return {ip: self.names.get(ip, "") for ip in ips}
+
+    def where(self, mac, by="up", limit=40):
+        """Le destinazioni di un dispositivo nelle ultime 24 ore, dalla piu' grande; poi quante restano fuori e il mucchio delle piccole."""
+        rows = self.store.rows("SELECT dst, SUM(down) down, SUM(up) up FROM usage WHERE hour>? AND mac=? GROUP BY dst", (int(time.time() // 3600) - 24, mac))
+        pile, rows = next((r for r in rows if not r["dst"]), None), sorted((r for r in rows if r["dst"]), key=lambda r: (-r["down" if by == "down" else "up"], r["dst"]))
+        top, more = rows[:limit], rows[limit:]
+        names, about = self.resolve([r["dst"] for r in top]), self.svc.protect.redpill.about
+        def one(r):
+            port, ours = self.ports.get((mac, r["dst"]), (None, True))
+            return {**r, "name": names.get(r["dst"], ""), "port": port, "from_outside": not ours, "warn": about(r["dst"])}
+        total = lambda x: {"n": len(x), "down": sum(r["down"] for r in x), "up": sum(r["up"] for r in x)}
+        return {"rows": [one(r) for r in top], "more": total(more), "pile": {k: pile[k] for k in ("down", "up")} if pile else None, "down": sum(r["down"] for r in rows) + (pile or {}).get("down", 0), "up": sum(r["up"] for r in rows) + (pile or {}).get("up", 0), "error": self.error}
 
     def day(self, mac=None):
         now, w, a = int(time.time() // 3600), " AND mac=?" if mac else "", (mac,) if mac else ()

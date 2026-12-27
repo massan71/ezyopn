@@ -867,6 +867,52 @@ class EndToEnd(unittest.TestCase):
         finally:
             s.stop.set(); th.join(20)
 
+    def test_where(self):
+        s, th = self.controlled(); T, tv = s.traffic, "192.168.1.42"; ip = lambda i: f"151.101.{i // 250}.{i % 250 + 1}"
+        try:
+            # 200 destinazioni minuscole occupano l'ora: quella grossa che arriva dopo prende il posto della piu' piccola
+            T.save({(self.TV, ip(i)): [10 + i, 0] for i in range(200)}); T.save({(self.TV, "151.101.99.9"): [5, 900_000], (self.TV, "151.101.99.8"): [1, 1]})
+            rows = {r["dst"]: (r["down"], r["up"]) for r in s.store.rows("SELECT * FROM usage")}; self.assertEqual((len(rows), rows["151.101.99.9"], rows[""]), (201, (5, 900_000), (11, 1))); self.assertNotIn(ip(0), rows)
+            T.seen = {}; T.save({(self.TV, "151.101.99.7"): [2, 2]}); self.assertEqual(s.store.one("SELECT COUNT(*) n FROM usage")["n"], 201)  # dopo un riavvio il limite vale ancora
+            T.names = {ip(i): "" for i in range(200)} | {"151.101.99.9": "deposito.example"}
+            w = T.where(self.TV, "up"); self.assertEqual((w["rows"][0]["name"], len(w["rows"]), w["more"]["n"], w["pile"]), ("deposito.example", 40, 160, {"down": 13, "up": 3}))
+            tot = s.traffic.day(self.TV); self.assertEqual((w["down"], w["up"]), (tot["down"], tot["up"])); self.assertEqual(sum(r["down"] for r in w["rows"]) + w["more"]["down"] + w["pile"]["down"], w["down"])
+            self.assertEqual(T.where(self.TV, "down")["rows"][0]["dst"], ip(199)); self.assertEqual((T.where(self.CAM)["rows"], T.where(self.CAM)["pile"]), ([], None))
+            self.states = [{**self.state("p", tv, "151.101.99.9", 1, 1), "dst_port": "443"}, {**self.state("q", ip(199), tv, 1, 1, "out"), "dst_port": "51413"}]; T.poll(); w = {r["dst"]: r for r in T.where(self.TV, "down", 300)["rows"]}
+            self.assertEqual([(w[x]["port"], w[x]["from_outside"]) for x in ("151.101.99.9", ip(199))], [(443, False), (51413, True)])
+            m = mcp.Server(s); i = {v: k for k, v in m._ids().items()}[self.TV]; text, bad = m._run("leggi_dispositivo", {"dispositivo": i}); f = json.loads(text)["traffico_24h"]
+            self.assertFalse(bad); x = next(x for x in f if x["verso"] == "deposito.example"); self.assertEqual((x["porta"], x["MB_inviati"], x["indirizzo"]), (443, 0.9, "151.101.99.9")); self.assertIn("non registrate", f[-1]["verso"])
+        finally:
+            s.stop.set(); th.join(20)
+
+    def test_traits(self):
+        s, th = self.controlled(); c, P = s.control, s.protect; put = lambda key, on, mac=self.TV: s.trait({"mac": mac, "key": key, "on": on}); E = rules.RuleError
+        spec = {"action": "block", "who": {"type": "devices", "macs": [self.TV]}, "what": {"type": "internet"}, "ports": "all", "when": None}
+        try:
+            # intoccabile: prima si libera, poi niente lo ferma con il suo nome
+            c.hold(self.TV, "block"); self.assertRaises(E, put, "safe", True); c.hold(self.TV, None); n = c.add(spec)["id"]; self.assertRaisesRegex(E, "Una regola", put, "safe", True); c.delete(n)
+            s.store.write("UPDATE devices SET quarantine=1 WHERE mac=?", (self.TV,)); self.assertRaisesRegex(E, "quarantena", put, "safe", True); s.store.write("UPDATE devices SET quarantine=0")
+            g = s.group_save({"name": "Sala", "macs": [self.TV, self.CAM], "daily": None, "when": None}); s.group_pause({"id": s.house.groups()[0]["id"], "minutes": 0}); self.assertIn(self.TV, self.by_name("_pause")["content"])
+            self.deny = True; self.assertRaises(OpnError, put, "safe", True); self.deny = False; self.assertFalse(s.device({"mac": self.TV})["safe"])  # OPNsense rifiuta: resta com'era
+            put("safe", True); self.assertEqual(self.by_name("_pause")["content"], self.CAM)  # esce subito dalla pausa del gruppo
+            for m in ("pause", "block", "slow"): self.assertRaisesRegex(E, "intoccabile", c.hold, self.TV, m)
+            self.assertRaisesRegex(E, "intoccabile", c.add, spec); c.delete(c.add({**spec, "action": "pass"})["id"]); s.store.write("UPDATE devices SET quarantine=1 WHERE mac=?", (self.TV,)); self.assertNotIn(self.TV, c.wanted(s.world())["block"]); s.store.write("UPDATE devices SET quarantine=0")
+            m = mcp.Server(s); i = {v: k for k, v in m._ids().items()}[self.TV]; self.assertTrue(m._run("proponi_pausa", {"dispositivo": i, "azione": "pausa", "minuti": 5, "motivo": "x"})[1]); self.assertTrue(next(d for d in m.devices({}) if d["id"] == i)["intoccabile"])
+            put("safe", False); self.assertIn(self.TV, self.by_name("_pause")["content"]); self.assertIsNone(put("altro", True)); self.assertRaises(E, put, "safe", True, "00:00:00:00:00:99")
+            # Bittorrent OK: gli scambi si annotano, il malware avvisa ancora
+            self.assertEqual([protect.peer(p) for p in (6881, 51413, "34567", 443, 8443, 4444, None, "")], [True, True, True, False, False, False, False, False])
+            s.alarm("strange", self.TV, "Sta usando BitTorrent"); s.alarm("strange", self.TV, "Sta usando Tor"); put("p2p", True); self.assertEqual([a["message"] for a in s.alarms(None) if not a["handled"]], ["Sta usando Tor"])
+            bad = lambda: [a["message"] for a in s.alarms(None) if a["kind"] == "threat"]; cats = lambda: [e["cat"] for e in P.view()["events"]]
+            P.blocked([(self.TV, "151.101.5.5", "rp", 51413)]); self.assertEqual((bad(), cats()), ([], ["other"])); self.assertIn("BitTorrent", P.view()["events"][0]["detail"])
+            G = signs.Signs(s); s.by_ip["192.168.1.42"] = {"mac": self.TV, "ip": "192.168.1.42"}; hit = lambda **k: G.read([{**dict(cli="192.168.1.42", srv="93.184.216.60", port=51413, name="", keys=["blacklisted"]), **k}])
+            hit(); self.assertEqual((bad(), set(cats())), ([], {"other"}))
+            hit(srv="93.184.216.61", port=443); hit(srv="93.184.216.62", name="cattivo.example"); self.assertEqual(cats().count("malware"), 2); n = len(bad()); self.assertTrue(n)
+            P.blocked([(self.TV, "151.101.5.6", "c2", 51413)]); self.assertEqual(len(bad()), n + 1)  # un server di comando avvisa sempre
+            P.blocked([(self.CAM, "151.101.5.7", "rp", 51413)]); self.assertEqual(len(bad()), n + 2)  # vale solo per quel dispositivo
+            put("p2p", False); self.assertFalse(P.torrent(self.TV, 51413))
+        finally:
+            s.stop.set(); th.join(20)
+
     def test_line(self):
         st, up, told = Store(self.d + "/l.db"), [True], []
         l = line.Line({}, st, threading.Event(), lambda *a: told.append(a), lambda h: 12.0 if up[0] else None)
@@ -1499,6 +1545,7 @@ class EndToEnd(unittest.TestCase):
             v = A.view({}); y = v["apps"][0]; self.assertEqual((y["app"], y["down"], y["up"], v["apps"][-1]["app"], {a["app"] for a in v["apps"]}), ("YouTube", 1_900_000, 1490, "Altro traffico", {"YouTube", "Tor", "Altro traffico"}))
             g = A.view({"who": "g1"})["apps"][0]; self.assertEqual((g["down"], g["secs"], A.view({"who": self.TV})["apps"][0]["secs"]), (1_900_000, 60, 60))  # due dispositivi insieme: un minuto solo
             self.assertEqual([a["message"] for a in s.alarms(None) if "Tor" in a["message"]], ["Sta usando Tor"])
+            s.trait({"mac": self.CAM, "key": "p2p", "on": True}); hosts[cam]["BitTorrent"] = (90_000, 90_000); hosts[tv]["BitTorrent"] = (90_000, 90_000); A.poll(t + 90); self.assertEqual([a["mac"] for a in s.alarms(None) if a["message"] == "Sta usando BitTorrent"], [self.TV]); hosts[cam].pop("BitTorrent"); A.poll(t + 100); s.trait({"mac": self.CAM, "key": "p2p", "on": False})
             hosts[tv] = {"YouTube": (100, 200)}; A.poll(t + 120); self.assertEqual(A.view({"who": self.TV})["apps"][0]["down"], 1_000_200)  # ntopng ha ricominciato da zero
             self.assertNotIn("YouTube", json.dumps(mcp.Server(s).status({}))); A.save({"free": [self.TV]}); self.assertEqual(A.view({"who": self.TV})["apps"], [])
             # segnali seri di ntopng, dal suo archivio vero e proprio fino al blocco in OPNsense

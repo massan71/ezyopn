@@ -69,9 +69,9 @@ class Service:
                  "/api/device": self.device, "/api/alarms": self.alarms}
         writes = {"/api/alarm": self.handle_alarm, "/api/device": self.rename, "/api/omada/exclude": self.omada_exclude, **{f"/api/omada/{k}": (lambda b, k=k: self.omada_do(k, b)) for k in ("guest", "reconnect", "reboot", "firmware", "tune", "auto")}, "/api/rule/preview": self.preview, "/api/ask": self.ask}
         reads |= {"/api/caps": self.caps, "/api/phone": self.phone_page, "/api/omada": self.omada_page, "/api/rules": self.rules_page, "/api/people": self.people, "/api/settings": self.settings, "/api/filters": lambda q: self.filters.view() if self.filters else self.need(),
-                  "/api/traffic": lambda q: self.traffic.day(q.get("mac")) if self.traffic else None, "/api/line": lambda q: {**(self.line.view() if self.line else {"off": True}), "test": self.speed.view(self.metered())},
+                  "/api/traffic": lambda q: self.traffic.day(q.get("mac")) if self.traffic else None, "/api/where": lambda q: self.traffic.where(str(q["mac"]), q.get("by")) if self.traffic else None, "/api/line": lambda q: {**(self.line.view() if self.line else {"off": True}), "test": self.speed.view(self.metered())},
                   "/api/security": lambda q: self.watch.security(), "/api/vpn": self.vpn, "/api/vpn/providers": lambda q: self.module().providers(q), "/api/vpn/places": lambda q: self.module().places(q), "/api/health": lambda q: self.health.view(), "/api/address": lambda q: self.address.view(), "/api/census": lambda q: self.census.view(), "/api/cipher": lambda q: self.need() and self.cipher.view(), "/api/fluid": lambda q: self.need() and self.fluid.view(), "/api/clock": lambda q: self.clock.view(), "/api/ready": lambda q: self.need() and self.lookout.ready(), "/api/doors": lambda q: self.doors.view(), "/api/fixed": lambda q: self.need() and self.fixed.view(str(q["mac"])), "/api/opnsense": lambda q: self.need() and self.upgrade.view(), "/api/backup": lambda q: self.backup.view(), "/api/backup/file": self.backup.read, "/api/inquiry": lambda q: self.detective and self.detective.get(q), "/api/brain": lambda q: self.claude_ai.view() if self.claude_ai else {"off": True}, "/api/tailscale": lambda q: self.need() and self.tail.view(), "/api/countries": self.countries, "/api/habits": lambda q: self.habits.view(), "/api/sites": self.sites.view, "/api/watch": lambda q: self.need() and self.lookout.view(), "/api/scan": lambda q: self.scanner().view(q), "/api/apps": lambda q: self.ntopng().view(q), "/api/stats/dns": lambda q: self.stats.dns(), "/api/stats/blocks": self.stats.blocks, "/api/protection": lambda q: self.need() and self.protect.view(), "/api/update": lambda q: self.updates.view(q.get("now") == "1"), "/api/proposals": self.proposals}
-        guard = {"/api/hold": lambda b: self.need().hold(str(b["mac"]), b["mode"], int(b["minutes"]) if b.get("minutes") else None),
+        guard = {"/api/trait": self.trait, "/api/hold": lambda b: self.need().hold(str(b["mac"]), b["mode"], int(b["minutes"]) if b.get("minutes") else None),
                  "/api/rule/add": lambda b: self.need().add(b["spec"]), "/api/rule/confirm": lambda b: self.need().confirm(b["id"]),
                  "/api/rule/toggle": lambda b: self.need().toggle(b["id"], b["on"] is True), "/api/rule/delete": lambda b: self.need().delete(b["id"])}
         guard |= {"/api/group/save": self.group_save, "/api/group/delete": self.group_delete, "/api/group/pause": self.group_pause, "/api/group/extra": self.group_extra,
@@ -214,6 +214,7 @@ class Service:
         if not self.omada: raise rules.RuleError("Omada non è collegato.")
         w, m, on = self.world(), str(b["mac"]).lower(), b.get("on") is True
         if m not in w.devices: raise rules.RuleError("Dispositivo non conosciuto.")
+        if on and w.devices[m].get("safe"): raise rules.RuleError("È intoccabile: per escluderlo, spegni prima «Intoccabile» nella sua pagina.")
         try: self.omada.exclude(m, on, {w.my_mac} | {x for x, d in w.devices.items() if d["ip"] in (w.firewall_ip, self.cfg["omada"]["host"])})
         except omada.OmadaError as e: raise rules.RuleError(str(e)[:1].upper() + str(e)[1:]) from None
         self.audit(("Escluso dal Wi-Fi: " if on else "Riammesso nel Wi-Fi: ") + w.name(m), "app")
@@ -506,7 +507,7 @@ class Service:
             about = json.loads(r["about"] or "null")
             ok = self.rep and about and r["kind"] != "site"  # i siti visitati in casa non escono
             return {"about": about, "checked": self.rep.known(about) if ok else [], "targets": len(reputation.targets(about)) if ok else 0}
-        return [{**r, **more(r)} for r in self.store.rows("SELECT a.*, d.guess, d.ip, d.name, d.custom_name, d.vendor, d.random_mac, d.quarantine, h.mode hold, i.state inquiry FROM alarms a"
+        return [{**r, **more(r)} for r in self.store.rows("SELECT a.*, d.guess, d.ip, d.name, d.custom_name, d.vendor, d.random_mac, d.quarantine, d.safe, h.mode hold, i.state inquiry FROM alarms a"
                                " LEFT JOIN devices d USING(mac) LEFT JOIN holds h USING(mac) LEFT JOIN inquiries i ON i.alarm=a.id ORDER BY a.handled, a.id DESC LIMIT 100")]
 
     def verify(self, b):
@@ -531,6 +532,17 @@ class Service:
         if w.my_net and d["interface"] != w.my_net: raise rules.RuleError(f"È nella rete {d['interface']}: da qui posso accendere solo i dispositivi della rete {w.my_net}.")
         clock.wake(mac)
         self.audit(f"Accensione da remoto: {w.name(mac)}", "app")
+        return {"ok": True}
+
+    def trait(self, b):
+        """«Intoccabile» e «Bittorrent OK», nella pagina del dispositivo."""
+        mac, on = str(b["mac"]), b["on"] is True
+        if b["key"] == "safe":
+            if on and self.omada and self.omada.banned(mac): raise rules.RuleError("È escluso dal Wi-Fi: prima riammettilo.")
+            return self.need().shield(mac, on)
+        if b["key"] != "p2p" or not self.store.write("UPDATE devices SET p2p=? WHERE mac=?", (int(on), mac)): return None
+        if on: self.store.write("UPDATE alarms SET handled=1 WHERE mac=? AND message='Sta usando BitTorrent'", (mac,))
+        self.audit(f"Bittorrent OK {'acceso' if on else 'spento'} per {self.world().name(mac)}", "app")
         return {"ok": True}
 
     def note(self, b):
@@ -635,7 +647,7 @@ class Service:
                     if s := self.by_ip.get(e["src"]): self.protect.guard.see(s["mac"], e["dst"], e.get("dport", 0))
                     k = causes.get(e["tracker"], "other")
                     why[k] = why.get(k, 0) + 1
-                    if e["tracker"] in feeds: bad.append((dev["mac"], e["dst"], feeds[e["tracker"]]))
+                    if e["tracker"] in feeds: bad.append((dev["mac"], e["dst"], feeds[e["tracker"]], e.get("dport", 0)))
                     if e["tracker"] in codes: geo.append((dev["mac"], e["dst"], codes[e["tracker"]]))
                 if self.siem_on and (denied or self.passes): out.append(events.firewall(e, self.by_ip, self.name))
             if out or hits:

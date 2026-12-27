@@ -99,7 +99,7 @@ class Control:
         if self.home:
             for g in self.home.groups():
                 if g["paused"] and not g["slowed"]: out["pause"] |= set(g["macs"])
-        safe = {w.my_mac} | {m for m, d in w.devices.items() if d["ip"] == w.firewall_ip} | self.rescued()
+        safe = {w.my_mac} | {m for m, d in w.devices.items() if d["ip"] == w.firewall_ip or d.get("safe")} | self.rescued()
         return {m: {x for x in s if x in w.devices} - safe for m, s in out.items()}
 
     # --- accesso d'emergenza: per un po' niente blocca il dispositivo
@@ -167,7 +167,7 @@ class Control:
             for g in self.home.groups():
                 if g["slowed"]: out |= set(g["macs"])
         want = self.wanted(w)
-        return {m for m in out if m in w.devices} - want["block"] - want["pause"] - self.rescued() - {w.my_mac, self.plug_mac} - {m for m, d in w.devices.items() if d["ip"] == w.firewall_ip}
+        return {m for m in out if m in w.devices} - want["block"] - want["pause"] - self.rescued() - {w.my_mac, self.plug_mac} - {m for m, d in w.devices.items() if d["ip"] == w.firewall_ip or d.get("safe")}
 
     def _slow(self, w):
         nets, places = {v: k for k, v in self.nets().items()}, {}
@@ -213,6 +213,7 @@ class Control:
             if mac not in w.devices: raise rules.RuleError("Dispositivo non conosciuto.")
             if mode and mac == w.my_mac: raise rules.RuleError("Bloccare il container di EzyOpn ti farebbe perdere il controllo.")
             if mode and w.devices[mac]["ip"] == w.firewall_ip: raise rules.RuleError("Questo è OPNsense: non si può bloccare.")
+            if mode and w.devices[mac].get("safe"): raise rules.RuleError(f"{w.name(mac)} è intoccabile: per farlo, spegni prima «Intoccabile» nella sua pagina.")
             if mode not in (None, "pause", "block", "slow") or (minutes is not None and not 1 <= minutes <= 10080): raise rules.RuleError("Durata non valida.")
             old, q = self.store.one("SELECT * FROM holds WHERE mac=?", (mac,)), w.devices[mac].get("quarantine", 0)
             def put(row, quarantine):
@@ -232,6 +233,24 @@ class Control:
             text = {"pause": f"Internet in pausa per {name}" + (f", {minutes} minuti" if minutes else ""), "block": f"{name} bloccato", "slow": f"Linea lenta per {name}" + (f", {minutes} minuti" if minutes else ""), None: f"{name} di nuovo libero"}[mode]
             self.audit(text, who)
             return {"ok": True, "message": text, "closed": closed if mode else True}
+
+    def shield(self, mac, on):
+        """Intoccabile: niente pausa, blocco, linea lenta, quarantena o regole di blocco con il suo nome, nemmeno per sbaglio."""
+        with self.lock:
+            self._need()
+            w = self.world()
+            if mac not in w.devices: raise rules.RuleError("Dispositivo non conosciuto.")
+            d = w.devices[mac]
+            if on:
+                if d.get("quarantine"): raise rules.RuleError("È in quarantena: prima accettalo.")
+                if self.store.one("SELECT 1 FROM holds WHERE mac=?", (mac,)): raise rules.RuleError("Adesso è fermo o rallentato: prima riattivalo.")
+                named = [s for r in self.store.rows("SELECT spec FROM rules") if (s := json.loads(r["spec"]))["action"] == "block" and mac in s["who"].get("macs", [])]
+                if named: raise rules.RuleError("Una regola lo blocca: «" + rules.sentence(named[0], w) + "». Prima eliminala, o toglilo da lì.")
+            was, put = int(d.get("safe") or 0), lambda v: self.store.write("UPDATE devices SET safe=? WHERE mac=?", (v, mac))
+            if was == int(on): return {"ok": True}
+            self.attempt(lambda: put(int(on)), lambda: put(was))
+            self.audit(f"{w.name(mac)} {'è intoccabile' if on else 'non è più intoccabile'}", "app")
+            return {"ok": True}  # la linea lenta di un gruppo la riallinea tick()
 
     def _close(self, macs, w):
         """Chiude i collegamenti gia' aperti, altrimenti continuerebbero."""
