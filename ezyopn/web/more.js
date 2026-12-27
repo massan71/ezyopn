@@ -1122,13 +1122,15 @@ Object.assign(pages, {
       old.length ? el("h2", {}, "Già decise") : null, old.length ? el("div", { class: "card list" }, ...old.map(x => info(x.sentence, when(x.ts), x.state))) : null];
   },
   async claude() {
-    const [c] = await Promise.all([api("/api/claude"), getCaps()]);
+    const [c] = await Promise.all([api("/api/claude"), getCaps()]), say = saying();
     if (!c.enabled) return [back("Home", "#home"), el("h1", {}, "Claude"), el("div", { class: "card" }, "Claude può leggere lo stato della rete e preparare proposte, che approvi tu qui. I dati che legge vengono inviati a Claude."), off("--enable-mcp")];
     const conf = '"ezyopn": ' + JSON.stringify({ command: "python3", args: ["/percorso/ezyopn-mcp.py"], env: c.env }, null, 2), late = c.refused && c.refused > (c.last || 0);
     return [back("Home", "#home"), el("h1", {}, "Claude"),
       late ? el("div", { class: "warn" }, `Un collegamento con un token sbagliato, ${when(c.refused)}. Copia di nuovo il token nella configurazione.`) : null,
       el("div", { class: "card list" }, info("Server MCP", c.env.EZYOPN_URL, "Attivo"), info("Ultimo collegamento", c.last ? "" : "Claude non è ancora riuscito a collegarsi", c.last ? when(c.last) : "Mai"),
         el("a", { class: "row", href: "#proposals" }, el("div", {}, el("b", {}, "Proposte"), el("small", {}, "Le applichi solo tu")), el("div", { class: "num" }, caps.proposals ? caps.proposals + " in attesa" : "›"))),
+      el("div", { class: "card" }, el("div", { class: "row1" }, el("div", {}, el("b", {}, "Può scrivere i nomi"), el("div", { class: "mute" }, "Dà i nomi ai dispositivi senza chiederti l'approvazione ogni volta. Pause, blocchi e regole restano proposte")),
+        el("button", { type: "button", role: "switch", class: "switch", "aria-checked": String(c.names), "aria-label": "Può scrivere i nomi", onclick: async () => { try { await api("/api/claude/can", { names: !c.names }); await show(); } catch (x) { fail(x, say); } } })), say),
       el("details", { class: "card", open: !c.last }, el("summary", {}, el("b", {}, "Come collegarlo")), el("ol", {},
         el("li", {}, "Sul computer con Claude scarica il ponte:", el("pre", {}, "cd ~ && curl -fsSLO https://raw.githubusercontent.com/massan71/ezyopn/main/tools/ezyopn-mcp.py")),
         el("li", {}, "In Claude, Impostazioni, Sviluppatore, Modifica configurazione. Dentro «mcpServers» aggiungi, separato da una virgola dagli altri:", el("pre", {}, conf)),

@@ -32,6 +32,7 @@ class Service:
         self.last_sync = self.fw_error = None
         self.heard, self.parts = 0, {}
         self.system, self.blocked, self.lost = {}, 0, 0
+        self.deciding = threading.Lock()
         self.siem_on = cfg["siem"].get("enabled", True)
         self.sender = Sender(cfg["siem"], self.store, self.stop) if self.siem_on else None
         self.login = auth.Login(cfg.get("password_file", PASSWORD), self.store)
@@ -75,7 +76,7 @@ class Service:
                  "/api/rule/toggle": lambda b: self.need().toggle(b["id"], b["on"] is True), "/api/rule/delete": lambda b: self.need().delete(b["id"])}
         guard |= {"/api/group/save": self.group_save, "/api/group/delete": self.group_delete, "/api/group/pause": self.group_pause, "/api/group/extra": self.group_extra,
                   "/api/mode": self.mode_set, "/api/mode/save": self.mode_save, "/api/settings": self.settings_save, "/api/filters": lambda b: self.need() and self.filters.save(b),
-                  "/api/vpn": self.vpn_save, **{f"/api/vpn/{k}": (lambda b, k=k: getattr(self.module(), k)(b)) for k in ("setup", "attempt", "who", "never", "power", "another", "rotation", "update")}, "/api/backup": self.backup.save, "/api/address": lambda b: self.address.save(b), "/api/census": lambda b: self.census.save(b), "/api/cipher": lambda b: self.cipher.save(b), "/api/fluid": lambda b: self.fluid.save(b), "/api/clock": lambda b: self.clock.save(b), "/api/doors": self.doors.save, "/api/fixed": lambda b: self.fixed.save(b), "/api/opnsense": lambda b: self.upgrade.save(b), "/api/rescue": lambda b: self.need().rescue(str(b["mac"]), int(b["minutes"])), "/api/wake": self.wake, "/api/update/back": self.update_back, "/api/investigate": self.investigate, "/api/brain": self.claude_save, "/api/tailscale": lambda b: self.need() and self.tail.save(b), "/api/countries": self.countries_save, "/api/protection": self.protect.save, "/api/protection/block": self.protect.block, "/api/apps": lambda b: self.ntopng().save(b), "/api/apps/update": lambda b: self.ntopng().update(b), "/api/scan": lambda b: self.scanner().start(b), "/api/scan/stop": lambda b: self.scanner().stop(b), "/api/sites": lambda b: self.need() and self.sites.save(b), "/api/site": lambda b: self.need() and self.filters.choose(b), "/api/watch": lambda b: self.need() and self.lookout.save(b), "/api/list/save": lambda b: self.need() and self.lookout.list_save(b), "/api/list/add": lambda b: self.need() and self.lookout.list_add(b), "/api/ready": lambda b: self.need() and self.lookout.ready_save(b), "/api/list/delete": lambda b: self.need() and self.lookout.list_delete(b), "/api/update": self.update_start, "/api/countries/confirm": self.countries_end, "/api/accept": self.accept, "/api/proposal": self.decide}
+                  "/api/vpn": self.vpn_save, **{f"/api/vpn/{k}": (lambda b, k=k: getattr(self.module(), k)(b)) for k in ("setup", "attempt", "who", "never", "power", "another", "rotation", "update")}, "/api/backup": self.backup.save, "/api/address": lambda b: self.address.save(b), "/api/census": lambda b: self.census.save(b), "/api/cipher": lambda b: self.cipher.save(b), "/api/fluid": lambda b: self.fluid.save(b), "/api/clock": lambda b: self.clock.save(b), "/api/doors": self.doors.save, "/api/fixed": lambda b: self.fixed.save(b), "/api/opnsense": lambda b: self.upgrade.save(b), "/api/rescue": lambda b: self.need().rescue(str(b["mac"]), int(b["minutes"])), "/api/wake": self.wake, "/api/update/back": self.update_back, "/api/investigate": self.investigate, "/api/brain": self.claude_save, "/api/tailscale": lambda b: self.need() and self.tail.save(b), "/api/countries": self.countries_save, "/api/protection": self.protect.save, "/api/protection/block": self.protect.block, "/api/apps": lambda b: self.ntopng().save(b), "/api/apps/update": lambda b: self.ntopng().update(b), "/api/scan": lambda b: self.scanner().start(b), "/api/scan/stop": lambda b: self.scanner().stop(b), "/api/sites": lambda b: self.need() and self.sites.save(b), "/api/site": lambda b: self.need() and self.filters.choose(b), "/api/watch": lambda b: self.need() and self.lookout.save(b), "/api/list/save": lambda b: self.need() and self.lookout.list_save(b), "/api/list/add": lambda b: self.need() and self.lookout.list_add(b), "/api/ready": lambda b: self.need() and self.lookout.ready_save(b), "/api/list/delete": lambda b: self.need() and self.lookout.list_delete(b), "/api/update": self.update_start, "/api/countries/confirm": self.countries_end, "/api/accept": self.accept, "/api/proposal": self.decide, "/api/claude/can": self.claude_can}
         writes |= guard | {"/api/notify/test": self.notify_test, "/api/habits": self.habits.save, "/api/mute": self.mute, "/api/verify": self.verify, "/api/speed": lambda b: self.speed.start(), "/api/speed/auto": self.speed.save, "/api/brief/read": self.brief_read}
         c = cfg.get("control", {})
         self.control = control.Control(c, self.fw, self.store, self.world, self.audit, self.house) if c.get("enabled") else None
@@ -410,7 +411,7 @@ class Service:
         if a.get("cert_file"):
             with open(a["cert_file"]) as f: pem = f.read()
             env["EZYOPN_FINGERPRINT"] = hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem.split("-----END CERTIFICATE-----")[0] + "-----END CERTIFICATE-----\n")).hexdigest()
-        return {"enabled": bool(self.cfg.get("mcp", {}).get("enabled")), "last": self.store.meta("mcp_last"), "refused": self.store.meta("mcp_refused"), "env": env,
+        return {"enabled": bool(self.cfg.get("mcp", {}).get("enabled")), "last": self.store.meta("mcp_last"), "refused": self.store.meta("mcp_refused"), "names": self.store.meta("mcp_names") is True, "env": env,
                 "tools": [{"name": k, "about": v[1], "reads": k.startswith("leggi_")} for k, v in server.tools.items()]}
 
     def proposals(self, q):
@@ -418,15 +419,21 @@ class Service:
         self.store.write("DELETE FROM proposals WHERE ts<?", (time.time() - 30 * 86400,))
         return self.store.rows("SELECT id, ts, kind, sentence, reason, state FROM proposals ORDER BY state='in attesa' DESC, id DESC LIMIT 50")
 
+    def claude_can(self, b):
+        self.store.set_meta("mcp_names", b.get("names") is True)
+        self.audit("Claude " + ("può" if b.get("names") is True else "non può più") + " scrivere i nomi dei dispositivi", "app")
+        return {"ok": True}
+
     def decide(self, b):
-        self.need()
         self.proposals(None)
-        with self.control.lock:
+        kind = (self.store.one("SELECT kind FROM proposals WHERE id=?", (int(b["id"]),)) or {}).get("kind")
+        if kind != "names": self.need()  # i nomi non toccano OPNsense
+        with self.deciding:
             p = self.store.one("SELECT * FROM proposals WHERE id=? AND state='in attesa'", (int(b["id"]),))
             if not p: raise rules.RuleError("Questa proposta non è più in attesa.")
             r, x = {"ok": True}, json.loads(p["body"])
             if b["ok"] is True:
-                r = self.control.hold(x["mac"], x["mode"], x["minutes"], "Claude, approvato") if p["kind"] == "hold" else self.control.add(x, "Claude, approvato") if p["kind"] == "rule" else self.control.delete(x["id"])
+                r = self.name_all(x["names"], "Claude, approvato") or r if p["kind"] == "names" else self.control.hold(x["mac"], x["mode"], x["minutes"], "Claude, approvato") if p["kind"] == "hold" else self.control.add(x, "Claude, approvato") if p["kind"] == "rule" else self.control.delete(x["id"])
             self.store.write("UPDATE proposals SET state=? WHERE id=?", ("approvata" if b["ok"] is True else "rifiutata", p["id"]))
         return {**r, "kind": p["kind"]}
 
@@ -530,6 +537,15 @@ class Service:
         """Un appunto sul dispositivo. Resta qui: non va a Ettore, a Claude o al SIEM."""
         text = "\n".join(inventory.clean(x, 300) for x in str(b["note"]).splitlines())[:1000].strip()
         return {"ok": True} if self.store.write("UPDATE devices SET note=? WHERE mac=?", (text, str(b["mac"]))) else None
+
+    def name_all(self, names, who):
+        """Piu' nomi insieme. Nel registro restano quelli di prima, per poterli rimettere."""
+        w = self.world()
+        for mac, n in names.items():
+            if mac not in w.devices: continue
+            old = w.name(mac)
+            self.rename({"mac": mac, "name": n})
+            self.audit(f"Nome cambiato: {old} → {n or 'automatico'}", who)
 
     def rename(self, b):
         if "note" in b: return self.note(b)

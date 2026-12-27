@@ -1780,6 +1780,19 @@ class EndToEnd(unittest.TestCase):
             s.stop.set(); th.join(20); srv.shutdown(); srv.server_close()
         with self.assertRaises(ValueError): notify.post("http://x.it", {}, {"Authorization": "Bearer t"})
 
+    def test_mcp_names(self):
+        s, th = self.controlled(); m = mcp.Server(s); by = {v: k for k, v in m._ids().items()}; tv, cam = by[self.TV], by[self.CAM]; w = lambda x: s.world().name(x); call = lambda *n: m._run("scrivi_nomi", {"nomi": [{"dispositivo": i, "nome": t} for i, t in n], "motivo": "li ha detti la persona"})
+        try:
+            before = w(self.TV); text, bad = call((tv, "TV sala"), (cam, "Ingresso\x07")); self.assertFalse(bad); self.assertIn("in attesa", text); self.assertEqual(w(self.TV), before); p = s.proposals(None)[0]; self.assertIn("→ TV sala", p["sentence"]); c, s.control = s.control, None
+            try: s.decide({"id": p["id"], "ok": True})  # anche senza modifiche attive
+            finally: s.control = c
+            self.assertEqual((w(self.TV), w(self.CAM)), ("TV sala", "Ingresso")); self.assertRaises(rules.RuleError, s.decide, {"id": p["id"], "ok": True}); call((tv, "No")); s.decide({"id": s.proposals(None)[0]["id"], "ok": False}); self.assertEqual(w(self.TV), "TV sala")
+            s.claude_can({"names": True}); text, bad = call((tv, "Televisore")); self.assertEqual((bad, w(self.TV)), (False, "Televisore")); self.assertIn("TV sala → Televisore", text); self.assertTrue(s.store.one("SELECT 1 FROM audit WHERE who='Claude' AND message LIKE '%TV sala → Televisore%'")); self.assertFalse([x for x in s.proposals(None) if x["state"] == "in attesa"])
+            for x in (((tv, "a" * 41),), ((tv, "a"), (tv, "b")), ((999, "x"),), (), ((tv, 5),)): self.assertTrue(call(*x)[1])
+            self.assertEqual(w(self.TV), "Televisore"); call((tv, "")); self.assertEqual(w(self.TV), before); self.assertIn("in attesa", m._run("proponi_pausa", {"dispositivo": tv, "azione": "pausa", "minuti": 5, "motivo": "x"})[0]); s.claude_can({}); self.assertFalse(s.store.meta("mcp_names"))
+        finally:
+            s.stop.set(); th.join(20)
+
     def test_mcp_and_ha(self):
         auth.write_password(self.d + "/pw", "password-di-prova"); M, H = "m" * 32, "h" * 32
         from unittest import mock

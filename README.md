@@ -373,7 +373,7 @@ Stampa gli interruttori da copiare nella configurazione, uno per gruppo e modali
 pct exec 105 -- /usr/local/sbin/ezyopn --enable-mcp
 ```
 
-Stampa i comandi per Claude Code e per l'app Claude sul computer, che si collegano dalla rete di casa con [un piccolo ponte](tools/ezyopn-mcp.py). Claude legge lo stato della rete e prepara proposte: le approvi o rifiuti nell'app, e scadono dopo 24 ore. Non riceve MAC, chiavi o password.
+Stampa i comandi per Claude Code e per l'app Claude sul computer, che si collegano dalla rete di casa con [un piccolo ponte](tools/ezyopn-mcp.py). Claude legge lo stato della rete e prepara proposte: le approvi o rifiuti nell'app, e scadono dopo 24 ore. Può anche dare i nomi ai dispositivi: come proposta, oppure subito se accendi «Può scrivere i nomi» nella pagina Claude. Pause, blocchi e regole passano sempre da te. Non riceve MAC, chiavi o password.
 
 ## Comandi
 
