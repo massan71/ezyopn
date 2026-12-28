@@ -49,7 +49,7 @@ class Store:
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(SCHEMA)
         for table, col, kind in (("alarms", "handled", "INTEGER DEFAULT 0"), ("alarms", "mute", "TEXT DEFAULT ''"), ("alarms", "about", "TEXT DEFAULT ''"), ("alarms", "parent", "INTEGER DEFAULT 0"), ("alarms", "hints", "TEXT DEFAULT ''"), ("devices", "custom_name", "TEXT DEFAULT ''"), ("devices", "note", "TEXT DEFAULT ''"), ("groups", "soft", "INTEGER DEFAULT 0"), ("devices", "guess", "TEXT DEFAULT ''"), ("devices", "guess_kind", "TEXT DEFAULT ''"), ("devices", "guess_score", "INTEGER DEFAULT 0"), ("devices", "guess_from", "TEXT DEFAULT ''"), ("sessions", "fresh", "REAL DEFAULT 0"),
-                                 ("devices", "quarantine", "INTEGER DEFAULT 0"), ("devices", "name_from", "TEXT DEFAULT ''"), ("devices", "safe", "INTEGER DEFAULT 0"), ("devices", "p2p", "INTEGER DEFAULT 0"), ("rules", "last_hit", "REAL"), ("geo", "country", "TEXT DEFAULT ''")):
+                                 ("devices", "quarantine", "INTEGER DEFAULT 0"), ("devices", "name_from", "TEXT DEFAULT ''"), ("devices", "called", "TEXT DEFAULT ''"), ("devices", "safe", "INTEGER DEFAULT 0"), ("devices", "p2p", "INTEGER DEFAULT 0"), ("rules", "last_hit", "REAL"), ("geo", "country", "TEXT DEFAULT ''")):
             if col not in {r[1] for r in self.db.execute(f"PRAGMA table_info({table})")}:  # aggiorna i dati della 0.1
                 self.db.execute(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
         self.db.commit()
@@ -79,13 +79,13 @@ class Store:
             for d in found:
                 if d["mac"] in known:
                     self.db.execute(
-                        "UPDATE devices SET ip=?, name_from=CASE WHEN ?='' THEN name_from ELSE ? END, name=CASE WHEN ?='' THEN name ELSE ? END, interface=?,"
+                        "UPDATE devices SET ip=?, called=CASE WHEN ?='' THEN called ELSE ? END, name_from=CASE WHEN ?='' THEN name_from ELSE ? END, name=CASE WHEN ?='' THEN name ELSE ? END, interface=?,"
                         " online=?, last_seen=CASE WHEN ? THEN ? ELSE last_seen END WHERE mac=?",
-                        (d["ip"], d["name"], d.get("name_from", ""), d["name"], d["name"], d["interface"], d["online"], d["online"], now, d["mac"]))
+                        (d["ip"], d["name"], d.get("called", ""), d["name"], d.get("name_from", ""), d["name"], d["name"], d["interface"], d["online"], d["online"], now, d["mac"]))
                 else:
-                    self.db.execute("INSERT INTO devices(mac,ip,name,vendor,interface,online,random_mac,first_seen,last_seen,name_from) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                    self.db.execute("INSERT INTO devices(mac,ip,name,vendor,interface,online,random_mac,first_seen,last_seen,name_from,called) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                                     (d["mac"], d["ip"], d["name"], d["vendor"], d["interface"], d["online"],
-                                     d["random_mac"], now, now, d.get("name_from", "")))
+                                     d["random_mac"], now, now, d.get("name_from", ""), d.get("called", "")))
                     if not baseline:
                         new.append(d)
                         if quarantine: self.db.execute("UPDATE devices SET quarantine=1 WHERE mac=?", (d["mac"],))

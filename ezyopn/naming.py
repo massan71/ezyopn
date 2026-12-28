@@ -19,6 +19,23 @@ def useful(name):
     return "" if not re.search(r"[^\W\d_]", n) or VOID.fullmatch(n) else n
 
 
+# nomi di fabbrica che si riconoscono: (nome, marca o "", come si legge). \\1 e' un pezzo del nome; le ultime quattro cifre distinguono i gemelli
+MODEL = {"plus": "Plus ", "pro": "Pro ", "mini": "Mini ", "": ""}
+KNOWN = [(re.compile(a, re.I), v, b) for a, v, b in (
+    (r"LGwebOSTV", "", "TV LG"), (r"LG_Smart_Laundry.*", "", "Lavatrice LG"), (r"LG_Smart_(Fridge|REF).*", "", "Frigorifero LG"), (r"LG_Smart_Dish.*", "", "Lavastoviglie LG"),
+    (r"blink-sync-module", "", "Modulo Blink"), (r"T?C\d{2,3}[A-Z]?", "tp-link", "Telecamera Tapo"), (r"(HS|KP|P)1\d\d[A-Z]?", "tp-link", "Presa TP-Link"), (r"rk\d+_robot.*|roborock.*|roomba.*", "", "Robot aspirapolvere"),
+    (r"SM-[LR]\d+\w*", "", "Galaxy Watch"), (r"SM-[TXP]\d+\w*", "", "Tablet Samsung"), (r"SM-[SAFGNM]\d+\w*", "", "Telefono Samsung"),
+    (r"ezyopn-(\w+)", "", r"EzyOpn, \1"), (r"omada", "", "Controller Omada"))]
+
+
+def friendly(name, vendor=""):
+    """Un nome di fabbrica come lo direbbe una persona. Cio' che non si riconosce resta com'e'."""
+    if m := re.fullmatch(r"shelly(plus|pro|mini|)([a-z0-9]+?)(?:g\d)?-([0-9a-f]{6,12})", name, re.I): return f"Shelly {MODEL[m[1].lower()]}{m[2].upper()} {m[3][-4:].upper()}"
+    for rx, v, to in KNOWN:
+        if v in vendor.lower() and (m := rx.fullmatch(name)): return m.expand(to)
+    return name.replace("-", " ") if re.search(r"-(di|de|of)-|-s-", name) else name
+
+
 class Names(threading.Thread):
     def __init__(self, svc, folder):
         super().__init__(daemon=True, name="nomi")
@@ -70,6 +87,8 @@ class Names(threading.Thread):
         for d in found:
             m = d["mac"]
             d["name"], d["name_from"] = (listed[m], "list") if m in listed else (said[m], "said") if m in said else (d["name"], "dns") if useful(d["name"]) else ("", "")
+            d["called"] = d["name"]
+            if d["name_from"] in ("list", "said"): d["name"] = friendly(d["name"], d["vendor"])
 
     def save(self, b):
         on = b["list"] is True
@@ -91,7 +110,8 @@ class Names(threading.Thread):
                                 else "Nell'elenco DHCP di OPNsense non trovo nomi. Leggo solo Kea e Dnsmasq.")
             self.store.set_meta("names_list", best[0])
             self.listed, self.error, self.at = best[1], None, time.time()
-            for m, n in best[1].items(): self.store.write("UPDATE devices SET name=?, name_from='list' WHERE mac=?", (n, m))  # subito, senza aspettare la prossima lettura
+            for d in self.store.rows("SELECT mac, vendor FROM devices"):
+                if n := best[1].get(d["mac"]): self.store.write("UPDATE devices SET name=?, called=?, name_from='list' WHERE mac=?", (friendly(n, d["vendor"]), n, d["mac"]))  # subito, senza aspettare la prossima lettura
         self.svc.audit("Nomi dall'elenco DHCP di OPNsense " + ("accesi" if on else "spenti"), "app")
         return {"ok": True}
 

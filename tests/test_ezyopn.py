@@ -896,6 +896,8 @@ class EndToEnd(unittest.TestCase):
         U = naming.useful
         self.assertEqual([U(x) for x in ("iPhone-di-Anna.lan", "DESKTOP-4F7K2L1", "LGwebOSTV", "proxmox", "Galaxy S23", "caffè.local", "a" * 80, "Sonos\nX")], ["iPhone-di-Anna", "DESKTOP-4F7K2L1", "LGwebOSTV", "proxmox", "Galaxy S23", "caffè", "a" * 40, "SonosX"])
         for x in (None, "", "*", "?", "localhost", "wlan0", "ESP_1A2B3C", "espressif", "android-3f2a9c81bd", "amazon-0a1b2c3d4e", "001122aabbcc", "aa-bb-cc-dd-ee-ff", "192-168-1-5", "192.168.1.5", "lwip0", "---"): self.assertEqual(U(x), "", x)
+        F = naming.friendly
+        for x, v, y in (("LGwebOSTV", "LG", "TV LG"), ("shellyplus1pm-a1b2c3d4e5f6", "Espressif", "Shelly Plus 1PM E5F6"), ("shelly1pm-AB1234", "", "Shelly 1PM 1234"), ("TC70", "TP-Link Systems", "Telecamera Tapo"), ("TC70", "Altra", "TC70"), ("SM-L705F", "", "Galaxy Watch"), ("iPhone-di-Anna", "", "iPhone di Anna"), ("ezyopn-logs", "", "EzyOpn, logs"), ("web-server", "", "web-server"), ("Salotto", "", "Salotto")): self.assertEqual(F(x, v), y)
         s, th = self.controlled(); N, dev = s.names, lambda m: s.store.one("SELECT * FROM devices WHERE mac=?", (m,)); mine = lambda: (dev(self.CAM)["name"], dev(self.CAM)["name_from"])
         try:
             self.assertEqual(mine(), ("Telecamera", "list")); self.assertTrue(N.view()["fixed"]); self.assertRaises(rules.RuleError, N.save, {"list": True})
@@ -914,7 +916,7 @@ class EndToEnd(unittest.TestCase):
             # il nome scelto dalla persona vince, e toglierlo riporta quello automatico
             s.rename({"mac": self.CAM, "name": "Ingresso"}); s.sync(); self.assertEqual(s.world().name(self.CAM), "Ingresso"); self.assertEqual(s.by_ip[dev(self.CAM)["ip"]]["name"], "Ingresso"); m = {d["nome"]: d["nome_da"] for d in mcp.Server(s).devices({})}; self.assertEqual(m["Ingresso"], "scelto nell'app")
             s.rename({"mac": self.CAM, "name": ""}); self.assertEqual(s.world().name(self.CAM), "Telecamera")
-            N.save({"list": False}); s.sync(); self.assertEqual(mine(), ("cam-giardino", "said"))
+            N.save({"list": False}); s.sync(); self.assertEqual(mine(), ("cam-giardino", "said")); N.hear({"mac": self.CAM, "fp": "1", "vendor": "", "host": "LGwebOSTV"}); s.sync(); self.assertEqual((*mine(), dev(self.CAM)["called"]), ("TV LG", "said", "LGwebOSTV"))
         finally:
             s.stop.set(); th.join(20)
 
