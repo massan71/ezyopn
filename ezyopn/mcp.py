@@ -200,7 +200,7 @@ class Server:
         v = self.svc.trap.view()
         back = {m: i for i, m in self._ids().items()}
         return {"accesa": v["on"], "chiusa_nel_recinto": v["sealed"], "aperta_da_internet": [p["port"] for p in v["open"]], "sette_giorni": {"da_casa": v["week"]["inside"], "da_internet": v["week"]["outside"], "agenti_ai": v["week"]["ai"], "probabili_agenti_ai": v["week"]["maybe"], "cercavano_servizi_ai": v["week"]["hunt"]},
-                "firme": v["signs"]["n"], "firme_aggiornate": self._when(v["signs"]["ts"]) if v["signs"]["ts"] else None, "programmi_riconosciuti": dict(v["names"]), "visite": [{"quando": self._when(r["last"]), "da": "casa" if r["inside"] else "Internet", "dispositivo": back.get(r["mac"]), "indirizzo": r["ip"], "paese": r["cc"] or None, "giudizio": r["who"], "azioni": r["n"], "segni": r["tags"]} for r in v["visits"][:30]], "fermati_dal_firewall": self.knocks()}
+                "firme": v["signs"]["n"], "firme_aggiornate": self._when(v["signs"]["ts"]) if v["signs"]["ts"] else None, "programmi_riconosciuti": dict(v["names"]), "falle_del_momento": [{"cve": x["cve"], "nome": x["name"] or x["what"], "nella_trappola": {"on": "simulata", "seen": "riconosciuta", "no": "non simulabile"}[x["state"]], "visitatori_che_la_provano": x["tried"]} for x in v["flaws"]["items"] if x["top"] or x["tried"]], "visite": [{"quando": self._when(r["last"]), "da": "casa" if r["inside"] else "Internet", "dispositivo": back.get(r["mac"]), "indirizzo": r["ip"], "paese": r["cc"] or None, "giudizio": r["who"], "azioni": r["n"], "segni": r["tags"]} for r in v["visits"][:30]], "fermati_dal_firewall": self.knocks()}
 
     def knocks(self):
         k = self.svc.knocks.view()

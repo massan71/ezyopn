@@ -3,7 +3,7 @@
 
 Controlla anche che la trappola sia davvero chiusa: se da qui si riesce ad aprire un collegamento verso fuori, il recinto sul nodo Proxmox non funziona.
 """
-import hmac, json, os, shutil, socket, ssl, subprocess, sys, threading, time
+import hmac, json, os, re, shutil, socket, ssl, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PROTO, PORT, HERE, HOME, CONF, UNIT = 1, 3003, "/etc/ezyopn-plugin", "/var/lib/ezyopn-trap", "/etc/ezyopn-trap", "ezyopn-trap"
@@ -65,13 +65,25 @@ def signs(b):
     return {"ok": True, "n": len(out)}
 
 
+def flaws(b):
+    out = []
+    for x in b["items"][:60]:
+        ks = [[str(k)[:200] for k in m][:6] for m in x["marks"] if m and all(isinstance(k, str) and len(k) >= 5 for k in m)][:8]
+        if ks: out.append({"cve": str(x["cve"])[:20], "name": str(x["name"])[:80], "marks": ks, "status": int(x["status"]) if 200 <= int(x["status"]) < 600 else 200, "type": x["type"] if re.fullmatch(r"(application|text)/[\w.+-]{1,60}", str(x["type"])) else "text/html", "words": [str(w)[:200] for w in x["words"] if str(w).isprintable()][:20]})
+    put("flaws.json", {"date": str(b.get("date"))[:40], "items": out})
+    return {"ok": True, "n": len(out)}
+
+
 def status(peer):
     n = 0
+    try:
+        with open(CONF + "/flaws.json") as f: seen = json.load(f)["date"]
+    except (OSError, ValueError, KeyError): seen = ""
     try:
         with open(CONF + "/signs.json") as f: d = json.load(f); n, date = len(d["items"]), d["date"]
     except (OSError, ValueError, KeyError): date = ""
     u = shutil.disk_usage("/")
-    return {"proto": PROTO, "on": sh("systemctl", "is-active", UNIT).stdout.strip() == "active", "sealed": sealed(peer), "signs": n, "date": date, "disk": round(100 * u.used / u.total)}
+    return {"proto": PROTO, "on": sh("systemctl", "is-active", UNIT).stdout.strip() == "active", "sealed": sealed(peer), "signs": n, "date": date, "flaws": seen, "disk": round(100 * u.used / u.total)}
 
 
 def wipe():
@@ -110,7 +122,7 @@ def handler(token):
             peer = self.client_address[0]
             try:
                 b = json.loads(self.rfile.read(n) or b"{}")
-                do = {"/status": lambda: status(peer), "/visits": lambda: visits(b, peer), "/signs": lambda: signs(b), "/wipe": wipe, "/power": lambda: power(b["on"] is True)}.get(self.path)
+                do = {"/status": lambda: status(peer), "/visits": lambda: visits(b, peer), "/signs": lambda: signs(b), "/flaws": lambda: flaws(b), "/wipe": wipe, "/power": lambda: power(b["on"] is True)}.get(self.path)
                 self.out(200, do()) if do else self.out(404, {"error": "richiesta sconosciuta"})
             except (ValueError, KeyError, TypeError, AttributeError) as e: self.out(422, {"error": str(e)[:200]})
             except (OSError, subprocess.SubprocessError) as e: self.out(503, {"error": str(e)[:200]})

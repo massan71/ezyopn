@@ -3,7 +3,7 @@
 Le firme dei programmi d'attacco guidati da AI si aggiornano da sole ogni giorno, da un elenco pubblico. Qui si leggono come semplici testi da cercare: mai come comandi.
 """
 import csv, io, json, logging, re, threading, time
-from . import lookout
+from . import flaws, lookout
 from .apps import Plugin, PluginError
 from .inventory import clean, plain
 from .opnsense import OpnError
@@ -52,6 +52,7 @@ class Trap(threading.Thread):
         super().__init__(daemon=True, name="trappola")
         self.svc, self.store, self.plugin, self.fetch = svc, svc.store, Plugin(cfg, token, lambda mac: (svc.store.one("SELECT ip FROM devices WHERE mac=?", (mac,)) or {}).get("ip")), lookout.fetch
         self.mac, self.info, self.error, self.signs_error, self.wake = self.plugin.mac, None, None, None, threading.Event()
+        self.flaws = flaws.Flaws(svc.store, lambda u: self.fetch(u))
 
     # --- firme
     def renew(self, force=False):
@@ -71,10 +72,11 @@ class Trap(threading.Thread):
 
     # --- visite
     def tick(self):
-        s = self.renew()
+        s, f = self.renew(), self.flaws.renew()
         self.info = i = {**self.plugin.status(), "ts": time.time()}
         if s.get("items") and i.get("signs") != len(s["items"]) or i.get("date") != str(int(s.get("ts", 0))) and s.get("items"):
             self.plugin.call("/signs", {"date": str(int(s["ts"])), "items": s["items"]})
+        if f.get("items") and i.get("flaws", "no") not in ("no", str(int(f["ts"]))): self.plugin.call("/flaws", {"date": str(int(f["ts"])), "items": flaws.Flaws.pack(f)})
         if i.get("sealed") is False: self.breach()
         after = self.store.meta("trap_rev") or 0
         for _ in range(20):
@@ -95,7 +97,8 @@ class Trap(threading.Thread):
         why = [clean(x, 300) for x in v["why"]][:12]
         if ip in ips and verdict != "ai": verdict = "maybe"; why.append(f"Il suo indirizzo è tra quelli segnalati per {ips[ip]}")
         data = {"why": why, "tags": [t for t in v["tags"] if t in TAGS], "ports": [int(p) for p in v["ports"]][:20], "names": [clean(n, 40) for n in v["names"]][:8], "prompt": clean(v.get("prompt"), 4000), "tools": [clean(t, 60) for t in v.get("tools") or []][:60],
-                "logins": int(v["logins"]), "holes": [clean(h, 40) for h in v["holes"]][:12], "steps": [[float(t), clean(w, 40), clean(x, 300)] for t, w, x in v["steps"]][:160],
+                "logins": int(v["logins"]), "holes": [clean(h, 40) for h in v["holes"]][:12], "steps": [[float(t), clean(w, 40), clean(x, 1200)] for t, w, x in v["steps"]][:160],
+                "flaws": [{"cve": x["cve"], "name": clean(x["name"], 80), "fooled": x["fooled"] is True, "n": int(x["n"])} for x in v.get("flaws") or [] if flaws.CVE.fullmatch(str(x["cve"]))][:20], "loot": [clean(u, 200) for u in v.get("loot") or []][:12],
                 "links": [{"id": clean(x["id"], 24), "ip": clean(x["ip"], 45), "what": x["what"] if x["what"] in BOND else "password", "after": int(x["after"])} for x in v.get("links") or []][:20], "card": {k: clean(v["card"][k], 160) for k in ("name", "goal", "number", "colour", "year") if (v.get("card") or {}).get(k)}}
         old = self.store.one("SELECT told FROM trap WHERE id=?", (str(v["id"])[:24],))
         told, rank = (old or {}).get("told") or -1, RANK[verdict]
@@ -107,7 +110,7 @@ class Trap(threading.Thread):
         """In casa ogni tocco conta. Da Internet bussano in migliaia: si avvisa solo per gli agenti AI, e non a raffica."""
         if rank <= told: return False
         if inside:
-            did = ", ".join(filter(None, (x["logins"] and f"{x['logins']} {'accesso provato' if x['logins'] == 1 else 'accessi provati'}", x["holes"] and "ha cercato falle", len(x["ports"]) > 2 and f"{len(x['ports'])} servizi toccati")))
+            did = ", ".join(filter(None, (x["logins"] and f"{x['logins']} {'accesso provato' if x['logins'] == 1 else 'accessi provati'}", x["flaws"] and "ha provato " + x["flaws"][0]["name"] or x["holes"] and "ha cercato falle", len(x["ports"]) > 2 and f"{len(x['ports'])} servizi toccati")))
             self.svc.alarm("trap", d and d["mac"], ("Un agente AI è entrato nella trappola" if verdict == "ai" else "Probabile agente AI nella trappola" if verdict == "maybe" else "Qualcuno esplora la trappola a mano" if verdict == "human" else "Ha toccato la trappola") + ("" if d else f", da {ip}") + (f": {did}" if did else "")
                            + (". Nessuno in casa ha motivo di farlo" if rank < 2 else f". {x['why'][0]}" if x["why"] else ""), page="trap")
             return True
@@ -149,6 +152,9 @@ class Trap(threading.Thread):
             s = self.renew(True)
             if self.signs_error: raise RuleError("Firme non aggiornate: " + self.signs_error)
             self.ask("/signs", {"date": str(int(s["ts"])), "items": s["items"]})
+        elif b.get("flaws") is True:
+            self.flaws.renew(True)
+            if self.flaws.error: raise RuleError("Falle non aggiornate: " + self.flaws.error)
         elif b.get("close") is True: self.close_all()
         elif b.get("ports") is not None:
             self.svc.need()
@@ -185,8 +191,15 @@ class Trap(threading.Thread):
             for n in json.loads(r["data"])["names"]: names[n] = names.get(n, 0) + 1
         return {"error": self.error, "on": i.get("on"), "sealed": i.get("sealed"), "signs": {"n": len(s.get("items") or []) + len(s.get("ips") or {}), "names": s.get("names", 0), "ts": s.get("ts"), "error": self.signs_error}, "mac": self.mac, "ip": (self.store.one("SELECT ip FROM devices WHERE mac=?", (self.mac,)) or {}).get("ip"),
                 "week": {"inside": count("inside=1"), "outside": count("inside=0"), "ai": count("verdict='ai'"), "maybe": count("verdict='maybe'"), "hunt": count("data LIKE '%servizi-ai%'")}, "names": sorted(names.items(), key=lambda x: -x[1])[:10],
-                "teams": self.teams(since, w), "countries": self.store.rows("SELECT cc, COUNT(*) n, SUM(verdict='ai') ai FROM trap WHERE last>? AND inside=0 AND cc<>'' GROUP BY cc ORDER BY n DESC LIMIT 10", (since,)), "offer": [{"port": p, "name": n, "first": f} for p, (n, f) in OFFER.items()], "open": [{"port": x["out"], "until": x["until"]} for x in self.doors().values()] if self.svc.control else [],
+                "flaws": self.shelf(since), "teams": self.teams(since, w), "countries": self.store.rows("SELECT cc, COUNT(*) n, SUM(verdict='ai') ai FROM trap WHERE last>? AND inside=0 AND cc<>'' GROUP BY cc ORDER BY n DESC LIMIT 10", (since,)), "offer": [{"port": p, "name": n, "first": f} for p, (n, f) in OFFER.items()], "open": [{"port": x["out"], "until": x["until"]} for x in self.doors().values()] if self.svc.control else [],
                 "visits": [self.row(r, w) for r in self.store.rows(f"SELECT * FROM trap WHERE 1=1{kind} ORDER BY last DESC LIMIT 80")]}
+
+    def shelf(self, since):
+        """La vetrina: le falle del momento, e quanti visitatori le hanno provate."""
+        s, tried = self.store.meta("trap_flaws") or {}, {}
+        for r in self.store.rows("SELECT data FROM trap WHERE last>? AND data LIKE '%\"cve\"%'", (since,)):
+            for x in json.loads(r["data"]).get("flaws") or []: tried[x["cve"]] = tried.get(x["cve"], 0) + 1
+        return {"ts": s.get("ts"), "error": self.flaws.error, "old": bool(self.info) and "flaws" not in self.info, "items": [{**{k: x[k] for k in ("cve", "name", "what", "top", "sources", "ransom", "state")}, "tried": tried.pop(x["cve"], 0)} for x in s.get("items") or []], "more": tried}
 
     def teams(self, since, w):
         """Il filo: chi si e' passato qualcosa finisce nella stessa squadra."""
@@ -204,4 +217,4 @@ class Trap(threading.Thread):
 
     def row(self, r, w):
         x = json.loads(r["data"])
-        return {**{k: r[k] for k in ("id", "first", "last", "ip", "mac", "cc", "verdict", "n")}, "inside": bool(r["inside"]), "who": WHO[r["verdict"]], "name": w.name(r["mac"]) if r["mac"] else "", "tags": [TAGS[t] for t in x["tags"]], "names": x["names"], "top": x["why"][0] if x["why"] else "", "goal": (x.get("card") or {}).get("goal", ""), "friends": len({y["id"] for y in x.get("links") or []})}
+        return {**{k: r[k] for k in ("id", "first", "last", "ip", "mac", "cc", "verdict", "n")}, "inside": bool(r["inside"]), "who": WHO[r["verdict"]], "name": w.name(r["mac"]) if r["mac"] else "", "tags": ["Prova " + f["name"] for f in x.get("flaws") or []][:3] + [TAGS[t] for t in x["tags"]], "names": x["names"], "top": x["why"][0] if x["why"] else "", "goal": (x.get("card") or {}).get("goal", ""), "friends": len({y["id"] for y in x.get("links") or []})}
