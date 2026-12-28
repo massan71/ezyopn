@@ -1,21 +1,27 @@
-"""Prova di velocita', con il servizio pubblico di Cloudflare: a richiesta e, piu' breve, ogni quattro ore. Ogni prova consuma dati."""
+"""Prova di velocita', con il servizio pubblico di Cloudflare: a richiesta e, piu' breve, da sola una volta al giorno. Ogni prova consuma dati."""
 import http.client, json, logging, ssl, threading, time
 from urllib.parse import urlsplit
 from .rules import RuleError
 
 log = logging.getLogger("speed")
 URL, SECS, WARM, LANES, LIMIT = "https://speed.cloudflare.com", 8, 1.5, 4, 1_500_000_000
-EVERY, SHORT = 4 * 3600, 4  # da sola: ogni quanto, e secondi per verso (meta' dei dati)
+EVERY, SHORT = (0, 4, 12, 24), 4  # da sola: ogni quante ore (0 mai), e secondi per verso (meta' dei dati)
 
 
 class Speed:
     def __init__(self, store, stop, url=URL, secs=SECS, warm=WARM):
         self.store, self.stop, self.u, self.secs, self.warm = store, stop, urlsplit(url), secs, warm
-        self.running, self.error, self.lock = None, None, threading.Lock()
+        self.running, self.error, self.lock, self.peers = None, None, threading.Lock(), set()
 
     def _open(self):
-        if self.u.scheme == "https": return http.client.HTTPSConnection(self.u.hostname, self.u.port, timeout=10, context=ssl.create_default_context())
-        return http.client.HTTPConnection(self.u.hostname, self.u.port, timeout=10)
+        kind, extra = (http.client.HTTPSConnection, {"context": ssl.create_default_context()}) if self.u.scheme == "https" else (http.client.HTTPConnection, {})
+        c = kind(self.u.hostname, self.u.port, timeout=10, **extra)
+        plain = c.connect
+        def connect():
+            plain()
+            self.peers.add(c.sock.getpeername()[0])  # cosi' chi misura il traffico sa quali collegamenti sono della prova
+        c.connect = connect
+        return c
 
     def _measure(self, lane, secs):
         """bit/s: quattro collegamenti insieme; i primi istanti, piu' lenti, non contano."""
@@ -58,21 +64,22 @@ class Speed:
         r.read()
         if r.status != 200: raise OSError(f"il servizio ha risposto {r.status}")
 
-    def auto(self, metered=False):
-        """Accesa se non la spegni; con un limite di dati impostato sta spenta finche' non la accendi."""
-        on = self.store.meta("speed_auto", None)
-        return not metered if on is None else on
+    def every(self, metered=False):
+        """Ogni quante ore: una volta al giorno se non scegli altro; con un limite di dati mai, finche' non lo chiedi."""
+        h, on = self.store.meta("speed_every", None), self.store.meta("speed_auto", None)  # speed_auto: acceso o spento, fino alla 0.48
+        return h if h is not None else 24 if on else 0 if metered or on is False else 24
 
     def tick(self, metered=False, down=False, now=None):
         """Ogni minuto. A linea ferma aspetta; dopo una prova non riuscita riprova al giro dopo."""
         now = now or time.time()
         last = max((self.store.meta("speed", []) or [{"ts": 0}])[-1]["ts"], self.store.meta("speed_try", 0))
-        if down or not self.auto(metered) or now - last < EVERY: return
+        if down or not (h := self.every(metered)) or now - last < h * 3600: return
         try: self.start(min(self.secs, SHORT))
         except RuleError: pass
 
     def save(self, b):
-        self.store.set_meta("speed_auto", b["auto"] is True)
+        if b["every"] not in EVERY: raise RuleError("Frequenza non valida.")
+        self.store.set_meta("speed_every", b["every"])
         return self.view()
 
     def start(self, secs=None):
@@ -96,4 +103,4 @@ class Speed:
             self.error = str(e)
         finally: self.running = None
 
-    def view(self, metered=False): return {"auto": self.auto(metered), "running": self.running, "error": self.error, "last": self.store.meta("speed", [])[::-1]}
+    def view(self, metered=False): return {"every": self.every(metered), "running": self.running, "error": self.error, "last": self.store.meta("speed", [])[::-1]}

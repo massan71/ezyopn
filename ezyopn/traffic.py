@@ -18,10 +18,11 @@ class Traffic(threading.Thread):
     def __init__(self, svc):
         super().__init__(daemon=True, name="traffic")
         self.svc, self.store, self.error, self.last = svc, svc.store, None, None
-        self.ports, self.names, self.pool, self.seen, self.hour = {}, {}, concurrent.futures.ThreadPoolExecutor(4, "rdns"), {}, 0
+        self.tests, self.ports, self.names, self.pool, self.seen, self.hour = {}, {}, {}, concurrent.futures.ThreadPoolExecutor(4, "rdns"), {}, 0
 
     def measure(self, rows):
-        """{(mac, destinazione): [scaricati, inviati]} dall'ultima lettura."""
+        """{(mac, destinazione): [scaricati, inviati]} dall'ultima lettura. In self.tests le nostre prove di velocita'."""
+        peers, me, self.tests = set(self.svc.speed.peers), None, {}
         skip, by_ip, now, out = {s.lower() for s in self.svc.skip}, self.svc.by_ip, {}, {}
         for r in rows:
             b = r.get("bytes")
@@ -40,7 +41,8 @@ class Traffic(threading.Thread):
             was = self.last.get(key, (0, 0)) if self.last is not None else (up, down)
             if up < was[0] or down < was[1]: was = (0, 0)  # identificativo riusato
             if r.get("direction") == "in": self.svc.habits.see(dev["mac"], there, int(r["dst_port"]) if str(r.get("dst_port")).isdigit() else 0, r["id"], r.get("age", ""), up, down, (up, down) != was)
-            d = out.setdefault((dev["mac"], there), [0, 0])
+            if there in peers and me is None: me = self.svc.world().my_mac
+            d = (self.tests if there in peers and dev["mac"] == me else out).setdefault((dev["mac"], there), [0, 0])
             d[0] += down - was[1]
             d[1] += up - was[0]
         self.last = now
@@ -74,7 +76,12 @@ class Traffic(threading.Thread):
         first = self.last is None
         sums, total = self.measure(self.svc.fw.states()), {}
         self.save(sums)
-        self.svc.habits.flush(sums)
+        self.svc.habits.flush({**sums, **self.tests})  # il limite di dati conta tutto
+        if any(v[0] or v[1] for v in self.tests.values()):
+            hour, used = int(time.time() // 3600), self.store.meta("speed_used", {})
+            used = {h: v for h, v in used.items() if int(h) > hour - 24}
+            was = used.get(str(hour), [0, 0])
+            self.store.set_meta("speed_used", {**used, str(hour): [was[k] + sum(v[k] for v in self.tests.values()) for k in (0, 1)]})
         if not first:  # bit al secondo di tutta la casa verso Internet
             self.store.write("INSERT OR REPLACE INTO rate VALUES(?,?,?)", (int(time.time()), *(int(sum(v[k] for v in sums.values()) * 8 / max(secs, 1)) for k in (0, 1))))
             self.store.write("DELETE FROM rate WHERE ts<?", (int(time.time()) - 25 * 3600,))
@@ -146,5 +153,7 @@ class Traffic(threading.Thread):
             out["top"] = [{**t, "name": names.get(t["dst"], "")} for t in top]
         else: out["top"] = self.store.rows("SELECT u.mac, d.name, d.custom_name, d.vendor, d.ip, SUM(u.down) down, SUM(u.up) up FROM usage u LEFT JOIN devices d USING(mac) WHERE hour>?"
                                            " GROUP BY u.mac ORDER BY SUM(u.down)+SUM(u.up) DESC LIMIT 20", (now - 24,))
-        if not mac: out |= {"speed": self.speed(), "devices": self.by_device([t["mac"] for t in out["top"][:5]])}
+        if not mac:
+            used = [v for h, v in self.store.meta("speed_used", {}).items() if int(h) > now - 24]
+            out |= {"tests": {"down": sum(v[0] for v in used), "up": sum(v[1] for v in used)}, "speed": self.speed(), "devices": self.by_device([t["mac"] for t in out["top"][:5]])}
         return out

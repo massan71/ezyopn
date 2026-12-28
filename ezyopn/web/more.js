@@ -879,6 +879,7 @@ Object.assign(pages, {
         plot({ kind: "stack", xs: t.hours.map(h => h.t), series, show: size, label: "Traffico per dispositivo, ora per ora" })) : null,
       t.top.length ? el("div", { class: "card list" }, ...t.top.map((x, k) => el("a", { class: "row", href: "#device/" + encodeURIComponent(x.mac) }, el("div", { class: "grow" }, el("b", { class: "key" }, el("i", { class: k < 5 ? "c" + slot.get(x.mac) : "cx" }), distinct(x)), el("small", {}, `${size(x.down)} scaricati, ${size(x.up)} inviati`), el("progress", { max, value: x.down + x.up, "aria-hidden": "true" })), el("div", { class: "num" }, size(x.down + x.up)))))
         : el("div", { class: "card" }, "Ancora nessun dato. Le prime misure arrivano entro un minuto o due."),
+      t.tests.down + t.tests.up ? el("a", { class: "card row1", href: "#line" }, el("div", {}, el("b", {}, "Prove di velocità"), el("div", { class: "mute" }, `Contate a parte: ${size(t.tests.down)} scaricati, ${size(t.tests.up)} inviati in 24 ore`)), "›") : null,
       el("div", { class: "mute" }, "Conta solo il traffico verso Internet, da quando EzyOpn è acceso.")];
   },
   async where(mac) {
@@ -902,8 +903,8 @@ Object.assign(pages, {
       best ? el("div", { class: "mute" }, "Misurata " + when(best.ts)) : null, x.error ? el("div", { class: "mute" }, "Prova non riuscita: " + x.error) : null,
       x.running ? el("div", { role: "status" }, x.running === "down" ? "Misuro lo scaricamento…" : "Misuro l'invio…") : act("Misura adesso", "main", async () => { await api("/api/speed", { ok: true }); await show(); }, say), say,
       el("div", { class: "mute" }, "Dura una ventina di secondi e usa i server di Cloudflare. Consuma dati: su una linea da 1 Gbit/s fino a 3 GB. Quella automatica dura la metà. Sulle linee molto veloci può fermarsi prima, al limite del container."),
-      el("div", { class: "row1" }, el("div", {}, el("b", {}, "Misura da sola ogni 4 ore"), el("div", { class: "mute" }, "Su una linea da 1 Gbit/s circa 1 GB a prova, 6 al giorno.")),
-        el("button", { type: "button", role: "switch", class: "switch", "aria-checked": String(x.auto), "aria-label": "Misura da sola ogni 4 ore", onclick: async e => { e.currentTarget.disabled = true; try { await api("/api/speed/auto", { auto: !x.auto }); await show(); } catch (er) { fail(er, say); } } })),
+      el("b", {}, "Misura da sola"), el("div", { class: "opts" }, ...[[0, "Mai"], [24, "1 volta al giorno"], [12, "Ogni 12 ore"], [4, "Ogni 4 ore"]].map(([h, n]) => el("button", { type: "button", "aria-pressed": String(x.every === h), onclick: async () => { try { await api("/api/speed/auto", { every: h }); await show(); } catch (er) { fail(er, say); } } }, n))),
+      el("div", { class: "mute" }, "Su una linea da 1 Gbit/s ogni prova usa tra 1 e 1,5 GB."),
       x.last.length > 1 ? el("details", {}, el("summary", {}, "Prove precedenti"), ...x.last.slice(1).map(p => info(when(p.ts), "", `${speed(p.down)} / ${speed(p.up)}`))) : null);
     if (l.off) return [back("Home", "#home"), el("h1", {}, "Linea Internet"), test, fl && fluidCard(fl), el("div", { class: "card" }, "La misura di ritardo e interruzioni è spenta nella configurazione.")];
     return [back("Home", "#home"), el("h1", {}, "Linea Internet"), l.down ? el("div", { class: "warn" }, "Internet non funziona in questo momento.") : null,

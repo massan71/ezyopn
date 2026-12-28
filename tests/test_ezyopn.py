@@ -837,6 +837,18 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual(len(s.traffic.day(self.CAM)["top"]), 2)
             r = s.traffic.day()["speed"]; self.assertEqual((r["now"]["down"], len(r["hour"])), (850_740 * 8 // 30, 1))
             d = s.traffic.day()["devices"]; self.assertEqual((d["macs"][self.TV][23], d["rest"]), (851_000, [0] * 24)); self.assertEqual(s.traffic.by_device([self.CAM])["rest"][23], 851_000)
+            # le nostre prove di velocita' si contano a parte, ma valgono per il limite di dati
+            box = "00:00:00:00:00:10"; s.by_ip["192.168.1.10"] = {"mac": box, "ip": "192.168.1.10"}; w0 = s.world; s.world = lambda: unittest.mock.Mock(my_mac=box); s.speed.peers = {"151.101.9.9"}
+            try:
+                self.states = [self.state("s", "192.168.1.10", "151.101.9.9", 1, 1), self.state("t", tv, "151.101.9.9", 1, 1)]; s.traffic.poll(); self.states = [self.state("s", "192.168.1.10", "151.101.9.9", 5001, 9001), self.state("t", tv, "151.101.9.9", 11, 21)]; s.traffic.poll()
+            finally: s.world = w0
+            d = s.traffic.day(); self.assertEqual(d["tests"], {"down": 9001, "up": 5001}); self.assertNotIn(box, {x["mac"] for x in d["top"]}); self.assertEqual(s.store.one("SELECT down FROM daily WHERE mac=?", (box,))["down"], 9001); self.assertTrue(s.store.one("SELECT 1 FROM usage WHERE mac=? AND dst='151.101.9.9'", (self.TV,)))
+            s.store.write("DELETE FROM daily WHERE mac=?", (box,)); s.by_ip.pop("192.168.1.10")
+            # il nostro container ha un nome, se non ne ha gia' uno
+            with unittest.mock.patch.object(s, "my_ip", lambda: cam):
+                for was, want in (("", "EzyOpn"), ("ingresso", "ingresso")):
+                    with unittest.mock.patch.object(inventory, "merge", lambda *a, was=was, real=inventory.merge: (lambda f, b: (b[cam].update(name=was), (f, b))[1])(*real(*a))): s.sync()
+                    self.assertEqual(s.device({"mac": self.CAM})["name"], want)
             # telecamera che invia molto piu' del solito, una volta sola
             h = int(time.time() // 3600); s.store.write("DELETE FROM usage")
             for k in range(1, 100): s.store.write("INSERT INTO usage VALUES(?,?,?,0,?)", (h - k, self.CAM, "151.101.1.1", 10_000_000))
@@ -1817,12 +1829,13 @@ class EndToEnd(unittest.TestCase):
         self.assertTrue(150e6 < v["last"][0]["down"] < 330e6, v); self.assertGreater(v["last"][0]["up"], 1e6)  # circa 4 x 80 Mbit/s
         with self.assertRaises(rules.RuleError): p.start()  # non subito dopo
         p.store.set_meta("speed", []); ok[0] = False; p.start(); self.assertTrue(wait(lambda: not p.running, 20)); self.assertIn("429", p.error)
-        # da sola: ogni quattro ore, non a linea ferma, non con un limite di dati, non se la spegni
-        ok[0], now, runs = True, time.time(), []
+        # da sola: una volta al giorno, non a linea ferma, non con un limite di dati, non se la spegni
+        self.assertEqual(p.peers, {"127.0.0.1"}); ok[0], now, runs, D = True, time.time(), [], 86400
         with unittest.mock.patch.object(p, "start", lambda secs=None: runs.append(secs)):
-            p.tick(now=now + 14000); p.tick(down=True, now=now + 14500); p.tick(metered=True, now=now + 14500); self.assertEqual(runs, [])
-            p.tick(now=now + 14500); self.assertEqual(runs, [1.5]); p.save({"auto": False}); p.tick(now=now + 14500); self.assertEqual(len(runs), 1)
-            p.save({"auto": True}); p.tick(metered=True, now=now + 14500); self.assertEqual(len(runs), 2)
+            p.tick(now=now + D - 400); p.tick(down=True, now=now + D + 100); p.tick(metered=True, now=now + D + 100); self.assertEqual(runs, [])
+            p.tick(now=now + D + 100); self.assertEqual(runs, [1.5]); p.save({"every": 0}); p.tick(now=now + D + 100); self.assertEqual(len(runs), 1)
+            p.save({"every": 4}); p.tick(metered=True, now=now + 14500); self.assertEqual(len(runs), 2); self.assertRaises(rules.RuleError, p.save, {"every": 1})
+            for old, h in ((True, 24), (False, 0), (None, 24)): p.store.set_meta("speed_every", None); p.store.set_meta("speed_auto", old); self.assertEqual(p.every(), h)  # scelte fatte prima della 0.49
         srv.shutdown(); srv.server_close()
 
     def test_notify(self):

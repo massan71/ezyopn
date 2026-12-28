@@ -134,10 +134,13 @@ class Service:
         self.store.write("INSERT INTO audit(ts,who,message) VALUES(?,?,?)", (time.time(), who, text))
         if self.siem_on: self.store.push([events.audit(text, who, self.name)])
 
-    def world(self):
+    def my_ip(self):
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.connect((self.fw_ip, 9))
-            me = self.by_ip.get(s.getsockname()[0], {})
+            return s.getsockname()[0]
+
+    def world(self):
+        me = self.by_ip.get(self.my_ip(), {})
         return rules.World(self.store.rows("SELECT * FROM devices"), self.control.nets() if self.control and self.control.ready else {}, self.fw_ip, me.get("mac", ""), me.get("interface", ""), v6=self.v6, lists=self.lookout.catalog())
 
     def metered(self): return bool(self.habits.settings()["plan"])
@@ -584,6 +587,7 @@ class Service:
 
     def sync(self):
         found, by_ip = inventory.merge(self.fw.leases(), self.fw.arp(), self.skip)
+        if (me := by_ip.get(self.my_ip())) and not me["name"]: me["name"] = "EzyOpn"  # il nostro container, se non ha gia' un nome
         new = self.store.sync(found, bool(self.control) and self.house.quarantine())
         custom = {r["mac"]: r["custom_name"] for r in self.store.rows("SELECT mac, custom_name FROM devices WHERE custom_name<>''")}
         for d in found: d["name"] = custom.get(d["mac"], d["name"])
