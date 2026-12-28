@@ -74,11 +74,11 @@ class Sites(threading.Thread):
             self.wait = 20 if len(rows) >= FULL * .8 and now - oldest < 3 * EVERY else EVERY
             self.last = have
             who, count = self._who({r[1] for r in new}), {}
-            once = {(who[c], h, t // 10, b): (why, pol) for t, c, h, b, why, pol in new if HOST.fullmatch(h) and not h.endswith(LOCAL) and c not in ("127.0.0.1", "::1", "localhost")}
+            once = {(who[c], h, t // 10, b, "" if who[c] else c): (why, pol) for t, c, h, b, why, pol in new if HOST.fullmatch(h) and not h.endswith(LOCAL) and c not in ("127.0.0.1", "::1", "localhost")}
             self.blind = bool(new) and all(c in ("127.0.0.1", "::1", "localhost") for _, c, *_ in new)
-            for (mac, h, t, b), (why, pol) in once.items():  # A, AAAA e HTTPS insieme contano una volta
+            for (mac, h, t, b, c), (why, pol) in once.items():  # A, AAAA e HTTPS insieme contano una volta
                 if mac in s["free"]: continue
-                seen.append((mac, h, b))
+                seen.append((mac, h, b, c))
                 if not s["on"]: continue  # solo avvisi: qui non si conserva niente
                 x = count.setdefault((t // 360, mac, h, int(b)), [0, 0, "", ""])
                 x[0], x[1], x[2], x[3] = x[0] + 1, max(x[1], t * 10), why, pol

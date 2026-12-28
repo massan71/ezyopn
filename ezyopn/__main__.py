@@ -1,7 +1,7 @@
 import argparse, base64, getpass, hashlib, json, logging, os, queue, signal, socket, ssl, sys, threading, time, tomllib
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from . import address, api, apps, auth, backup, census, cipher, clock, console, control, detective, dns, doors, ettore, events, filterlog, fingerbank, fixed, habits, health, household, inventory, line, lookout, mcp, notify, nuclei, omada, phone, protect, remote, reputation, rules, shaper, sites, speed, stats, tail, traffic, tunnel, update, upgrade, watch
+from . import address, api, apps, auth, backup, census, cipher, clock, console, control, detective, dns, doors, ettore, events, filterlog, fingerbank, fixed, habits, health, household, inventory, line, lookout, mcp, notify, nuclei, omada, phone, protect, remote, reputation, rules, shaper, sites, speed, stats, tail, traffic, tunnel, update, upgrade, watch, signs
 from .opnsense import Opnsense, OpnError
 from .siem import Sender
 from .store import Store
@@ -149,7 +149,8 @@ class Service:
     def alarm(self, kind, mac, text, page=None, mute="", about=None):
         """Allarme nell'app, evento al SIEM e avviso sul telefono."""
         if kind in ("threat", "strange") and about and self.lookout.trusted(about): return  # resta nello storico
-        self.store.insert("INSERT INTO alarms(ts,kind,mac,message,mute,about) VALUES(?,?,?,?,?,?)", (time.time(), kind, mac or "", text, mute, json.dumps(about) if about else ""))
+        n = self.store.insert("INSERT INTO alarms(ts,kind,mac,message,mute,about) VALUES(?,?,?,?,?,?)", (time.time(), kind, mac or "", text, mute, json.dumps(about) if about else ""))
+        if kind == "threat" and mac: self.gather(n, mac)
         if kind == "site": return self.notify.push(kind, "Siti", "C'è un avviso sui siti. Aprilo in EzyOpn.")  # il sito e il dispositivo restano qui: niente SIEM, ntfy o webhook
         if kind == "threat" and about and self.rep: self.rep.later(about)
         d = self.store.one("SELECT * FROM devices WHERE mac=?", (mac,)) if mac else None
@@ -157,6 +158,13 @@ class Service:
         if self.siem_on and kind != "new_device": self.store.push([events.alarm(kind, f"{who}: {text}" if who else text, d and {**d, "name": who}, self.name)])
         if kind != "line": self.notify.push(kind, {"new_device": "Nuovo dispositivo", "blocks": "Attività insolita", "upload": "Attività insolita", "firewall": "Firewall", "threat": "Protezione", "strange": "Attività insolita", "offline": "Dispositivo", "plan": "Limite dati", "port": "Attenzione al firewall", "vpn": "VPN", "phone": "Telefono non operativo", "wifi": "Rete di casa", "health": "Stato di EzyOpn"}.get(kind, "EzyOpn"),
                                             text if kind == "new_device" or not who else f"{who}. {text}", page or "alarms")
+
+    def gather(self, n, mac, window=1800):
+        """Cio' che lo stesso dispositivo ha fatto nella mezz'ora prima finisce dentro questo allarme: insieme si capisce meglio. Non dice che una cosa ha causato l'altra."""
+        since = time.time() - window
+        self.store.write("UPDATE alarms SET parent=?, handled=1 WHERE mac=? AND ts>? AND id<? AND kind IN ('site','strange') AND parent=0", (n, mac, since, n))
+        doubts = self.store.rows(f"SELECT ts, text, detail FROM threats WHERE mac=? AND cat='other' AND ts>? AND text IN ({','.join('?' * len(signs.DOUBT))}) ORDER BY ts DESC LIMIT 5", (mac, since, *signs.DOUBT))
+        if doubts: self.store.write("UPDATE alarms SET hints=? WHERE id=?", (json.dumps([{"ts": d["ts"], "text": d["text"] + (f": {d['detail']}" if d["detail"] else "")} for d in doubts]), n))
 
     def line_changed(self, down, start, stop):
         t = lambda x: datetime.fromtimestamp(x, self.tz).strftime("%H:%M")
@@ -512,9 +520,10 @@ class Service:
         def more(r):
             about = json.loads(r["about"] or "null")
             ok = self.rep and about and r["kind"] != "site"  # i siti visitati in casa non escono
-            return {"same": self.kin(r["mac"], r["ts"]) if r["kind"] == "new_device" else 0, "about": about, "checked": self.rep.known(about) if ok else [], "targets": len(reputation.targets(about)) if ok else 0}
+            before = json.loads(r["hints"] or "[]") + [{"ts": x["ts"], "text": x["message"], **({"site": True} if x["kind"] == "site" else {})} for x in (self.store.rows("SELECT ts, message, kind FROM alarms WHERE parent=?", (r["id"],)) if r["kind"] == "threat" else [])]
+            return {"before": sorted(before, key=lambda x: x["ts"]), "same": self.kin(r["mac"], r["ts"]) if r["kind"] == "new_device" else 0, "about": about, "checked": self.rep.known(about) if ok else [], "targets": len(reputation.targets(about)) if ok else 0}
         return [{**r, **more(r)} for r in self.store.rows("SELECT a.*, d.guess, d.ip, d.name, d.custom_name, d.vendor, d.random_mac, d.quarantine, d.safe, h.mode hold, i.state inquiry FROM alarms a"
-                               " LEFT JOIN devices d USING(mac) LEFT JOIN holds h USING(mac) LEFT JOIN inquiries i ON i.alarm=a.id ORDER BY a.handled, a.id DESC LIMIT 100")]
+                               " LEFT JOIN devices d USING(mac) LEFT JOIN holds h USING(mac) LEFT JOIN inquiries i ON i.alarm=a.id WHERE a.parent=0 ORDER BY a.handled, a.id DESC LIMIT 100")]
 
     def verify(self, b):
         if not self.rep: raise rules.RuleError("VirusTotal non è collegato. Nel container esegui: ezyopn --enable-virustotal")

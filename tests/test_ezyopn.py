@@ -1229,6 +1229,12 @@ class EndToEnd(unittest.TestCase):
             # il sito resta in casa: ne' SIEM, ne' telefono, ne' Claude, ne' Ettore
             out = json.dumps([sent, s.store.rows("SELECT * FROM queue"), mcp.Server(s).alarms({}), self.got, ettore.snapshot(s, s.world(), datetime.now(s.tz))]); self.assertNotIn("hot.example", out); self.assertEqual(len([x for x in sent if x[0] == "site"]), 2)
             self.queries = [row(9, tv, "video-hot.example")]; S.poll(); self.assertEqual(len(al()), 2)  # una volta al giorno
+            # dispositivo che non si conosce: si dice almeno l'indirizzo, uno per uno
+            k = len(al()); self.queries = [row(10, "192.168.1.250", "video-hot.example"), row(10, "192.168.1.251", "video-hot.example")]; S.poll(); self.assertEqual({(m, t) for m, t, _ in al()[k:]}, {("", f"Adulti: ha chiesto video-hot.example. Dispositivo non riconosciuto: 192.168.1.{i}") for i in (250, 251)}); s.store.write("DELETE FROM alarms WHERE mac=''")
+            # servizi noti: con il loro nome, e senza ripetersi finche' continuano
+            self.assertEqual([lookout.service(x) for x in ("mask.icloud.com", "a.napps-1.com", "icloud.com", "xnordvpn.com")], ["Private Relay di Apple", "NordVPN", None, None]); L.save({"on": ["adult", "relay"]}); k = len(al()); L.look([(self.TV, "mask.icloud.com", 0)]); L.look([(self.TV, "mask-h2.icloud.com", 0)]); self.assertEqual(len(al()), k + 1); self.assertIn("Cerca Private Relay di Apple. Se è acceso", al()[-1][1])
+            key = f"service-Private Relay di Apple:{self.TV}"; s.store.set_meta("told", {**s.store.meta("told"), key: time.time() - 3 * 86400}); L.look([(self.TV, "mask.icloud.com", 0)]); self.assertEqual(len(al()), k + 1); self.assertGreater(s.store.meta("told")[key], time.time() - 9)
+            L.look([(self.CAM, "mask.icloud.com", 1)]); self.assertIn("Un filtro lo ha fermato", al()[-1][1]); self.assertEqual(L._services(self.TV, "bypass", "Aggiramento", {"napps-1.com": [0], "altro.example": [0]}, ""), {"altro.example": [0]}); self.assertEqual(al()[-1][1], "Cerca NordVPN. Se è collegato, i filtri non vedono i siti"); s.store.write("DELETE FROM alarms WHERE message LIKE 'Cerca %'"); L.save({"on": ["adult"]})
             # elenchi tuoi: da un indirizzo e scritti a mano
             i = L.list_save({"name": "Miei", "url": "https://elenchi.example/mio.txt"})["id"]; j = L.list_save({"name": "Scritti", "domains": "https://Gioco.example/x\naltro.example"})["id"]; self.assertTrue(wait(lambda: s.store.meta("lists", {}).get(i, {}).get("n") == 2))
             L.save({"on": ["adult", i, j]}); self.assertTrue(wait(lambda: i in L.data)); self.queries = [row(20, tv, "a.jolly.example"), row(20, tv, "a.gioco.example"), row(20, cam, "altro.example")]; S.poll()
@@ -1244,6 +1250,18 @@ class EndToEnd(unittest.TestCase):
             self.assertRaises(rules.RuleError, L.list_delete, {"id": "adult"}); self.assertRaises(rules.RuleError, lookout.public, "https://127.0.0.1/x")
             i = L.list_save({"name": "Rotto", "url": "https://elenchi.example/niente"})["id"]; self.assertTrue(wait(lambda: s.store.meta("lists", {}).get(i, {}).get("error")))
             s.store.write("UPDATE alarms SET ts=0 WHERE kind='site'"); L.tick(); self.assertEqual(al(), []); L.save({"on": []}); self.assertFalse(L.active())
+        finally:
+            s.stop.set(); th.join(20)
+
+    def test_gather(self):
+        s, th = self.controlled(); m = mcp.Server(s); A = lambda: s.alarms(None); sent = []; s.notify.push = lambda *a, **k: sent.append(a)
+        try:
+            s.alarm("site", self.TV, "Adulti: ha chiesto vecchio.example"); s.store.write("UPDATE alarms SET ts=ts-3600"); s.alarm("site", self.TV, "Adulti: ha chiesto segreto.example"); s.alarm("strange", self.TV, "Sta usando Tor"); s.alarm("strange", self.CAM, "Attivo di notte")
+            s.protect.record("other", self.TV, "", signs.TEXTS["odd"], "3 siti"); s.protect.record("other", self.TV, "", "Avviso", "rumore"); s.protect.record("malware", self.TV, "93.184.216.70", "Contatta un indirizzo segnalato come malevolo", port=4444)
+            t = next(a for a in A() if a["kind"] == "threat"); self.assertEqual([b["text"] for b in t["before"]], ["Adulti: ha chiesto segreto.example", "Sta usando Tor", signs.TEXTS["odd"] + ": 3 siti"])
+            self.assertEqual({a["message"] for a in A() if a["kind"] != "threat"}, {"Adulti: ha chiesto vecchio.example", "Attivo di notte"}); self.assertEqual(s.home(None)["alarms"], 3)  # quelli dentro non contano due volte
+            read = lambda: m._run("leggi_allarmi", {})[0]; self.assertNotIn("segreto", read()); self.assertIn("Sta usando Tor", read()); s.claude_can({"sites": True}); self.assertIn("segreto", read()); self.assertNotIn("segreto", json.dumps([sent, s.store.rows("SELECT * FROM queue"), ettore.snapshot(s, s.world(), datetime.now(s.tz))]))
+            s.protect.record("list", self.TV, "93.184.216.71", "Ha cercato un indirizzo pericoloso", "Elenco"); self.assertEqual(sum(a["kind"] == "threat" for a in A()), 2)  # due allarmi seri restano due
         finally:
             s.stop.set(); th.join(20)
 

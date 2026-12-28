@@ -17,6 +17,17 @@ BIG, MANY, FRESH, KEEP = 60_000_000, 1_000_000, 86400, 7 * 86400
 WALL = 10_000  # indirizzi di un elenco che si possono dare al firewall
 
 
+# nomi che da soli non dicono di che servizio si tratta
+SERVICES = {**dict.fromkeys(("mask.icloud.com", "mask-h2.icloud.com", "mask-api.icloud.com", "mask.apple-dns.net"), "Private Relay di Apple"),
+            **dict.fromkeys(("nordvpn.com", "nordcdn.com", "napps-1.com", "napps-2.com", "napps-3.com"), "NordVPN"),
+            "protonvpn.com": "Proton VPN", "surfshark.com": "Surfshark", "expressvpn.com": "ExpressVPN", "mullvad.net": "Mullvad", "windscribe.com": "Windscribe", "cyberghostvpn.com": "CyberGhost"}
+
+
+def service(host):
+    p = host.split(".")
+    return next((SERVICES[d] for i in range(len(p) - 1) if (d := ".".join(p[i:])) in SERVICES), None)
+
+
 def mark(name): return int.from_bytes(hashlib.blake2b(name.encode(), digest_size=8).digest(), "big")
 
 
@@ -344,20 +355,33 @@ class Lookout(threading.Thread):
                 if name and not self.trusted({"ip": ip}): self.svc.habits.tell("site-" + k, mac, f"{name}: ha contattato {ip}", kind="site", about={"list": k, "name": name, "ip": ip, "blocked": False})
 
     def look(self, seen):
-        """seen: (dispositivo, sito, bloccato). Un avviso al giorno per dispositivo e per elenco."""
+        """seen: (dispositivo, sito, bloccato, e chi l'ha chiesto se il dispositivo non si conosce). Un avviso al giorno per dispositivo e per elenco."""
         s, names, found = self.settings(), self.names(), {}
         ok = self.svc.house.settings()["domains"]["allow"]
         own = {k: self._own(k) for k in s["on"]}
-        for mac, host, blocked in seen:
+        for mac, host, blocked, *client in seen:
             if s["macs"] and mac not in s["macs"] or any(host == d or host.endswith("." + d) for d in ok): continue
             if any(self.match(k, host) for k in s["quiet"]): continue
             for k in s["on"]:
-                if k in names and (d := self.match(k, host, own[k])): found.setdefault((mac, k), {}).setdefault(d, []).append(blocked)
-        for (mac, k), sites in found.items():
+                if k in names and (d := self.match(k, host, own[k])): found.setdefault((mac, k, "" if mac or not client else clean(client[0], 60)), {}).setdefault(d, []).append(blocked)
+        for (mac, k, client), sites in found.items():
+            if k in ("bypass", "relay"): sites = self._services(mac, k, names[k], sites, client)
+            if not sites: continue
             free = [d for d, b in sites.items() if not all(b)]
             d, more = (free or list(sites))[0], len(free or sites) - 1
             text = f"{names[k]}: ha chiesto {d}" + (f" e {'un altro sito' if more == 1 else f'altri {more} siti'}" if more else "") + ("" if free else ". Un filtro lo ha fermato" if not more else ". Un filtro li ha fermati")
-            self.svc.habits.tell("site-" + k, mac, text, kind="site", about={"list": k, "name": names[k], "site": d, "blocked": not free})
+            self.svc.habits.tell("site-" + k + (f"@{client}" if client else ""), mac, text + (f". Dispositivo non riconosciuto: {client}" if client else ""), kind="site", about={"list": k, "name": names[k], "site": d, "blocked": not free})
+
+    def _services(self, mac, k, name, sites, client):
+        """VPN note e Private Relay: un avviso con il nome del servizio, che non si ripete finche' continua. Restituisce i siti rimasti."""
+        rest, by, mute = {}, {}, self.svc.house.settings()["mute"]
+        for d, b in sites.items(): (by.setdefault(x, {}) if (x := service(d)) else rest)[d] = b
+        for x, found in by.items():
+            if f"site-{k}:{mac}" in mute: continue
+            free = [d for d, b in found.items() if not all(b)]
+            text = f"Cerca {x}" + (". Un filtro lo ha fermato" if not free else ". Se è acceso, i filtri non vedono i siti aperti con Safari" if x.startswith("Private") else ". Se è collegato, i filtri non vedono i siti")
+            self.svc.habits.tell(f"service-{x}" + (f"@{client}" if client else ""), mac, text + (f". Dispositivo non riconosciuto: {client}" if client else ""), days=14, quiet=True, kind="site", about={"list": k, "name": name, "site": (free or list(found))[0], "blocked": not free})
+        return rest
 
     def view(self):
         s, f, m, S = self.settings(), self.svc.filters.view(), self.store.meta("lists", {}), self.svc.sites
