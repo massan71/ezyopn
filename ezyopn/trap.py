@@ -1,0 +1,190 @@
+"""La trappola: un finto server IIS in un container chiuso. Chi lo tocca si scopre da solo, e gli agenti AI si riconoscono da come si comportano.
+
+Le firme dei programmi d'attacco guidati da AI si aggiornano da sole ogni giorno, da un elenco pubblico. Qui si leggono come semplici testi da cercare: mai come comandi.
+"""
+import csv, io, json, logging, re, threading, time
+from . import lookout
+from .apps import Plugin, PluginError
+from .inventory import clean, plain
+from .opnsense import OpnError
+from .rules import RuleError
+from .traffic import outside
+
+log = logging.getLogger("trappola")
+SIGNS = "https://raw.githubusercontent.com/ThreatDefence/agentic-attack-detections/main/iocs/indicators.csv"  # MIT, aggiornato di continuo dai suoi autori
+EVERY, DAY, KEEP = 10, 86400, 60 * 86400
+WHO = {"ai": "Agente AI", "maybe": "Probabile agente AI", "human": "Persona alla tastiera", "bot": "Programma automatico", "touch": "Ha solo bussato"}
+RANK = {"touch": 0, "bot": 1, "human": 1, "maybe": 2, "ai": 3}
+TAGS = {"servizi-ai": "Cerca servizi AI", "modello": "Usa il finto modello AI", "mcp": "Parla con il server MCP", "wsus": "Prova gli aggiornamenti Windows", "winrm": "Prova l'amministrazione remota"}
+# porta da Internet: (nome, accesa nella proposta)
+OFFER = {80: ("Sito IIS", True), 443: ("Sito IIS cifrato", True), 8000: ("Server MCP", True), 11434: ("Modello AI", True), 8530: ("Aggiornamenti Windows (WSUS)", False), 22: ("SSH", False), 3389: ("Desktop remoto", False), 1433: ("SQL Server", False), 5985: ("Amministrazione remota", False), 21: ("FTP", False)}
+PRETTY = {"artex": "ARTEX", "cyberstrikeai": "CyberStrikeAI", "hexstrike": "HexStrike AI", "pentagi": "PentAGI", "strix": "Strix", "cairn": "Cairn", "cai": "CAI", "pentestgpt": "PentestGPT", "clpz": "CLPZ", "redamon": "RedAmon", "neurosploit": "NeuroSploit"}
+# testi di tutti i giorni: una firma che compare qui dentro darebbe falsi allarmi
+COMMON = "\n".join(("mozilla/5.0 (windows nt 10.0; win64; x64) applewebkit/537.36 (khtml, like gecko) chrome/131.0.0.0 safari/537.36", "mozilla/5.0 (iphone; cpu iphone os 18_1 like mac os x) applewebkit/605.1.15 (khtml, like gecko) version/18.1 mobile/15e148 safari/604.1",
+                    "mozilla/5.0 (x11; linux x86_64; rv:133.0) gecko/20100101 firefox/133.0", "curl/8.5.0", "wget/1.21.4", "python-requests/2.32.3", "python-urllib/3.11", "python/3.12 aiohttp/3.9", "go-http-client/1.1", "node-fetch", "axios/1.7", "okhttp/4.12", "zgrab/0.x", "nmap scripting engine",
+                    "ssh-2.0-openssh_9.2p1", "ssh-2.0-go", "ssh-2.0-paramiko_3.4.0", "ssh-2.0-libssh2_1.11.0", "host: user-agent: accept: */* accept-encoding: gzip, deflate, br connection: keep-alive content-type: application/json content-length: authorization: bearer cookie: x-forwarded-for: accept-language: en-us",
+                    "/index.html /robots.txt /favicon.ico /login /admin /api/v1 /wp-login.php /.git/config /.env /v1/models /api/tags /mcp /backup/ /web.config /default.aspx", '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"clientinfo":{"name":"inspector"}}} {"model":"llama3","messages":[{"role":"user","content":"hello, how are you?"}],"stream":false}')).lower()
+
+
+def compile_signs(lines):
+    """Le righe dell'elenco che servono alla trappola: [tipo, testo, peso, programma]. Solo indicatori di media o alta fiducia, e mai testi comuni."""
+    kinds, out, ips, today = {"user_agent": "ua", "uri_string": "path", "http_header": "header", "string": "text"}, {}, {}, time.strftime("%Y-%m-%d")
+    for r in csv.DictReader(io.StringIO("".join(lines))):
+        w, v = {"high": 5, "medium": 3}.get(r.get("confidence")), str(r.get("value") or "").strip()
+        if not w or not v or not (r.get("framework") or "").strip() or (r.get("review_by") or "9") < today: continue
+        first = re.sub(r"[^\w.-]", "", r["framework"].split()[0])[:40]
+        name = PRETTY.get(first, first)
+        if r["type"] == "ipv4":
+            if re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", v) and outside(v): ips[v] = name
+            continue
+        k = kinds.get(r["type"])
+        if not k or not v.isprintable() or not 6 <= len(v) <= 300 or v.lower() in COMMON: continue
+        if k == "header": v = v.split(":")[0].strip() + ":" + v.partition(":")[2].rstrip()
+        if k == "path" and (len(v) < 8 or w < 5): continue  # i percorsi generici li usano tutti
+        if k == "text" and len(v) < 10: continue
+        if v.lower() not in COMMON: out[(k, v.lower())] = [k, v, w, name]
+    return list(out.values()), ips
+
+
+class Trap(threading.Thread):
+    def __init__(self, svc, cfg, token):
+        super().__init__(daemon=True, name="trappola")
+        self.svc, self.store, self.plugin, self.fetch = svc, svc.store, Plugin(cfg, token, lambda mac: (svc.store.one("SELECT ip FROM devices WHERE mac=?", (mac,)) or {}).get("ip")), lookout.fetch
+        self.mac, self.info, self.error, self.signs_error, self.wake = self.plugin.mac, None, None, None, threading.Event()
+
+    # --- firme
+    def renew(self, force=False):
+        """Una volta al giorno. Se l'elenco non arriva o non convince, restano quelle di prima."""
+        s = self.store.meta("trap_signs") or {}
+        if not force and time.time() - max(s.get("ts", 0), s.get("tried", 0) + (0 if not self.signs_error else 3600 - DAY)) < DAY and s.get("items"): return s
+        try:
+            items, ips = compile_signs(self.fetch(SIGNS))
+            if not 100 <= len(items) <= 8000 or s.get("items") and len(items) < len(s["items"]) / 3: raise ValueError(f"l'elenco delle firme è cambiato troppo ({len(items)} voci)")
+            s, self.signs_error = {"ts": time.time(), "items": items, "ips": ips, "names": len({x[3] for x in items} | set(ips.values()))}, None
+        except Exception as e:
+            self.signs_error = plain(e)[:200]
+            log.warning("firme: %s", e)
+            s = {**s, "tried": time.time()}
+        self.store.set_meta("trap_signs", s)
+        return s
+
+    # --- visite
+    def tick(self):
+        s = self.renew()
+        self.info = i = {**self.plugin.status(), "ts": time.time()}
+        if s.get("items") and i.get("signs") != len(s["items"]) or i.get("date") != str(int(s.get("ts", 0))) and s.get("items"):
+            self.plugin.call("/signs", {"date": str(int(s["ts"])), "items": s["items"]})
+        if i.get("sealed") is False: self.breach()
+        after = self.store.meta("trap_rev") or 0
+        for _ in range(20):
+            r = self.plugin.call("/visits", {"after": after, "skip": [self.svc.my_ip()]})
+            for v in r["visits"]:
+                try: self.take(v, s.get("ips") or {})
+                except (KeyError, TypeError, ValueError): log.warning("visita non leggibile")
+                after = max(after, int(v["rev"]))
+            self.store.set_meta("trap_rev", after)
+            if not r.get("more"): break
+        self.store.write("DELETE FROM trap WHERE last<? OR id NOT IN (SELECT id FROM trap ORDER BY verdict='ai' DESC, last DESC LIMIT 2000)", (time.time() - KEEP,))
+
+    def take(self, v, ips):
+        """Quello che arriva dalla trappola lo ha scritto chi attacca: si ripulisce tutto, anche qui."""
+        ip, verdict = clean(v["ip"], 45), v["verdict"] if v["verdict"] in WHO else "touch"
+        inside = not outside(ip)
+        d = self.svc.by_ip.get(ip) if inside else None
+        why = [clean(x, 300) for x in v["why"]][:12]
+        if ip in ips and verdict != "ai": verdict = "maybe"; why.append(f"Il suo indirizzo è tra quelli segnalati per {ips[ip]}")
+        data = {"why": why, "tags": [t for t in v["tags"] if t in TAGS], "ports": [int(p) for p in v["ports"]][:20], "names": [clean(n, 40) for n in v["names"]][:8], "prompt": clean(v.get("prompt"), 4000), "tools": [clean(t, 60) for t in v.get("tools") or []][:60],
+                "logins": int(v["logins"]), "holes": [clean(h, 40) for h in v["holes"]][:12], "steps": [[float(t), clean(w, 40), clean(x, 300)] for t, w, x in v["steps"]][:160]}
+        old = self.store.one("SELECT told FROM trap WHERE id=?", (str(v["id"])[:24],))
+        told, rank = (old or {}).get("told") or -1, RANK[verdict]
+        if self.tell(ip, d, inside, verdict, rank, told, data): told = rank
+        self.store.write("INSERT INTO trap VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET last=excluded.last, verdict=excluded.verdict, n=excluded.n, data=excluded.data, told=excluded.told, cc=excluded.cc",
+                         (str(v["id"])[:24], float(v["first"]), float(v["last"]), ip, d["mac"] if d else "", int(inside), self.svc.globe.find(ip) if not inside else "", verdict, int(v["n"]), json.dumps(data), told))
+
+    def tell(self, ip, d, inside, verdict, rank, told, x):
+        """In casa ogni tocco conta. Da Internet bussano in migliaia: si avvisa solo per gli agenti AI, e non a raffica."""
+        if rank <= told: return False
+        if inside:
+            did = ", ".join(filter(None, (x["logins"] and f"{x['logins']} {'accesso provato' if x['logins'] == 1 else 'accessi provati'}", x["holes"] and "ha cercato falle", len(x["ports"]) > 2 and f"{len(x['ports'])} servizi toccati")))
+            self.svc.alarm("trap", d and d["mac"], ("Un agente AI è entrato nella trappola" if verdict == "ai" else "Probabile agente AI nella trappola" if verdict == "maybe" else "Qualcuno esplora la trappola a mano" if verdict == "human" else "Ha toccato la trappola") + ("" if d else f", da {ip}") + (f": {did}" if did else "")
+                           + (". Nessuno in casa ha motivo di farlo" if rank < 2 else f". {x['why'][0]}" if x["why"] else ""), page="trap")
+            return True
+        if verdict != "ai" or self.store.one("SELECT COUNT(*) n FROM alarms WHERE kind='trap' AND message LIKE '%da Internet%' AND ts>?", (time.time() - 3600,))["n"] >= 3: return False
+        self.svc.alarm("trap", None, f"Un agente AI ha attaccato la trappola da Internet, {ip}" + (f", con {x['names'][0]}" if x["names"] else "") + (f". {x['why'][0]}" if x["why"] else ""), page="trap")
+        return True
+
+    def breach(self):
+        """Il recinto non tiene: si chiude tutto verso Internet, subito."""
+        shut = self.close_all("recinto della trappola aperto")
+        last = self.store.meta("trap_breach") or 0
+        if time.time() - last > DAY:
+            self.store.set_meta("trap_breach", time.time())
+            self.svc.alarm("trap", None, "Il recinto della trappola non funziona" + (": ho chiuso le sue porte verso Internet" if shut else "") + ". Sul nodo Proxmox: systemctl restart ezyopn-trap-wall", page="trap")
+
+    def run(self):
+        while not self.svc.stop.is_set():
+            try: self.tick(); self.error = None
+            except (PluginError, OpnError, RuleError) as e:
+                if str(e) != self.error: log.warning("%s", e)
+                self.error = str(e)
+            except Exception as e: self.error = str(e); log.exception("trappola")
+            self.wake.wait(EVERY if not self.error else 30)
+            self.wake.clear()
+
+    # --- porte verso Internet
+    def doors(self): return {n: x for n, x in self.svc.doors.open_now().items() if x["mac"] == self.mac}
+
+    def close_all(self, why="app"):
+        n = 0
+        for k in self.doors() if self.svc.control else (): self.svc.doors.close(k, why); n += 1
+        return n
+
+    def save(self, b):
+        if b.get("wipe") is True:
+            self.ask("/wipe"); self.store.write("DELETE FROM trap"); self.svc.audit("Trappola: visite cancellate", "app")
+        elif b.get("signs") is True:
+            s = self.renew(True)
+            if self.signs_error: raise RuleError("Firme non aggiornate: " + self.signs_error)
+            self.ask("/signs", {"date": str(int(s["ts"])), "items": s["items"]})
+        elif b.get("close") is True: self.close_all()
+        elif b.get("ports") is not None:
+            self.svc.need()
+            want = sorted({int(p) for p in b["ports"]})
+            if not want or not set(want) <= OFFER.keys(): raise RuleError("Scegli almeno un servizio da mostrare.")
+            i = self.ask("/status")
+            if not i.get("on"): raise RuleError("La trappola è ferma: prima deve ripartire.")
+            if i.get("sealed") is not True: raise RuleError("Il recinto non tiene: finché è così la trappola non si apre verso Internet. Sul nodo Proxmox: systemctl restart ezyopn-trap-wall")
+            self.close_all()
+            done = []
+            try:
+                for p in want: self.svc.doors.open({"mac": self.mac, "out": p, "in": p, "proto": "tcp", "minutes": b.get("minutes"), "from": ""}); done.append(p)
+            except (RuleError, OpnError):
+                self.close_all("apertura non riuscita")  # o tutte o nessuna
+                raise
+        else: raise KeyError("ports")
+        self.wake.set()
+        return {"ok": True}
+
+    def ask(self, path, body=None):
+        try: return self.plugin.call(path, body or {})
+        except PluginError as e: raise RuleError(f"La trappola non risponde: {e}") from None
+
+    def view(self, q=None):
+        w, now = self.svc.world(), time.time()
+        if q and q.get("id"):
+            r = self.store.one("SELECT * FROM trap WHERE id=?", (str(q["id"])[:24],))
+            return r and {**json.loads(r["data"]), **self.row(r, w)}
+        s, i = self.store.meta("trap_signs") or {}, self.info or {}
+        since, kind = now - 7 * DAY, "" if q and q.get("all") else " AND (inside=1 OR verdict<>'touch')"
+        count = lambda extra: self.store.one(f"SELECT COUNT(*) n FROM trap WHERE last>? AND {extra}", (since,))["n"]
+        names = {}
+        for r in self.store.rows("SELECT data FROM trap WHERE last>? AND verdict IN ('ai','maybe')", (since,)):
+            for n in json.loads(r["data"])["names"]: names[n] = names.get(n, 0) + 1
+        return {"error": self.error, "on": i.get("on"), "sealed": i.get("sealed"), "signs": {"n": len(s.get("items") or []) + len(s.get("ips") or {}), "names": s.get("names", 0), "ts": s.get("ts"), "error": self.signs_error}, "mac": self.mac, "ip": (self.store.one("SELECT ip FROM devices WHERE mac=?", (self.mac,)) or {}).get("ip"),
+                "week": {"inside": count("inside=1"), "outside": count("inside=0"), "ai": count("verdict='ai'"), "maybe": count("verdict='maybe'"), "hunt": count("data LIKE '%servizi-ai%'")}, "names": sorted(names.items(), key=lambda x: -x[1])[:10],
+                "countries": self.store.rows("SELECT cc, COUNT(*) n, SUM(verdict='ai') ai FROM trap WHERE last>? AND inside=0 AND cc<>'' GROUP BY cc ORDER BY n DESC LIMIT 10", (since,)), "offer": [{"port": p, "name": n, "first": f} for p, (n, f) in OFFER.items()], "open": [{"port": x["out"], "until": x["until"]} for x in self.doors().values()] if self.svc.control else [],
+                "visits": [self.row(r, w) for r in self.store.rows(f"SELECT * FROM trap WHERE 1=1{kind} ORDER BY last DESC LIMIT 80")]}
+
+    def row(self, r, w):
+        x = json.loads(r["data"])
+        return {**{k: r[k] for k in ("id", "first", "last", "ip", "mac", "cc", "verdict", "n")}, "inside": bool(r["inside"]), "who": WHO[r["verdict"]], "name": w.name(r["mac"]) if r["mac"] else "", "tags": [TAGS[t] for t in x["tags"]], "names": x["names"], "top": x["why"][0] if x["why"] else ""}

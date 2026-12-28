@@ -350,11 +350,11 @@ const SECTIONS = {
   control: ["Controllo", { people: ["Persone e gruppi", "Orari, tempo al giorno, pausa"], filters: ["Filtri", "Pubblicità, siti pericolosi, categorie"], rules: ["Regole", "Blocchi su misura e ultime modifiche"], countries: ["Paesi", "Ferma il traffico con interi paesi"], modes: ["Modalità", "Notte, ospiti, vacanza"] }],
   activity: ["Attività", { traffic: ["Traffico", "Chi usa la linea, adesso e nelle ultime ore"], world: ["Mappa dal vivo", "Con quali paesi parla la casa, adesso"], apps: ["App usate", "Netflix, YouTube e le altre, per persona"], sites: ["Siti visitati", "Chi ha chiesto cosa, e cosa è stato fermato"], stats: ["Statistiche", "Numeri del DNS e del firewall"], logs: ["Registro", "Cerca tra blocchi, allarmi e modifiche"] }],
   network: ["Rete", { line: ["Linea Internet", "Velocità, ritardo, interruzioni"], omada: ["Wi-Fi e switch", "Qualità, canali, access point"], phone: ["Telefono", "Stato della linea telefonica"], vpn: ["VPN", "Entrare da fuori, o uscire da un altro paese"] }],
-  safety: ["Sicurezza", { protection: ["Protezione", "Malware, attacchi, indirizzi pericolosi"], security: ["Controlli", "Cosa conviene sistemare"], census: ["Scansione della rete", "Porte e servizi di tutti i dispositivi"], doors: ["Porte verso Internet", "Aprine una per il tempo che serve"] }],
+  safety: ["Sicurezza", { protection: ["Protezione", "Malware, attacchi, indirizzi pericolosi"], trap: ["Trappola", "Un finto server che scopre chi curiosa"], security: ["Controlli", "Cosa conviene sistemare"], census: ["Scansione della rete", "Porte e servizi di tutti i dispositivi"], doors: ["Porte verso Internet", "Aprine una per il tempo che serve"] }],
   more: ["Altro", { status: ["Stato", "Cosa funziona e cosa no"], settings: ["Impostazioni", "Notifiche, nomi, copie, aggiornamenti"], claude: ["Claude", "Collegamento, permessi, indagini"], advanced: ["Console", "Terminale su OPNsense"] }],
 };
 const sectionOf = p => Object.keys(SECTIONS).find(k => (UNDER[p] || p) in SECTIONS[k][1]);
-const EXTRA = ["apps", "logs", "line", "phone", "omada"];
+const EXTRA = ["trap", "apps", "logs", "line", "phone", "omada"];
 for (const [k, [title, list]] of Object.entries(SECTIONS)) pages[k] = async () => {
   await getCaps();
   const row = ([p, [n, about]], there) => el("a", { class: "row", href: "#" + p }, ico(p, there ? "" : "off"), el("div", {}, el("b", {}, n), el("small", {}, about)), "›"), all = Object.entries(list), miss = all.filter(([p]) => EXTRA.includes(p) && !caps[p]);
@@ -379,6 +379,6 @@ async function show(jump) {
   } catch (x) { if (mine === run) fail(x); }
 }
 addEventListener("hashchange", () => show(true));
-const refresh = () => { if (!document.hidden && !nav.hidden && !/^#(rule$|ettore|group|mode\/|vpn|countries|update|backup|address|census|doors|dns|ready|opnsense|protection|habits|logs|list|world)/.test(location.hash) && !document.querySelector("dialog, button:disabled, details[open]") && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName)) show(); };
+const refresh = () => { if (!document.hidden && !nav.hidden && !/^#(rule$|ettore|group|mode\/|vpn|countries|update|backup|address|census|doors|dns|ready|opnsense|protection|habits|logs|list|world|trap)/.test(location.hash) && !document.querySelector("dialog, button:disabled, details[open]") && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName)) show(); };
 setInterval(refresh, 30000);
 document.addEventListener("visibilitychange", refresh);

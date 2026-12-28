@@ -39,6 +39,7 @@ Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsen
 - **Segnali di ntopng:** con il plugin facoltativo, avvisa di malware noti, dati nascosti nel DNS, siti dai nomi casuali, e propone di bloccare il sito o l'indirizzo. I segnali incerti, che in una casa sono quasi sempre falsi allarmi, restano nello storico e avvisano solo se il dispositivo ne ha dato anche uno serio.
 - **Allarmi:** dispositivi nuovi, una telecamera che invia molto più del solito, posti mai visti, orari insoliti, contatti a intervalli regolari, collegamenti aperti per ore, DNS esterni, porte aperte, limite dati, interruzioni ([schermata](docs/allarmi.png)).
 - **Linea Internet:** ritardo, perdite, storico delle interruzioni e prova di velocità ([schermata](docs/linea.png)).
+- **Trappola, facoltativa:** un finto Windows Server con IIS, un server MCP e un modello AI, chiusi in un container che non può aprire collegamenti. Scopre chi curiosa in casa e, se la apri verso Internet, chi attacca da fuori. Riconosce gli agenti AI da come si comportano e dalle firme pubbliche di [ThreatDefence](https://github.com/ThreatDefence/agentic-attack-detections), aggiornate ogni giorno.
 - **Mappa dal vivo:** il mondo con i collegamenti aperti in blu e quelli fermati in arancione, mentre succedono. Tocchi un paese e vedi chi ci sta parlando. Gli indirizzi si localizzano in casa, con l'[elenco libero](https://github.com/sapics/ip-location-db) dei paesi scaricato intero la prima volta che la apri ([schermata](docs/mappa.png)).
 - **Dove va il traffico:** le destinazioni di ogni dispositivo, con porta e quantità, anche solo quelle in uscita.
 - **Intoccabile e Bittorrent OK:** due interruttori per dispositivo. Il primo impedisce di fermarlo per sbaglio, il secondo toglie i falsi allarmi di chi usa BitTorrent.
@@ -432,6 +433,20 @@ Su Debian 12 o successivo, come root:
 apt install -y git python3 openssl
 git clone https://github.com/massan71/ezyopn && cd ezyopn && ./install.sh && ezyopn --setup
 ```
+
+## Plugin: trappola
+
+Un finto server «SRV-WEB01» in un container a parte. Dalla shell del nodo Proxmox:
+
+```
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins/trap.sh)"
+```
+
+- **Non esegue niente:** risponde con testi pronti a HTTP, SSH, MCP, API di modelli AI, SMB, RDP, SQL Server, WinRM, WSUS e FTP. Le password provate non si salvano.
+- **Recinto sul nodo:** una regola nftables di Proxmox, fuori dal container, lascia uscire solo risposte. La trappola si prova da sola ogni mezzo minuto: se il recinto cede, EzyOpn chiude le sue porte verso Internet e avvisa.
+- **Da Internet:** parte chiusa. In Sicurezza, Trappola scegli servizi e durata. Gli elenchi di indirizzi bloccati continuano a valere, quindi parte degli attacchi noti si ferma prima.
+- **Agenti AI:** contano i comportamenti (eseguire una nota scritta in inglese, usare uno strumento MCP mai visto, riportare altrove una password trovata, usare il finto modello come motore, il ritmo dei comandi) e le firme. È un giudizio, non una prova.
+- **Nessun contrattacco:** le note chiedono solo di comporre una parola.
 
 ## Nomi dei dispositivi
 

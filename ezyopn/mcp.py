@@ -40,6 +40,7 @@ class Server:
             "leggi_telefono": (self.phone, "Linea telefonica: se ogni numero è operativo, e le ultime interruzioni. Dei numeri mostra solo le ultime cifre", obj()),
             **({"leggi_registro": (self.logs, "Cerca nel registro degli eventi (blocchi del firewall e allarmi), dal più recente. Tutte le parole devono comparire nel testo, nel nome o nell'indirizzo", obj(testo=S("parole, nomi o indirizzi; vuoto per tutto"),
                                tipo={"type": "string", "enum": ["blocchi", "consentiti", "allarmi"]}, dispositivo=I("id da leggi_dispositivi"), ore={"type": "integer", "enum": [1, 24, 168, 720, 2160], "description": "quante ore indietro, di base 24"}, salta=I("quanti eventi saltare, per vedere i più vecchi")))} if svc.logs else {}),
+            **({"leggi_trappola": (self.trap, "La trappola: chi l'ha toccata negli ultimi giorni, con il giudizio (agente AI, persona, programma). Ciò che i visitatori hanno scritto resta nell'app", obj())} if getattr(svc, "trap", None) else {}),
             "leggi_proposte": (self.proposals, "Proposte già fatte e il loro esito", obj()),
             "scrivi_nomi": (self.names, "Dà un nome a uno o più dispositivi, oppure lo toglie. Se la persona l'ha permesso li scrive subito, altrimenti diventano una proposta. Non cambia nulla nella rete", obj(["nomi", "motivo"],
                             nomi={"type": "array", "minItems": 1, "maxItems": 60, "items": obj(["dispositivo", "nome"], dispositivo=I("id da leggi_dispositivi"), nome=S("al massimo 40 caratteri; vuoto per tornare al nome automatico"))}, motivo=S("perché, in una frase per la persona"))),
@@ -193,6 +194,13 @@ class Server:
         # le modifiche fatte nell'app possono contenere nomi di siti: restano nell'app
         rows = [r for r in logs.rows(d["rows"], {m: w.name(m) for m in w.devices}) if r["kind"] != "changes"]
         return {"eventi_nel_periodo": sum(n for k, h in d.get("hits", {}).items() if k != "ezyopn.audit" for _, n in h), "dal_piu_recente": [{"quando": self._when(r["ts"]), "testo": r["text"], **({"dispositivo": back[r["mac"]]} if r["mac"] in back else {})} for r in rows]}
+
+    def trap(self, a):
+        """Solo parole nostre: i testi di chi attacca potrebbero contenere istruzioni per chi li legge."""
+        v = self.svc.trap.view()
+        back = {m: i for i, m in self._ids().items()}
+        return {"accesa": v["on"], "chiusa_nel_recinto": v["sealed"], "aperta_da_internet": [p["port"] for p in v["open"]], "sette_giorni": {"da_casa": v["week"]["inside"], "da_internet": v["week"]["outside"], "agenti_ai": v["week"]["ai"], "probabili_agenti_ai": v["week"]["maybe"], "cercavano_servizi_ai": v["week"]["hunt"]},
+                "firme": v["signs"]["n"], "firme_aggiornate": self._when(v["signs"]["ts"]) if v["signs"]["ts"] else None, "programmi_riconosciuti": dict(v["names"]), "visite": [{"quando": self._when(r["last"]), "da": "casa" if r["inside"] else "Internet", "dispositivo": back.get(r["mac"]), "indirizzo": r["ip"], "paese": r["cc"] or None, "giudizio": r["who"], "azioni": r["n"], "segni": r["tags"]} for r in v["visits"][:30]]}
 
     def rules(self, a):
         p = self.svc.rules_page(None)

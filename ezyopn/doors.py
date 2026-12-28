@@ -6,7 +6,7 @@ from .opnsense import FORWARDS, OpnError
 from .rules import RuleError
 
 log = logging.getLogger("doors")
-MOST, TIMES, EVERY = 10, (0, 60, 240, 480, 1440, 10080), 20  # quante; per quanti minuti (0: senza scadenza); ogni quanti secondi si controlla
+MOST, TIMES, EVERY = 20, (0, 60, 240, 480, 1440, 10080), 20  # quante; per quanti minuti (0: senza scadenza); ogni quanti secondi si controlla
 RISKY = {21: "FTP", 22: "SSH", 23: "Telnet", 135: "Windows", 139: "condivisione file", 445: "condivisione file", 1433: "un database", 3306: "un database", 3389: "Desktop remoto", 5432: "un database", 5900: "VNC", 6379: "un database", 8006: "Proxmox", 8123: "Home Assistant", 9200: "un database", 27017: "un database"}
 NAMES = {"tcp": "TCP", "udp": "UDP", "tcp/udp": "TCP e UDP"}
 

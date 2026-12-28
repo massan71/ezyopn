@@ -122,6 +122,7 @@ EXTRA = {"control": '\n[control]\nenabled = false\nwan = "wan"\ntimezone = "Euro
          "ai": '\n[ai]\nenabled = false\nurl = ""\nmodel = ""\n',
          "notify": '\n[notify]\nenabled = false\nurl = "https://ntfy.sh"\ntopic = ""\nprivate = false\nwebhook = ""\napp_url = ""\n',
          "ha": '\n[ha]\nenabled = false\n', "mcp": '\n[mcp]\nenabled = false\n', "fingerbank": '\n[fingerbank]\nenabled = false\n', "claude": '\n[claude]\nenabled = false\nmodel = ""\nlimit = 5\n', "virustotal": '\n[virustotal]\nenabled = false\n', "phone": '\n[phone]\nenabled = false\nhost = ""\nuser = ""\n', "omada": '\n[omada]\nenabled = false\nhost = ""\nport = 8043\nfingerprint = ""\ncontroller = ""\nclient = ""\nsite = ""\n', "nuclei": '\n[nuclei]\nenabled = false\n', "ntopng": '\n[ntopng]\nenabled = false\nurl = ""\nfingerprint = ""\nmac = ""\n',
+         "trap": '\n[trap]\nenabled = false\nurl = ""\nfingerprint = ""\nmac = ""\n',
          "logs": '\n[logs]\nenabled = false\nurl = ""\nfingerprint = ""\nmac = ""\n',
          "gluetun": '\n[gluetun]\nenabled = false\nurl = ""\nfingerprint = ""\nmac = ""\nnic = ""\n',
          "console": '\n[console]\nenabled = false\nuser = "root"\nport = 22\n',
@@ -740,6 +741,44 @@ def disable_logs(config):
     _store(config, set_values(text, {"siem": {"enabled": False, "protocol": "tls"}}), "logs", {"enabled": False})
     Store(c["database"]).write("DELETE FROM queue")
     print("Registro scollegato.")
+
+
+def enable_trap(config):
+    """Collega la trappola, dopo aver verificato che sia davvero chiusa."""
+    from .apps import Plugin, PluginError
+    text, c = _load(config)
+    if sys.stdin.isatty():
+        return print("""
+La trappola è facoltativa. Si installa dalla shell del nodo Proxmox, e si collega da sola:
+
+  bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins/trap.sh)"
+""")
+    try:
+        x = json.load(sys.stdin)
+        set_secrets("", {"K": x["token"]})
+        p = Plugin(x, x["token"])
+        for i in range(8):
+            s = p.status()
+            if s.get("on"): break
+            time.sleep(2)
+        else: raise PluginError("la trappola non è partita")
+        if s.get("sealed") is not True: raise PluginError("il recinto sul nodo Proxmox non tiene")
+    except (PluginError, ValueError, KeyError) as e: raise SystemExit(f"La trappola non è utilizzabile: {e}")
+    _store(config, text, "trap", {"enabled": True, "url": x["url"], "fingerprint": x["fingerprint"], "mac": x.get("mac", "")}, {"EZYOPN_TRAP_TOKEN": x["token"]})
+    print("Trappola collegata a EzyOpn.")
+
+
+def disable_trap(config):
+    """Prima chiude le porte verso Internet: senza la trappola porterebbero a un indirizzo di nessuno."""
+    from .store import Store
+    text, c = _load(config)
+    if not c.get("trap", {}).get("enabled"): return print("La trappola non è collegata.")
+    s = Store(c["database"])
+    s.set_meta("doors_open", {n: {**x, "until": 1} if x["mac"] == c["trap"]["mac"].lower() else x for n, x in (s.meta("doors_open") or {}).items()})  # il servizio le chiude appena riparte
+    s.write("DELETE FROM trap")
+    for k in ("trap_signs", "trap_rev", "trap_breach"): s.set_meta(k, None)
+    _store(config, text, "trap", {"enabled": False})
+    print("Trappola scollegata.")
 
 
 def enable_gluetun(config):

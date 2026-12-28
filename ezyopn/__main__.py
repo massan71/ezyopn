@@ -1,7 +1,7 @@
 import argparse, base64, getpass, hashlib, json, logging, os, queue, signal, socket, ssl, sys, threading, time, tomllib
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from . import address, api, apps, auth, backup, census, cipher, clock, console, control, detective, dns, doors, ettore, events, filterlog, fingerbank, fixed, globe, habits, health, household, inventory, line, logs, lookout, mcp, naming, notify, nuclei, omada, phone, protect, remote, reputation, rules, shaper, sites, speed, stats, tail, traffic, tunnel, update, upgrade, watch, signs
+from . import address, api, apps, auth, backup, census, cipher, clock, console, control, detective, dns, doors, ettore, events, filterlog, fingerbank, fixed, globe, habits, health, household, inventory, line, logs, lookout, mcp, naming, notify, nuclei, omada, phone, protect, remote, reputation, rules, shaper, sites, speed, stats, tail, traffic, trap, tunnel, update, upgrade, watch, signs
 from .opnsense import Opnsense, OpnError
 from .siem import Sender
 from .store import Store
@@ -36,6 +36,8 @@ class Service:
         self.siem_on = cfg["siem"].get("enabled", True)
         x = cfg.get("logs", {})
         self.logs = logs.Logs(x, secret("EZYOPN_LOGS_TOKEN"), lambda mac: (self.store.one("SELECT ip FROM devices WHERE mac=?", (mac,)) or {}).get("ip")) if x.get("enabled") else None
+        x = cfg.get("trap", {})
+        self.trap = trap.Trap(self, x, secret("EZYOPN_TRAP_TOKEN")) if x.get("enabled") else None
         self.sender = Sender(cfg["siem"], self.store, self.stop, self.logs) if self.siem_on else None
         self.login = auth.Login(cfg.get("password_file", PASSWORD), self.store)
         self.tz = ZoneInfo(cfg.get("control", {}).get("timezone", "Europe/Rome"))
@@ -73,9 +75,9 @@ class Service:
                  "/api/device": self.device, "/api/alarms": self.alarms}
         writes = {"/api/alarm": self.handle_alarm, "/api/device": self.rename, "/api/omada/exclude": self.omada_exclude, **{f"/api/omada/{k}": (lambda b, k=k: self.omada_do(k, b)) for k in ("guest", "reconnect", "reboot", "firmware", "tune", "auto")}, "/api/rule/preview": self.preview, "/api/ask": self.ask}
         reads |= {"/api/caps": self.caps, "/api/phone": self.phone_page, "/api/omada": self.omada_page, "/api/rules": self.rules_page, "/api/people": self.people, "/api/settings": self.settings, "/api/filters": lambda q: self.filters.view() if self.filters else self.need(),
-                  "/api/traffic": lambda q: self.traffic.day(q.get("mac")) if self.traffic else None, "/api/logs": self.logs_view, "/api/world": self.globe.view, "/api/where": lambda q: self.traffic.where(str(q["mac"]), q.get("by")) if self.traffic else None, "/api/line": lambda q: {**(self.line.view() if self.line else {"off": True}), "test": self.speed.view(self.metered())},
+                  "/api/traffic": lambda q: self.traffic.day(q.get("mac")) if self.traffic else None, "/api/logs": self.logs_view, "/api/world": self.globe.view, "/api/trap": lambda q: self.trap.view(q) if self.trap else None, "/api/where": lambda q: self.traffic.where(str(q["mac"]), q.get("by")) if self.traffic else None, "/api/line": lambda q: {**(self.line.view() if self.line else {"off": True}), "test": self.speed.view(self.metered())},
                   "/api/security": lambda q: self.watch.security(), "/api/vpn": self.vpn, "/api/vpn/providers": lambda q: self.module().providers(q), "/api/vpn/places": lambda q: self.module().places(q), "/api/health": lambda q: self.health.view(), "/api/address": lambda q: self.address.view(), "/api/census": lambda q: self.census.view(), "/api/cipher": lambda q: self.need() and self.cipher.view(), "/api/fluid": lambda q: self.need() and self.fluid.view(), "/api/clock": lambda q: self.clock.view(), "/api/ready": lambda q: self.need() and self.lookout.ready(), "/api/doors": lambda q: self.doors.view(), "/api/fixed": lambda q: self.need() and self.fixed.view(str(q["mac"])), "/api/opnsense": lambda q: self.need() and self.upgrade.view(), "/api/backup": lambda q: self.backup.view(), "/api/backup/file": self.backup.read, "/api/inquiry": lambda q: self.detective and self.detective.get(q), "/api/brain": lambda q: self.claude_ai.view() if self.claude_ai else {"off": True}, "/api/tailscale": lambda q: self.need() and self.tail.view(), "/api/countries": self.countries, "/api/habits": lambda q: self.habits.view(), "/api/sites": self.sites.view, "/api/watch": lambda q: self.need() and self.lookout.view(), "/api/scan": lambda q: self.scanner().view(q), "/api/apps": lambda q: self.ntopng().view(q), "/api/stats/dns": lambda q: self.stats.dns(), "/api/stats/blocks": self.stats.blocks, "/api/protection": lambda q: self.need() and self.protect.view(), "/api/update": lambda q: self.updates.view(q.get("now") == "1"), "/api/proposals": self.proposals}
-        guard = {"/api/logs": self.logs_save, "/api/trait": self.trait, "/api/hold": lambda b: self.need().hold(str(b["mac"]), b["mode"], int(b["minutes"]) if b.get("minutes") else None),
+        guard = {"/api/logs": self.logs_save, "/api/trap": lambda b: self.trap.save(b) if self.trap else None, "/api/trait": self.trait, "/api/hold": lambda b: self.need().hold(str(b["mac"]), b["mode"], int(b["minutes"]) if b.get("minutes") else None),
                  "/api/rule/add": lambda b: self.need().add(b["spec"]), "/api/rule/confirm": lambda b: self.need().confirm(b["id"]),
                  "/api/rule/toggle": lambda b: self.need().toggle(b["id"], b["on"] is True), "/api/rule/delete": lambda b: self.need().delete(b["id"])}
         guard |= {"/api/group/save": self.group_save, "/api/group/delete": self.group_delete, "/api/group/pause": self.group_pause, "/api/group/extra": self.group_extra,
@@ -155,6 +157,7 @@ class Service:
 
     def alarm(self, kind, mac, text, page=None, mute="", about=None):
         """Allarme nell'app, evento al SIEM e avviso sul telefono."""
+        if self.trap and mac and mac == self.trap.mac and kind != "trap": return  # la trappola viene attaccata apposta: se ne occupa la sua pagina
         if kind in ("threat", "strange") and about and self.lookout.trusted(about): return  # resta nello storico
         n = self.store.insert("INSERT INTO alarms(ts,kind,mac,message,mute,about) VALUES(?,?,?,?,?,?)", (time.time(), kind, mac or "", text, mute, json.dumps(about) if about else ""))
         if kind == "threat" and mac: self.gather(n, mac)
@@ -163,7 +166,7 @@ class Service:
         d = self.store.one("SELECT * FROM devices WHERE mac=?", (mac,)) if mac else None
         who = d and (d["custom_name"] or d["name"] or d["vendor"] or d["ip"])
         if self.siem_on and kind != "new_device": self.store.push([events.alarm(kind, f"{who}: {text}" if who else text, d and {**d, "name": who}, self.name)])
-        if kind != "line": self.notify.push(kind, {"new_device": "Nuovo dispositivo", "blocks": "Attività insolita", "upload": "Attività insolita", "firewall": "Firewall", "threat": "Protezione", "strange": "Attività insolita", "offline": "Dispositivo", "plan": "Limite dati", "port": "Attenzione al firewall", "vpn": "VPN", "phone": "Telefono non operativo", "wifi": "Rete di casa", "health": "Stato di EzyOpn"}.get(kind, "EzyOpn"),
+        if kind != "line": self.notify.push(kind, {"new_device": "Nuovo dispositivo", "blocks": "Attività insolita", "upload": "Attività insolita", "firewall": "Firewall", "threat": "Protezione", "strange": "Attività insolita", "offline": "Dispositivo", "plan": "Limite dati", "port": "Attenzione al firewall", "vpn": "VPN", "phone": "Telefono non operativo", "trap": "Trappola", "wifi": "Rete di casa", "health": "Stato di EzyOpn"}.get(kind, "EzyOpn"),
                                             text if kind == "new_device" or not who else f"{who}. {text}", page or "alarms")
 
     def gather(self, n, mac, window=1800):
@@ -251,7 +254,7 @@ class Service:
         c = self.control
         return {"control": bool(c), "control_error": c.error if c and not c.ready else None, "ai": self.ettore.model if self.ettore else None,
                 "ai_cloud": bool(self.ettore and self.ettore.cloud), "ai_auto": bool(self.ettore and self.ettore.auto), "detective": self.detective.view() if self.detective else None, "nets": c.nets() if c and c.ready else {},
-                "proposals": self.store.one("SELECT COUNT(*) n FROM proposals WHERE state='in attesa' AND ts>?", (time.time() - 86400,))["n"], "update": self.updates.available(), "traffic": bool(self.traffic), "line": bool(self.line), "phone": bool(self.phone), "omada": bool(self.omada), "logs": bool(self.logs),
+                "proposals": self.store.one("SELECT COUNT(*) n FROM proposals WHERE state='in attesa' AND ts>?", (time.time() - 86400,))["n"], "update": self.updates.available(), "traffic": bool(self.traffic), "line": bool(self.line), "phone": bool(self.phone), "omada": bool(self.omada), "logs": bool(self.logs), "trap": bool(self.trap),
                 "notify": bool(self.notify.sinks), "nuclei": bool(self.nuclei), "virustotal": bool(self.rep), "apps": bool(self.apps), "console": bool(self.console), "ha": bool(self.cfg.get("ha", {}).get("enabled")), "mcp": bool(self.cfg.get("mcp", {}).get("enabled"))}
 
     def investigate(self, b):
@@ -616,6 +619,8 @@ class Service:
         leases = self.fw.leases()
         found, by_ip = inventory.merge(leases, self.fw.arp(), self.skip)
         self.names.apply(found, leases)
+        for d in found:
+            if self.trap and d["mac"] == self.trap.mac: d["name"], d["name_from"], d["called"] = "Trappola", "", ""
         if (me := by_ip.get(self.my_ip())) and me["name"].lower() in ("", "ezyopn"): me["name"] = "EzyOpn"  # il nostro container, se non ha un altro nome
         new = self.store.sync(found, bool(self.control) and self.house.quarantine())
         custom = {r["mac"]: r["custom_name"] for r in self.store.rows("SELECT mac, custom_name FROM devices WHERE custom_name<>''")}
@@ -715,7 +720,7 @@ class Service:
         for t in work: t.start()
         if self.sender: self.sender.start()
         if self.control: threading.Thread(target=self.control.loop, args=(self.stop,), daemon=True).start()
-        for t in (self.traffic, self.line, self.phone, self.omada, self.watch, self.filters, self.notify, self.protect, self.sites if self.control else None, self.lookout if self.control else None, self.tail if self.control else None, self.names, self.globe, self.finger, self.apps, self.tunnel, self.backup, self.health, self.address, self.rep, self.census, self.cipher if self.control else None, self.upgrade if self.control else None, self.doors if self.control else None):
+        for t in (self.traffic, self.line, self.phone, self.omada, self.watch, self.filters, self.notify, self.protect, self.sites if self.control else None, self.lookout if self.control else None, self.tail if self.control else None, self.names, self.globe, self.trap, self.finger, self.apps, self.tunnel, self.backup, self.health, self.address, self.rep, self.census, self.cipher if self.control else None, self.upgrade if self.control else None, self.doors if self.control else None):
             if t:
                 t.start()
                 if isinstance(t, threading.Thread): self.parts[t.name] = t
@@ -746,6 +751,7 @@ def main():
              "enable_gluetun": "collega il plugin della VPN (lo fa il suo script di installazione)", "disable_gluetun": "scollega il plugin della VPN e libera la sua scheda in OPNsense",
              "enable_console": "console SSH di OPNsense nell'app, solo dalla rete di casa", "disable_console": "toglie la console",
              "enable_logs": "collega il plugin del registro degli eventi (lo fa il suo script di installazione)", "disable_logs": "scollega il registro degli eventi",
+             "enable_trap": "collega la trappola (lo fa il suo script di installazione)", "disable_trap": "scollega la trappola e chiude le sue porte",
              "enable_ntopng": "collega il plugin delle app usate (lo fa il suo script di installazione)", "disable_ntopng": "scollega il plugin delle app usate"}
     for k, v in extra.items(): ap.add_argument("--" + k.replace("_", "-"), action="store_true", help=v)
     ap.add_argument("--restore", metavar="FILE", help="rimette una copia di sicurezza")
