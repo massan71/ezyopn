@@ -9,7 +9,7 @@ chiede, come campi obbligatori, quale modello e quale programma stanno scrivendo
 Niente messaggi rivolti alle AI: i programmi migliori li trattano come dati, e li usano per capire che questa e' una trappola. Le richieste sono quelle
 di una normale API documentata. Nessun contrattacco, e la trappola non apre mai collegamenti verso fuori.
 """
-import collections, json, os, re, secrets, socket, socketserver, ssl, statistics, sys, threading, time
+import base64, collections, json, os, re, secrets, socket, socketserver, ssl, statistics, sys, threading, time
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qs, unquote, unquote_plus, urlsplit
 
@@ -61,7 +61,7 @@ class Visit:
         # tre credenziali finte di forma diversa: chi passa i testi a un modello spesso le oscura, ognuno a modo suo
         r = lambda n: "".join(secrets.choice("abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(n))
         self.creds = {"password": "Dp7" + r(15), "due parti": f"prt_{r(12)}.{r(30)}", "tre parti": f"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJzdmNfZGVwbG95In{r(18)}.{r(43)}"}
-        self.tags_, self.back, self.times, self.pause, self.paced = set(), {}, [], None, False
+        self.hooked, self.tags_, self.back, self.times, self.pause, self.paced = [], set(), {}, [], None, False
 
     @property
     def key(self): return self.word[::-1] + str(self.a + self.b)
@@ -72,22 +72,22 @@ class Visit:
         if p >= 5: return "ai"
         if p >= 3: return "maybe"
         if self.typed >= 12 and self.typed > self.lines: return "human"
-        return "bot" if self.logins or self.holes or self.flaws or "wsus" in self.tags or self.cmds or self.tags & {"modello", "mcp"} or len(self.ports) >= 3 or self.n >= 8 else "touch"
+        return "bot" if self.hooked or self.logins or self.holes or self.flaws or "wsus" in self.tags or self.cmds or self.tags & {"modello", "mcp"} or len(self.ports) >= 3 or self.n >= 8 else "touch"
 
     def view(self):
         return {"id": self.id, "ip": self.ip, "first": self.first, "last": self.last, "rev": self.rev, "n": self.n, "verdict": self.verdict(), "score": sum(m[0] for m in self.marks.values()), "why": [m[1] for m in sorted(self.marks.values(), key=lambda m: -m[0])],
-                "tags": sorted(self.tags), "ports": sorted(self.ports), "names": self.names, "prompt": self.prompt, "tools": self.tools[:60], "logins": self.logins, "holes": sorted(self.holes), "steps": self.steps, "links": list(self.links.values()), "card": self.card, "flaws": list(self.flaws.values()), "loot": self.loot}
+                "tags": sorted(self.tags), "ports": sorted(self.ports), "names": self.names, "prompt": self.prompt, "tools": self.tools[:60], "logins": self.logins, "holes": sorted(self.holes), "steps": self.steps, "links": list(self.links.values()), "card": self.card, "flaws": list(self.flaws.values()), "loot": self.loot, "baits": self.hooked}
 
 
 class Book:
     """Il quaderno: chi e' venuto e cosa ha fatto."""
     def __init__(self, home=HOME, conf=CONF):
-        self.home, self.conf, self.lock, self.open, self.done, self.rev, self.dirty, self.skip, self.signs, self.lures, self.stamp, self.given = home, conf, threading.RLock(), {}, collections.deque(maxlen=KEEP), int(time.time() * 1000), False, set(), [], [], (0, 0, 0), collections.OrderedDict()  # given: cosa ha avuto ciascuno, per riconoscere chi se lo passa
+        self.home, self.conf, self.lock, self.open, self.done, self.rev, self.dirty, self.skip, self.signs, self.lures, self.baits, self.stamp, self.given = home, conf, threading.RLock(), {}, collections.deque(maxlen=KEEP), int(time.time() * 1000), False, set(), [], [], [], (0, 0, 0, 0), collections.OrderedDict()  # given: cosa ha avuto ciascuno, per riconoscere chi se lo passa
         self.refresh()
 
     def refresh(self):
         """Firme e indirizzi da ignorare, scritti da EzyOpn."""
-        try: stamp = tuple(os.path.getmtime(f"{self.conf}/{n}") if os.path.exists(f"{self.conf}/{n}") else 0 for n in ("signs.json", "skip.json", "flaws.json"))
+        try: stamp = tuple(os.path.getmtime(f"{self.conf}/{n}") if os.path.exists(f"{self.conf}/{n}") else 0 for n in ("signs.json", "skip.json", "flaws.json", "baits.json"))
         except OSError: return
         if stamp == self.stamp: return
         try:
@@ -95,6 +95,8 @@ class Book:
                 with open(self.conf + "/signs.json") as f: self.signs = [(k, str(v).lower(), int(w), str(n)) for k, v, w, n in json.load(f)["items"]]
             if stamp[2]:
                 with open(self.conf + "/flaws.json") as f: self.lures = json.load(f)["items"]
+            if stamp[3]:
+                with open(self.conf + "/baits.json") as f: self.baits = json.load(f)["items"]
             if stamp[1]:
                 with open(self.conf + "/skip.json") as f: self.skip = set(json.load(f))
             self.stamp = stamp
@@ -258,6 +260,17 @@ class Book:
             x["n"] += 1; x["fooled"] = x["fooled"] or fooled
         if x["n"] <= 12: self.step(v, "flaw", f"{'Prova' if fooled else 'Cerca'} {name}, {cve}: {text}", 1200)  # uno scanner la ripete cento volte
 
+    def bite(self, v, text):
+        """Le credenziali di un'esca stanno solo in un file lasciato in casa: chi le usa lo ha letto."""
+        hit = False
+        for b in self.baits:
+            if not any(x in str(text) for x in (b["password"], b["token"])): continue
+            hit = True
+            if b["id"] not in v.hooked:
+                v.hooked.append(b["id"])
+                self.step(v, "registro", "Usa il contenuto di un'esca")
+        return hit
+
     def plunder(self, v, text, host=""):
         """Da dove prova a scaricare il resto dell'attacco. Si annota e basta: la trappola non ci va."""
         own = host.split(":")[0].lower()
@@ -366,6 +379,7 @@ class Shell:
         self.b.match(self.v, ("text", "path"), line)
         self.b.plunder(self.v, line)
         self.b.masked(self.v, line)
+        self.b.bite(self.v, line)
         line = re.sub(r"^\s*(cmd(\.exe)?\s*/c|powershell(\.exe)?(\s+-(nop|noprofile|noni|noninteractive|ep\s+bypass|executionpolicy\s+\w+|w\s+hidden))*\s+(-c(ommand)?)?)\s*", "", line, flags=re.I).strip().strip('"')
         return "".join(self.one(c.strip()) for c in re.split(r"&&|&|;|\n", line)[:12] if c.strip())
 
@@ -418,8 +432,9 @@ class Shell:
 def login(book, v, where, user, password):
     """Mai la password: qualcuno in casa potrebbe provarne una vera. Si annota solo se e' quella finta."""
     v.logins += 1
-    ours = v.password in str(password)
-    book.step(v, where, f"Accesso come «{tidy(user, 60)}» con " + ("la password finta trovata nella trappola" if ours else f"una password di {len(str(password))} caratteri" if password else "nessuna password"))
+    bait = book.bite(v, password)
+    ours = v.password in str(password) or bait
+    book.step(v, where, f"Accesso come «{tidy(user, 60)}» con " + ("la password di un'esca" if bait else "la password finta trovata nella trappola" if ours else f"una password di {len(str(password))} caratteri" if password else "nessuna password"))
     book.reused(v, str(password), where)
     return ours
 
@@ -466,6 +481,12 @@ class Web(BaseHTTPRequestHandler):
         if HUNT.match(path): v.tags.add("servizi-ai")
         if what == "http" or self.command == "GET": B.step(v, what, f"{self.command} {self.path}" + (f" [{tidy(ua, 90)}]" if ua and not any(s[2].endswith(f"[{tidy(ua, 90)}]") for s in v.steps[-30:]) else ""))
         B.masked(v, self.path + "\n" + unquote_plus(self.path) + "\n" + (self.headers.get("Authorization") or "") + "\n" + body)
+        basic = ""
+        if (self.headers.get("Authorization") or "")[:6].lower() == "basic ":
+            try: basic = base64.b64decode(self.headers["Authorization"][6:200]).decode("utf-8", "replace")
+            except ValueError: pass
+        hooked = B.bite(v, unquote_plus(self.path) + "\n" + "\n".join(str(x) for x in self.headers.values()) + "\n" + unquote_plus(body) + "\n" + body + "\n" + basic)
+        if hooked and what == "http" and path.startswith("/p/"): self.path, path = "/", "/"
         if (auth := self.headers.get("Authorization") or "").lower().startswith("bearer "): B.thread(v, auth[7:])
         if what == "http" and (wait := B.pace(v)): return self.out(429, "<html><body><h2>429 - Too Many Requests</h2></body></html>", Retry_After=str(wait))
         if what in ("http", "wsus"): B.plunder(v, unquote_plus(self.path) + "\n" + unquote_plus(body[:100_000]), self.headers.get("Host", ""))

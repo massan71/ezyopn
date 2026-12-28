@@ -776,7 +776,7 @@ def disable_trap(config):
     s = Store(c["database"])
     s.set_meta("doors_open", {n: {**x, "until": 1} if x["mac"] == c["trap"]["mac"].lower() else x for n, x in (s.meta("doors_open") or {}).items()})  # il servizio le chiude appena riparte
     s.write("DELETE FROM trap")
-    for k in ("trap_signs", "trap_rev", "trap_breach"): s.set_meta(k, None)
+    for k in ("trap_signs", "trap_rev", "trap_breach", "trap_flaws", "trap_baits"): s.set_meta(k, None)  # i blocchi dello scudo li toglie il servizio, che senza trappola non ne vuole
     _store(config, text, "trap", {"enabled": False})
     print("Trappola scollegata.")
 

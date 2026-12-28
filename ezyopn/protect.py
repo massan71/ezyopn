@@ -11,7 +11,7 @@ REDPILL, SURE = "https://massan71.github.io/breach-monitor/api/iocs.json", 75
 FEEDS = {"rp": ("Red Pill, server di malware e attacchi", [REDPILL], "0.25"), "drop": ("Reti in mano a criminali (Spamhaus)", ["https://www.spamhaus.org/drop/drop.txt", "https://www.spamhaus.org/drop/dropv6.txt"], "0.5"),
          "et": ("Indirizzi ostili noti (Emerging Threats)", ["https://rules.emergingthreats.net/fwrules/emerging-Block-IPs.txt"], "0.5")}
 OLD = ("c2",)  # Feodo Tracker, fino alla 0.49: abuse.ch lo dichiara vuoto
-NAMES = {**{k: v[0] for k, v in FEEDS.items()}, "crowd": "Segnalato da CrowdSec", "mine": "Bloccato da te"}
+NAMES = {**{k: v[0] for k, v in FEEDS.items()}, "crowd": "Segnalato da CrowdSec", "mine": "Bloccato da te", "shield": "Ha attaccato la tua trappola"}
 # Red Pill pubblica un JSON: OPNsense ne estrae solo indirizzi con fiducia alta, senza le uscite di Tor. Gli indirizzi di casa si scartano anche se ci finissero per errore
 MORE = {"rp": {"type": "urljson", "path_expression": f'.data[] | select((.type=="ip" or .type=="ip:port" or .type=="cidr") and (.confidence // 0) >= {SURE} and (.tor // false | not)) | select(.ioc | test("^(10|127|0|169[.]254|192[.]168|172[.](1[6-9]|2[0-9]|3[01]))[.]") | not) | if .type=="ip:port" then (.ioc | split(":")[0]) else .ioc end'}}
 # gruppi di regole utili in casa, senza quelli che segnalano traffico normale
@@ -126,7 +126,7 @@ class Protect(threading.Thread):
     def blocked(self, items):
         """Collegamenti fermati dagli elenchi: (mac, destinazione, elenco, porta)."""
         for mac, dst, feed, *port in items:
-            soft = feed != "mine" and self.torrent(mac, port and port[0])
+            soft = feed not in ("mine", "shield") and self.torrent(mac, port and port[0])
             self.record("other" if soft else "list", mac, dst, "Ha cercato un indirizzo pericoloso", (self.redpill.about(dst) or NAMES[feed]) + (TORRENT if soft else ""), port=port[0] if port else 0)
 
     def torrent(self, mac, port):

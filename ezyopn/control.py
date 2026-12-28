@@ -417,9 +417,11 @@ class Control:
             if self.store.meta("ts_was"):
                 from .tail import turn_off
                 turn_off(self.fw, self.store, self._id)
-            if self.store.meta("mine_made", False):
-                self._geo_drop(["bad_mine", "bad_minein"])
-                self.store.set_meta("mine_made", False)
+            for k in ("mine", "shield"):
+                if not self.store.meta(f"{k}_made", False): continue
+                self._geo_drop([f"bad_{k}", f"bad_{k}in"])
+                self.store.set_meta(f"{k}_made", False)
+            self.store.set_meta("shield_ips", {})
             if parts := self._geo_parts():
                 self._geo_drop([*parts, "geofree"])
                 self.store.set_meta("geo_parts", [])
@@ -672,32 +674,32 @@ class Control:
                 except OpnError as e: log.error("CrowdSec non ripulito: %s", e)
                 raise
 
-    def mine(self, ips, before, mac=""):
-        """Indirizzi bloccati a mano. Se OPNsense rifiuta, torna l'elenco di prima."""
+    def mine(self, ips, before, mac="", kind="mine"):
+        """Indirizzi bloccati a mano, o dallo scudo della trappola (kind «shield»). Se OPNsense rifiuta, torna l'elenco di prima."""
         with self.lock:
             self._need()
-            parts, name = ["bad_mine", "bad_minein"], f"{self.tag}_bad_mine"
+            parts, name, about, first = [f"bad_{kind}", f"bad_{kind}in"], f"{self.tag}_bad_{kind}", {"mine": "indirizzi bloccati a mano", "shield": "scudo della trappola"}[kind], {"mine": 70060, "shield": 70062}[kind]
             def put(items):
                 if not items:
                     self._geo_drop(parts)
                     self._reload()
-                    return self.store.set_meta("mine_made", False)
-                made = self.store.meta("mine_made")
-                self.store.set_meta("mine_made", True)
-                self._alias(name, "host", items, "indirizzi bloccati a mano")
+                    return self.store.set_meta(f"{kind}_made", False)
+                made = self.store.meta(f"{kind}_made")
+                self.store.set_meta(f"{kind}_made", True)
+                self._alias(name, "host", items, about)
                 self._reload()
                 if made: return
                 body = {"action": "block", "quick": "1", "interfacenot": "1", "direction": "in", "ipprotocol": "inet46", "protocol": "any", "source_not": "0", "destination_not": "0"}
-                self._rule("bad_mine", {**body, "interface": self.wan, "log": "1", "source_net": "any", "destination_net": name}, 70060, "indirizzi bloccati a mano", True)
-                self._rule("bad_minein", {**body, "interface": ",".join(self.nets()), "log": "0", "source_net": name, "destination_net": "any"}, 70061, "indirizzi bloccati a mano, in entrata", True)
+                self._rule(parts[0], {**body, "interface": self.wan, "log": "1", "source_net": "any", "destination_net": name}, first, about, True)
+                self._rule(parts[1], {**body, "interface": ",".join(self.nets()), "log": "0", "source_net": name, "destination_net": "any"}, first + 1, about + ", in entrata", True)
                 self._apply()
             try:
                 put(ips)
                 self.fw.arp()
             except OpnError:
-                if not before: self.store.set_meta("mine_made", False)
+                if not before: self.store.set_meta(f"{kind}_made", False)
                 try: put(before)
-                except OpnError as e: log.error("indirizzi bloccati a mano non ripristinati: %s", e)
+                except OpnError as e: log.error("%s, elenco non ripristinato: %s", about, e)
                 raise
             if mac:
                 w = self.world()
@@ -705,7 +707,7 @@ class Control:
 
     def reason_codes(self):
         """Regola -> motivo del blocco, per le statistiche."""
-        out = {self._id(f"rule:bad_{k}"): "feeds" for k in ("rp", "drop", "et", "crowd", "mine")} | {k: "geo" for k in self.geo_codes()}
+        out = {self._id(f"rule:bad_{k}"): "feeds" for k in ("rp", "drop", "et", "crowd", "mine", "shield")} | {k: "geo" for k in self.geo_codes()}
         return out | {self._id(f"rule:r{r['id']}"): "rule" for r in self.store.rows("SELECT id FROM rules")} | {self._id("rule:" + k[2:]): "rule" for k in self.store.meta("lists_fw") or {} if k.startswith("r:l")} | {self._id("rule:block"): "hold", self._id("rule:pause"): "hold", self._id("rule:vpnstop"): "vpn", self._id("rule:vpnout"): "vpn", self._id("rule:vpndns6"): "vpn"}
 
     def feed_codes(self, feeds): return {self._id(f"rule:bad_{k}"): k for k in feeds}

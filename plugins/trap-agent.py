@@ -74,8 +74,17 @@ def flaws(b):
     return {"ok": True, "n": len(out)}
 
 
+def baits(b):
+    out = [{k: str(x[k])[:80] for k in ("id", "user", "password", "token")} for x in b["items"][:40] if len(str(x["password"])) >= 10 and len(str(x["token"])) >= 16]
+    put("baits.json", {"date": str(b.get("date"))[:400], "items": out})
+    return {"ok": True, "n": len(out)}
+
+
 def status(peer):
     n = 0
+    try:
+        with open(CONF + "/baits.json") as f: hung = json.load(f)["date"]
+    except (OSError, ValueError, KeyError): hung = "0"
     try:
         with open(CONF + "/flaws.json") as f: seen = json.load(f)["date"]
     except (OSError, ValueError, KeyError): seen = ""
@@ -83,7 +92,7 @@ def status(peer):
         with open(CONF + "/signs.json") as f: d = json.load(f); n, date = len(d["items"]), d["date"]
     except (OSError, ValueError, KeyError): date = ""
     u = shutil.disk_usage("/")
-    return {"proto": PROTO, "on": sh("systemctl", "is-active", UNIT).stdout.strip() == "active", "sealed": sealed(peer), "signs": n, "date": date, "flaws": seen, "disk": round(100 * u.used / u.total)}
+    return {"proto": PROTO, "on": sh("systemctl", "is-active", UNIT).stdout.strip() == "active", "sealed": sealed(peer), "signs": n, "date": date, "flaws": seen, "baits": hung, "disk": round(100 * u.used / u.total)}
 
 
 def wipe():
@@ -122,7 +131,7 @@ def handler(token):
             peer = self.client_address[0]
             try:
                 b = json.loads(self.rfile.read(n) or b"{}")
-                do = {"/status": lambda: status(peer), "/visits": lambda: visits(b, peer), "/signs": lambda: signs(b), "/flaws": lambda: flaws(b), "/wipe": wipe, "/power": lambda: power(b["on"] is True)}.get(self.path)
+                do = {"/status": lambda: status(peer), "/visits": lambda: visits(b, peer), "/signs": lambda: signs(b), "/flaws": lambda: flaws(b), "/baits": lambda: baits(b), "/wipe": wipe, "/power": lambda: power(b["on"] is True)}.get(self.path)
                 self.out(200, do()) if do else self.out(404, {"error": "richiesta sconosciuta"})
             except (ValueError, KeyError, TypeError, AttributeError) as e: self.out(422, {"error": str(e)[:200]})
             except (OSError, subprocess.SubprocessError) as e: self.out(503, {"error": str(e)[:200]})
