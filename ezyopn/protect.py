@@ -9,15 +9,15 @@ log = logging.getLogger("protect")
 # elenchi pubblici, scaricati da OPNsense: (nome, indirizzi, ogni quanti giorni)
 REDPILL, SURE = "https://massan71.github.io/breach-monitor/api/iocs.json", 75
 FEEDS = {"rp": ("Red Pill, server di malware e attacchi", [REDPILL], "0.25"), "drop": ("Reti in mano a criminali (Spamhaus)", ["https://www.spamhaus.org/drop/drop.txt", "https://www.spamhaus.org/drop/dropv6.txt"], "0.5"),
-         "c2": ("Server di comando di malware (abuse.ch)", ["https://feodotracker.abuse.ch/downloads/ipblocklist.txt"], "0.25"),
          "et": ("Indirizzi ostili noti (Emerging Threats)", ["https://rules.emergingthreats.net/fwrules/emerging-Block-IPs.txt"], "0.5")}
+OLD = ("c2",)  # Feodo Tracker, fino alla 0.49: abuse.ch lo dichiara vuoto
 NAMES = {**{k: v[0] for k, v in FEEDS.items()}, "crowd": "Segnalato da CrowdSec", "mine": "Bloccato da te"}
 # Red Pill pubblica un JSON: OPNsense ne estrae solo indirizzi con fiducia alta, senza le uscite di Tor. Gli indirizzi di casa si scartano anche se ci finissero per errore
 MORE = {"rp": {"type": "urljson", "path_expression": f'.data[] | select((.type=="ip" or .type=="ip:port" or .type=="cidr") and (.confidence // 0) >= {SURE} and (.tor // false | not)) | select(.ioc | test("^(10|127|0|169[.]254|192[.]168|172[.](1[6-9]|2[0-9]|3[01]))[.]") | not) | if .type=="ip:port" then (.ioc | split(":")[0]) else .ioc end'}}
 # gruppi di regole utili in casa, senza quelli che segnalano traffico normale
 RULESETS = ["emerging-malware.rules", "emerging-mobile_malware.rules", "emerging-exploit.rules", "emerging-exploit_kit.rules", "emerging-attack_response.rules", "emerging-worm.rules",
             "emerging-coinminer.rules", "emerging-phishing.rules", "emerging-scan.rules", "botcc.rules", "compromised.rules", "threatview_CS_c2.rules",
-            "abuse.ch.feodotracker.rules", "abuse.ch.sslblacklist.rules"]
+            "abuse.ch.sslblacklist.rules"]
 CATS = {"list": "Indirizzi pericolosi", "malware": "Malware", "exploit": "Attacchi", "scan": "Scansioni", "behave": "Comportamenti", "other": "Altri avvisi"}
 # porte che un dispositivo di casa non ha motivo di cercare su molti indirizzi
 PORTS = {21: "FTP", 22: "SSH", 23: "Telnet", 135: "RPC", 139: "NetBIOS", 445: "condivisione file", 1433: "SQL Server", 2323: "Telnet", 3306: "MySQL", 3389: "desktop remoto", 5432: "PostgreSQL",
@@ -126,7 +126,7 @@ class Protect(threading.Thread):
     def blocked(self, items):
         """Collegamenti fermati dagli elenchi: (mac, destinazione, elenco, porta)."""
         for mac, dst, feed, *port in items:
-            soft = feed not in ("c2", "mine") and self.torrent(mac, port and port[0])
+            soft = feed != "mine" and self.torrent(mac, port and port[0])
             self.record("other" if soft else "list", mac, dst, "Ha cercato un indirizzo pericoloso", (self.redpill.about(dst) or NAMES[feed]) + (TORRENT if soft else ""), port=port[0] if port else 0)
 
     def torrent(self, mac, port):
@@ -242,9 +242,19 @@ class Protect(threading.Thread):
                     self.again[part] = time.time() + 1800  # riavviarlo ogni minuto farebbe solo danni
                 finally: self.busy, self.step = None, ""
 
+    def retire(self):
+        """Toglie da OPNsense gli elenchi che non usiamo piu', una volta sola."""
+        if self.store.meta("feeds_old") == list(OLD): return
+        try:
+            if self.store.meta("feeds_made"): self.svc.control.feeds_drop(OLD)
+            self.store.set_meta("feeds_old", list(OLD))
+        except OpnError as e: log.warning("elenchi vecchi: %s", e)
+
     def tick(self):
         c = self.svc.control
-        if c and c.ready: self.apply()
+        if c and c.ready:
+            self.retire()
+            self.apply()
         self.behave()
         if self.settings()["lists"] or self.settings()["ids"]:
             try:

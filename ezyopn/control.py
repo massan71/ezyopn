@@ -405,8 +405,8 @@ class Control:
                 if json.loads(r["spec"])["what"]["type"] == "list": continue
                 self._drop(f"r{r['id']}", [a[0] for a in self._names(r["id"], json.loads(r["spec"]))[0]])
             if self.store.meta("feeds_made", False):
-                from .protect import FEEDS
-                self._geo_drop([f"bad_{k}" for k in FEEDS])
+                from .protect import FEEDS, OLD
+                self._geo_drop([f"bad_{k}" for k in (*FEEDS, *OLD)])
                 self.store.set_meta("feeds_made", False)
             if self.store.meta("crowd_made", False):
                 self._geo_drop(["bad_crowd", "bad_crowdin"])
@@ -639,6 +639,12 @@ class Control:
                 except OpnError as e: log.error("elenchi non ripuliti: %s", e)
                 raise
 
+    def feeds_drop(self, keys):
+        with self.lock:
+            self._need()
+            self._geo_drop([f"bad_{k}" for k in keys])
+            self._reload()
+
     def crowd(self, on):
         """Elenco di CrowdSec: l'alias con le credenziali lo crea la persona in OPNsense, qui si crea solo un gruppo che lo richiama."""
         with self.lock:
@@ -699,7 +705,7 @@ class Control:
 
     def reason_codes(self):
         """Regola -> motivo del blocco, per le statistiche."""
-        out = {self._id(f"rule:bad_{k}"): "feeds" for k in ("rp", "drop", "c2", "et", "crowd", "mine")} | {k: "geo" for k in self.geo_codes()}
+        out = {self._id(f"rule:bad_{k}"): "feeds" for k in ("rp", "drop", "et", "crowd", "mine")} | {k: "geo" for k in self.geo_codes()}
         return out | {self._id(f"rule:r{r['id']}"): "rule" for r in self.store.rows("SELECT id FROM rules")} | {self._id("rule:" + k[2:]): "rule" for k in self.store.meta("lists_fw") or {} if k.startswith("r:l")} | {self._id("rule:block"): "hold", self._id("rule:pause"): "hold", self._id("rule:vpnstop"): "vpn", self._id("rule:vpnout"): "vpn", self._id("rule:vpndns6"): "vpn"}
 
     def feed_codes(self, feeds): return {self._id(f"rule:bad_{k}"): k for k in feeds}

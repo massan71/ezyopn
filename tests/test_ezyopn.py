@@ -919,7 +919,7 @@ class EndToEnd(unittest.TestCase):
             G = signs.Signs(s); s.by_ip["192.168.1.42"] = {"mac": self.TV, "ip": "192.168.1.42"}; hit = lambda **k: G.read([{**dict(cli="192.168.1.42", srv="93.184.216.60", port=51413, name="", keys=["blacklisted"]), **k}])
             hit(); self.assertEqual((bad(), set(cats())), ([], {"other"}))
             hit(srv="93.184.216.61", port=443); hit(srv="93.184.216.62", name="cattivo.example"); self.assertEqual(cats().count("malware"), 2); n = len(bad()); self.assertTrue(n)
-            P.blocked([(self.TV, "151.101.5.6", "c2", 51413)]); self.assertEqual(len(bad()), n + 1)  # un server di comando avvisa sempre
+            P.blocked([(self.TV, "151.101.5.6", "mine", 51413)]); self.assertEqual(len(bad()), n + 1)  # cio' che hai bloccato tu avvisa sempre
             P.blocked([(self.CAM, "151.101.5.7", "rp", 51413)]); self.assertEqual(len(bad()), n + 2)  # vale solo per quel dispositivo
             put("p2p", False); self.assertFalse(P.torrent(self.TV, 51413))
         finally:
@@ -1147,12 +1147,15 @@ class EndToEnd(unittest.TestCase):
             # elenchi: un errore non lascia residui, poi si accendono e si spengono
             base = (len(self.rules), len(self.aliases)); self.refuse = True; P.save({"lists": True})
             self.assertTrue(wait(lambda: P.errors.get("lists"))); self.assertEqual((len(self.rules), len(self.aliases)), base); self.refuse = False; P.save({"lists": True})
-            self.assertTrue(wait(lambda: len(P.view()["feeds"]) == 4 and not P.busy)); self.assertEqual(P.errors, {})
+            self.assertTrue(wait(lambda: len(P.view()["feeds"]) == 3 and not P.busy)); self.assertEqual(P.errors, {})
             a = self.by_name("_bad_drop"); self.assertEqual((a["type"], a["content"].count("https://"), a["updatefreq"], P.view()["feeds"][0]["count"]), ("urltable", 2, "0.5", 1200))
             a = self.by_name("_bad_rp"); self.assertEqual((a["type"], a["content"]), ("urljson", protect.REDPILL))
             if shutil.which("jq"): self.assertEqual(subprocess.run(["jq", "-r", a["path_expression"]], input=json.dumps(rp), capture_output=True, text=True, check=True).stdout.split(), ["151.101.5.5", "151.101.8.0/24"])
+            # Feodo Tracker, acceso prima della 0.50: se ne va una volta sola, il resto resta
+            c, k = s.control, len(self.rules); c._alias(c.tag + "_bad_c2", "urltable", ["https://x.example/a"], "vecchio"); c._rule("bad_c2", {**{x: v for x, v in self.rules[c._id("rule:bad_drop")].items() if x not in ("sequence", "description")}, "destination_net": c.tag + "_bad_c2"}, 70002, "vecchio", True); s.store.set_meta("feeds_old", None); self.assertEqual(len(self.rules), k + 1)
+            P.tick(); self.assertEqual(len(self.rules), k); self.assertIsNone(self.by_name("_bad_c2")); self.assertIsNotNone(self.by_name("_bad_drop")); k = len(self.posts); P.retire(); self.assertEqual(len(self.posts), k)
             u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            for _ in range(3): u.sendto((BSD + V4.replace("1000000103", s.control._id("rule:bad_c2"))).encode(), s.udp.getsockname())
+            for _ in range(3): u.sendto((BSD + V4.replace("1000000103", s.control._id("rule:bad_drop"))).encode(), s.udp.getsockname())
             u.close(); self.assertTrue(wait(lambda: [e["n"] for e in P.view()["events"]] == [3]))
             self.assertEqual([(x["kind"], x["mac"]) for x in s.alarms(None)], [("threat", self.CAM)])  # tre eventi, un solo allarme
             P.blocked([(self.CAM, "151.101.5.5", "rp")]); self.assertIn("Cobalt Strike, fiducia 90, segnalato da ThreatFox", [e["detail"] for e in P.view()["events"]])
@@ -1288,6 +1291,9 @@ class EndToEnd(unittest.TestCase):
             web["Dating"] = "\n".join(f"s{i}.example" for i in range(ready.MOST + 5)); s.store.set_meta("lists", {**s.store.meta("lists"), "pro_dating": {**s.store.meta("lists")["pro_dating"], "ts": 1}}); L.wake.set(); self.assertTrue(wait(lambda: row("dating")["error"])); self.assertIn("tinder.com", L.whole("pro_dating"))
             self.assertRaisesRegex(rules.RuleError, "già pronto", L.list_save, {"id": "pro_samsung", "name": "x", "url": "https://x.example/a"}); self.assertRaisesRegex(rules.RuleError, "%", L.list_save, {"name": "x", "url": "https://x.example/a%20b"})
             L.save({"on": ["pro_dating"]}); self.assertTrue(row("dating")["warn"]); L.ready_save({"key": "dating", "on": False}); self.assertEqual((row("dating")["on"], L.settings()["on"], L.whole("pro_dating")), (False, [], [])); self.assertTrue(wait(lambda: "tinder.com" not in home()["wildcards"])); L.ready_save({"key": "samsung", "on": False}); L.ready_save({"key": "remote", "on": False}); self.assertTrue(wait(lambda: not home().get("lists") and "anydesk" not in home()["wildcards"])); self.assertEqual(s.house.settings()["filters"]["all"], ["games"])
+            # Red Pill: blocca e avvisa insieme
+            web["domains.txt"] = "# Red Pill\n*.malware.example\n"; L.ready_save({"key": "redpill", "on": True}); self.assertTrue(wait(lambda: "breach-monitor" in home().get("lists", "") and "pro_redpill" in L.data)); self.assertTrue(row("redpill")["warn"])
+            L.look([(self.TV, "c2.malware.example", 1)]); self.assertIn("Red Pill: ha chiesto malware.example. Un filtro lo ha fermato", [a["message"] for a in s.alarms(None)]); L.ready_save({"key": "redpill", "on": False}); self.assertEqual(L.settings()["on"], [])
             L.list_save({"name": "roku", "domains": "a.it"}); self.assertRaisesRegex(rules.RuleError, "si chiama", L.ready_save, {"key": "roku", "on": True})
         finally:
             s.stop.set(); th.join(20)

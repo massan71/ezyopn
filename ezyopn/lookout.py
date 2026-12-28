@@ -180,7 +180,7 @@ class Lookout(threading.Thread):
             if any(x["id"] == i for x in h["lists"]): return {"ok": True}
             if name.lower() in {n.lower() for n in self.names().values()}: raise RuleError(f"C'è già un elenco che si chiama {name}: cambia prima il nome del tuo.")
             self._forget(i)
-            self.svc.house.change(lists=[*h["lists"], {"id": i, "name": name, **({"domains": what, "nets": []} if isinstance(what, list) else {"url": what})}], filters={**h["filters"], "all": [*h["filters"].get("all", []), i]})
+            self.svc.house.change(lists=[*h["lists"], {"id": i, "name": name, **({"domains": what, "nets": []} if isinstance(what, list) else {"url": what})}], filters={**h["filters"], "all": [*h["filters"].get("all", []), i]}, **({"watch": {**self.settings(), "on": [*self.settings()["on"], i]}} if k == "redpill" else {}))  # chi cerca un sito di malware va guardato, anche se e' stato fermato
         self._changed("Elenco attivato per tutta la casa: " + name)
         return {"ok": True}
 

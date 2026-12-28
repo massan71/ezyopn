@@ -9,6 +9,7 @@ LISTS = {
     "black": ("Pubblicità e siti dannosi", "StevenBlack", "Il classico file hosts: pubblicità e malware", "Steven Black", "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts", 92000),
     "pro": ("Pubblicità e siti dannosi", "HaGeZi Pro", "Più severo: a volte ferma qualcosa che serve", _H, _HZ % "pro", 241000),
     "popup": ("Pubblicità e siti dannosi", "Finestre pubblicitarie", "I pop-up che si aprono da soli", _H, _HZ % "popupads", 73000),
+    "redpill": ("Pericoli", "Red Pill", "Siti usati dai malware negli ultimi sette giorni, visti da ThreatFox. Attiva anche gli avvisi", "Red Pill", "https://massan71.github.io/breach-monitor/api/domains.txt", 2000),
     "spy": ("Pericoli", "App spia", "Le app installate di nascosto per controllare un telefono", "Echap", "https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/generated/hosts_full", 990),
     "remote": ("Pericoli", "Controllo a distanza", "AnyDesk, TeamViewer e simili, usati dai finti tecnici al telefono. Ferma anche l'assistenza vera", "EzyOpn", REMOTE, len(REMOTE)),
     "dyn": ("Pericoli", "Indirizzi dinamici", "DuckDNS, No-IP e simili, comodi per i malware. Se ne usi uno per entrare in casa, non attivarlo", _H, _HZ % "dyndns", 1900),
