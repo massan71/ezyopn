@@ -668,7 +668,7 @@ class EndToEnd(unittest.TestCase):
             s.house.change(mute=["zitto"]); self.assertTrue(E.work(job("quattro.example", "zitto"))); self.assertEqual(len(al()), n); self.assertTrue(E.work(job("quattro.example"))); self.assertEqual(len(al()), n + 1); self.assertTrue(any("quattro.example, 5 motori su 90" in x["message"] and x["mac"] == self.CAM for x in al()))
             s.store.set_meta("vt_day", {"day": time.strftime("%Y-%m-%d", time.gmtime()), "n": 300}); E.calls.clear(); self.assertFalse(E.work(job("cinque.example"))); s.store.set_meta("vt_day", None)
             answer["sei.example"] = says(9); s.by_ip["192.168.1.77"] = {"mac": "aa:00:00:00:00:77", "ip": "192.168.1.77"}; signs.Signs(s).read([dict(cli="192.168.1.77", srv="93.184.216.60", port=443, name="sei.example", keys=["ndpi_possible_exploit"])]); self.assertTrue(wait(lambda: any("sei.example" in x["message"] for x in al())))
-            self.assertEqual({k for _, k in asked}, {K}); s.house.change(protect={**s.protect.settings(), "vt": False}); n = len(asked); E.later({"site": "sette.example"}); time.sleep(.1); self.assertEqual(len(asked), n); self.assertEqual(next(x for x in s.health.view()["parts"] if x["key"] == "virustotal")["state"], "ok")
+            self.assertTrue(wait(lambda: not E.waiting)); self.assertEqual({k for _, k in asked}, {K}); s.house.change(protect={**s.protect.settings(), "vt": False}); n = len(asked); E.later({"site": "sette.example"}); time.sleep(.1); self.assertEqual(len(asked), n); self.assertEqual(next(x for x in s.health.view()["parts"] if x["key"] == "virustotal")["state"], "ok")
         finally:
             s.stop.set(); th.join(20); srv.shutdown()
 
@@ -1773,7 +1773,7 @@ class EndToEnd(unittest.TestCase):
                 json.loads(go("POST", "/api/console/open", {"password": "password-di-prova"}, **k).read()); n = s.console.now; now = time.monotonic()
                 self.assertEqual([bool(n.late(now + t)) for t in (5, 40)], [False, True]); n.heard = now + 700; self.assertIn("dieci minuti", n.late(now + 700)); n.typed = n.heard = now + 15000; self.assertIn("quattro ore", n.late(now + 15000))
                 n.heard = n.typed = now - 1000; self.assertTrue(wait(lambda: s.console.now is None and n.p.poll() is not None))
-                a = json.dumps(s.store.rows("SELECT * FROM audit"), ensure_ascii=False); self.assertIn("Console di OPNsense aperta", a); self.assertIn("dieci minuti", a); self.assertNotIn("ciao", a)
+                self.assertTrue(wait(lambda: s.store.one("SELECT 1 FROM audit WHERE message LIKE '%dieci minuti%'"))); a = json.dumps(s.store.rows("SELECT * FROM audit"), ensure_ascii=False); self.assertIn("Console di OPNsense aperta", a); self.assertIn("dieci minuti", a); self.assertNotIn("ciao", a)
             finally: s.stop.set(); th.join(20)
 
     def test_speed(self):
