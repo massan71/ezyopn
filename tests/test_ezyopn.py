@@ -65,6 +65,16 @@ class Unit(unittest.TestCase):
     def packet(mac, *opts, op=1):
         return bytes([op, 1, 6, 0]) + bytes(24) + bytes.fromhex(mac.replace(":", "")) + bytes(10 + 192) + b"\x63\x82\x53\x63" + b"".join(bytes([k, len(v)]) + v for k, v in opts) + b"\xff"
 
+    def test_plain(self):
+        for x, y in (("ntfy: [Errno 111] Connection refused", "ntfy: collegamento rifiutato"), ("x (timed out)", "x (non ha risposto in tempo)"), ("[Errno -2] Name or service not known", "nome non trovato nel DNS"), ("[Errno 5] boh", "boh"), ("tutto bene", "tutto bene")): self.assertEqual(inventory.plain(x), y)
+
+    def test_menu(self):
+        # ogni voce del menu e ogni collegamento portano a una pagina che esiste
+        web = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ezyopn", "web"); read = lambda f: open(os.path.join(web, f), encoding="utf-8").read()
+        import re
+        js = read("app.js") + read("more.js"); there = set(re.findall(r"^  (?:async )?(\w+)\(.*\) \{", js, re.M)) | set(re.findall(r'^  (\w+): \["', js, re.M)); nav = set(re.findall(r'href="#(\w+)"', read("index.html")))
+        self.assertEqual(nav - there, set()); self.assertEqual({x for x in re.findall(r'"#(\w+)[/"]', js) if not re.fullmatch("[0-9A-F]{6}", x)} - there - {"fxsay"}, set()); self.assertGreater(len(nav), 25)
+
     def test_order(self):
         self.assertEqual(sorted(["192.168.1.103", "", "192.168.1.17", "10.0.0.9", None, "192.168.1.2"], key=inventory.order), ["10.0.0.9", "192.168.1.2", "192.168.1.17", "192.168.1.103", "", None])
 

@@ -5,6 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 from .ettore import AiError
+from .inventory import plain
 from .opnsense import OpnError
 from .rules import RuleError
 
@@ -129,8 +130,8 @@ def make(bind, port, token, login, reads, writes, access=None, tls=None, guarded
 
         def reply(self, fn, arg):
             try: r = fn(arg)
-            except (RuleError, AiError) as e: return self.out(422, {"error": str(e)})
-            except OpnError as e: return self.out(502, {"error": f"OPNsense: {e}"})
+            except (RuleError, AiError) as e: return self.out(422, {"error": plain(e)})
+            except OpnError as e: return self.out(502, {"error": plain(f"OPNsense: {e}")})
             except (KeyError, ValueError, TypeError): return self.out(400, {"error": "richiesta non valida"})
             except Exception:
                 log.exception("errore su %s", urlsplit(self.path).path)

@@ -1,6 +1,7 @@
 """Avvisi sul telefono con ntfy, e a un webhook (Home Assistant, n8n). Un avviso non inviato resta in coda."""
 import collections, http.client, json, logging, re, ssl, threading, time
 from urllib.parse import urlsplit
+from .inventory import plain
 
 log = logging.getLogger("notify")
 QUIET = {"new_device": "Nuovo dispositivo in rete", "blocks": "Attività insolita", "upload": "Attività insolita", "line": "Linea Internet", "firewall": "Firewall", "brief": "Riepilogo pronto", "proposal": "Una proposta da approvare", "threat": "Avviso di protezione", "strange": "Attività insolita", "offline": "Un dispositivo è cambiato di stato", "plan": "Limite dati", "port": "Novità nel firewall", "site": "C'è un avviso sui siti", "vpn": "Novità nella VPN", "health": "Una funzione si è fermata", "phone": "Linea telefonica", "wifi": "Rete di casa"}
@@ -76,4 +77,4 @@ class Notifier:
         for n, s in self.sinks.items():
             if only in (None, n): s.push({"kind": kind, "title": title, "text": text, "page": page, "ts": time.time()})
 
-    def view(self): return {n: {"error": s.error, "sent": s.sent, "queued": len(s.queue)} for n, s in self.sinks.items()}
+    def view(self): return {n: {"error": s.error and plain(s.error), "sent": s.sent, "queued": len(s.queue)} for n, s in self.sinks.items()}

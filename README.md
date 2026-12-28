@@ -195,7 +195,7 @@ OPNsense non ha permessi di sola lettura per queste pagine: ognuno dà anche la 
 
 **Siti visitati.** Il registro legge le statistiche di Unbound: si accendono in OPNsense, Reporting, Unbound DNS. È spento all'inizio, dura tre giorni (o uno, o sette) e si cancella quando lo spegni. Non va a Ettore, a Claude o al SIEM; i siti che scegli di bloccare o consentire compaiono invece nella cronologia delle modifiche. OPNsense conserva per conto suo le richieste per sette giorni. Mostra i nomi chiesti al DNS, non le pagine lette. Avvisa chi vive in casa prima di accenderlo.
 
-**Scansione della rete.** Dalla pagina Sicurezza. Prova oltre mille porte TCP su ogni dispositivo collegato, a ritmo lento, e riconosce il servizio che risponde; segnala quelli pericolosi, come Telnet, o un database che risponde senza password. La prima volta fa da riferimento, poi avvisa delle porte nuove. Con Nuclei attivo cerca anche falle note e password di fabbrica, solo dove c'è qualcosa di aperto. Parte quando la chiedi o, se vuoi, una notte alla settimana. Non usa Nmap: la sua licenza non è compatibile con quella di EzyOpn. OPNsense, EzyOpn, le porte delle stampanti e i dispositivi che escludi restano fuori.
+**Scansione della rete.** Dalla sezione Sicurezza. Prova oltre mille porte TCP su ogni dispositivo collegato, a ritmo lento, e riconosce il servizio che risponde; segnala quelli pericolosi, come Telnet, o un database che risponde senza password. La prima volta fa da riferimento, poi avvisa delle porte nuove. Con Nuclei attivo cerca anche falle note e password di fabbrica, solo dove c'è qualcosa di aperto. Parte quando la chiedi o, se vuoi, una notte alla settimana. Non usa Nmap: la sua licenza non è compatibile con quella di EzyOpn. OPNsense, EzyOpn, le porte delle stampanti e i dispositivi che escludi restano fuori.
 
 **Porte verso Internet.** In Sicurezza: apre una porta verso un dispositivo per un'ora, qualche ora, una settimana o senza scadenza, anche solo per un indirizzo. Alla scadenza la chiude, insieme ai collegamenti in corso di quel dispositivo; se EzyOpn è spento in quel momento, resta aperta finché non riparte. Serve il permesso `Firewall: NAT: Destination NAT`. Quelle fatte a mano si vedono e non si toccano. Solo IPv4.
 
@@ -248,7 +248,7 @@ Per ripristinare: `pct push 105 copia.bak /root/copia.bak` e poi `pct exec 105 -
 
 **Tailscale.** Installa in OPNsense il plugin della comunità `os-tailscale` e dai all'utente `ezyopn` il permesso `Tailscale`. Poi apri VPN nell'app: accendi, accedi al tuo account con il link e approva le reti su login.tailscale.com. Nessuna chiave passa da EzyOpn. Chi entra si presenta alla rete come OPNsense, quindi le regole per dispositivo di EzyOpn non lo riconoscono: gli accessi si limitano da Tailscale. Quando lo spegni, EzyOpn toglie le reti che ha aggiunto e riporta com'erano le impostazioni che ha cambiato.
 
-**Console di OPNsense.** In Avanzate, un terminale SSH su OPNsense dentro l'app. È spenta all'inizio e si attiva solo dalla shell di Proxmox:
+**Console di OPNsense.** In Altro, Console: un terminale SSH su OPNsense dentro l'app. È spenta all'inizio e si attiva solo dalla shell di Proxmox:
 
 ```bash
 pct exec 105 -- /usr/local/sbin/ezyopn --enable-console
@@ -436,7 +436,7 @@ git clone https://github.com/massan71/ezyopn && cd ezyopn && ./install.sh && ezy
 
 Il nome che scegli tu nell'app vince sempre. Gli altri arrivano da come i dispositivi si presentano quando chiedono un indirizzo (EzyOpn ascolta gli annunci DHCP della sua rete e non risponde mai) e dal DNS di OPNsense. I nomi di fabbrica che non dicono niente, come `wlan0` o `ESP_1A2B3C`, si scartano. Un nome lo decide il dispositivo: non prova chi è.
 
-Per avere subito anche quelli che OPNsense conosce già, accendi «Elenco DHCP di OPNsense» in Impostazioni e aggiungi all'utente `Services: DHCP: Kea(v4)` oppure `Services: Dnsmasq DNS/DHCP: Settings`. OPNsense non ha un permesso separato per leggere i lease: quella chiave potrebbe anche riavviare il servizio DHCP.
+Per avere subito anche quelli che OPNsense conosce già, accendi «Elenco DHCP di OPNsense» in Impostazioni, Nomi e riconoscimento, e aggiungi all'utente `Services: DHCP: Kea(v4)` oppure `Services: Dnsmasq DNS/DHCP: Settings`. OPNsense non ha un permesso separato per leggere i lease: quella chiave potrebbe anche riavviare il servizio DHCP.
 
 ## SIEM
 

@@ -1,7 +1,7 @@
 "use strict";
 // Nomi e testi arrivano dalla rete: si inseriscono sempre come testo, mai come HTML.
 const view = document.getElementById("view"), nav = document.getElementById("nav");
-let filter = "Tutti", run = 0;
+let filter = "Tutti", find = "", run = 0;
 
 function el(tag, props = {}, ...kids) {
   const n = document.createElement(tag);
@@ -58,6 +58,8 @@ function act(label, cls, fn, where) {
     try { await fn(); } catch (x) { b.disabled = false; b.textContent = t; fail(x, where); }
   } }, label);
 }
+// OPNsense scrive «3 days, 04:12:10».
+const since = t => { const m = /^(?:(\d+) days?,\s*)?(\d+):(\d+)/.exec(t || ""); return !m ? t || "n.d." : m[1] ? (m[1] === "1" ? "1 giorno" : m[1] + " giorni") + ", " + +m[2] + " h" : +m[2] ? +m[2] + " h " + +m[3] + " min" : +m[3] + " min"; };
 const hold = (mac, mode, minutes) => api("/api/hold", { mac, mode, minutes });
 const off = cmd => el("div", { class: "card" }, el("div", {}, "Non è ancora attivo. Nella shell di Proxmox, con l'ID del container al posto di ID:"), el("code", {}, `pct exec ID -- /usr/local/sbin/ezyopn ${cmd}`));
 
@@ -89,6 +91,10 @@ const fact = (icon, a, b, x, more) => el("div", { class: "row" }, ico(icon, "off
 // Riquadro di stato: icona, nome, parola che dice com'è, e i dettagli.
 const lamp = (href, icon, cls, title, state, lines) => el("a", { class: "lamp " + cls, href }, el("div", { class: "row1" }, ico(icon, cls), el("i", { class: "led" })), el("div", { class: "mute" }, title), el("b", {}, state), ...lines.filter(Boolean).map(x => el("small", {}, x)));
 
+const deviceRow = d => el("a", { class: "row", href: "#device/" + encodeURIComponent(d.mac) },
+  el("div", {}, el("b", {}, name(d)), el("small", {}, [d.guess, d.interface, name(d) !== d.ip && d.ip, d.safe && "intoccabile"].filter(Boolean).join(", "))),
+  el("div", { class: "num" }, d.quarantine ? "Quarantena" : d.hold === "pause" ? "In pausa" : d.hold === "slow" ? "Rallentato" : d.hold ? "Bloccato" : d.online ? "Collegato" : "Assente", el("small", {}, d.blocked ? num(d.blocked) + " bloccati" : "")));
+
 const pages = {
   async home() {
     const [h] = await Promise.all([api("/api/home"), getCaps()]), f = h.status.firewall, s = h.status.siem, t = h.traffic, tot = h.hours.reduce((a, x) => a + x.n, 0);
@@ -117,18 +123,20 @@ const pages = {
         el("a", { class: "tile" + (h.alarms ? " warm" : ""), href: "#alarms" }, ico("alarms", h.alarms ? "bad" : ""), el("strong", {}, num(h.alarms)), "da vedere")),
       el("div", { class: "card list" },
         fact("send", s.plugin ? "Registro degli eventi" : "SIEM", !s.enabled ? "Facoltativo" : s.queued || s.dropped ? `${num(s.queued)} in coda, ${num(s.dropped)} persi` : `${num(s.sent)} eventi inviati dall'avvio`, siem),
-        fact("memory", "Memoria del firewall", f.loadavg ? "Carico " + f.loadavg : "", f.mem_usage == null ? "n.d." : num(f.mem_usage) + "%", f.mem_usage == null ? null : el("progress", { max: 100, value: f.mem_usage, "aria-hidden": "true" })),
-        fact("clock", "Acceso da", "", f.uptime || "n.d."))];
+        fact("memory", "Memoria del firewall", f.loadavg ? "Carico " + f.loadavg.split(/,\s*/).map(x => Number(x).toLocaleString("it-IT", { minimumFractionDigits: 2 })).join(" · ") : "", f.mem_usage == null ? "n.d." : num(f.mem_usage) + "%", f.mem_usage == null ? null : el("progress", { max: 100, value: f.mem_usage, "aria-hidden": "true" })),
+        fact("clock", "Acceso da", "", since(f.uptime)))];
   },
   async devices() {
     const all = await api("/api/devices"), groups = ["Tutti", "Collegati", ...new Set(all.map(d => d.interface).filter(Boolean))];
     if (!groups.includes(filter)) filter = "Tutti";
     const list = all.filter(d => filter === "Tutti" || (filter === "Collegati" ? d.online : d.interface === filter));
-    return [el("h1", {}, "Dispositivi"),
+    const rows = new Map(), sift = () => { const w = find.toLowerCase().split(/\s+/).filter(Boolean); let n = 0; for (const [d, r] of rows) { const t = [name(d), d.name, d.vendor, d.guess, d.interface, d.ip, d.mac].join(" ").toLowerCase(); r.hidden = !w.every(x => t.includes(x)); n += !r.hidden; } none.hidden = n > 0; }, none = el("div", { class: "mute", hidden: true }, "Nessun dispositivo con questo testo.");
+    const seek = el("input", { type: "search", class: "find", value: find, placeholder: "Cerca per nome, marca o indirizzo", "aria-label": "Cerca un dispositivo", autocomplete: "off", oninput: e => { find = e.target.value; sift(); } });
+    for (const d of list) rows.set(d, deviceRow(d));
+    sift();
+    return [el("h1", {}, "Dispositivi"), all.length > 8 ? seek : null,
       el("div", { class: "chips" }, ...groups.map(g => el("button", { "aria-pressed": String(g === filter), onclick: () => { filter = g; show(); } }, g))),
-      list.length ? el("div", { class: "card list" }, ...list.map(d => el("a", { class: "row", href: "#device/" + encodeURIComponent(d.mac) },
-        el("div", {}, el("b", {}, name(d)), el("small", {}, [d.guess, d.interface, d.ip, d.safe && "intoccabile"].filter(Boolean).join(", "))),
-        el("div", { class: "num" }, d.quarantine ? "Quarantena" : d.hold === "pause" ? "In pausa" : d.hold === "slow" ? "Rallentato" : d.hold ? "Bloccato" : d.online ? "Collegato" : "Assente", el("small", {}, d.blocked ? num(d.blocked) + " bloccati" : "")))))
+      list.length ? el("div", { class: "card list" }, ...rows.values(), none)
         : el("div", { class: "card" }, "Nessun dispositivo qui.")];
   },
   async device(mac) {
@@ -336,7 +344,23 @@ function fail(x, where) {
   view.prepend(el("div", { class: "warn net", role: "alert" }, x.message));
 }
 // Pagine senza una voce propria nel menu, e la voce sotto cui stanno.
-const UNDER = { inquiry: "alarms", device: "devices", scan: "devices", census: "security", doors: "security", dns: "filters", ready: "filters", opnsense: "settings", rule: "rules", habits: "alarms", watch: "alarms", list: "alarms", group: "people", mode: "modes", proposals: "claude", update: "settings", backup: "settings", address: "settings" };
+const UNDER = { inquiry: "alarms", device: "devices", scan: "devices", dns: "filters", ready: "filters", opnsense: "settings", rule: "rules", habits: "alarms", watch: "alarms", list: "alarms", group: "people", mode: "modes", proposals: "claude", update: "settings", backup: "settings", address: "settings", notify: "settings", names: "settings" };
+// Le sezioni del menu: ognuna raccoglie le sue pagine. Sul telefono si apre l'elenco, sul computer sono già tutte in vista.
+const SECTIONS = {
+  control: ["Controllo", { people: ["Persone e gruppi", "Orari, tempo al giorno, pausa"], filters: ["Filtri", "Pubblicità, siti pericolosi, categorie"], rules: ["Regole", "Blocchi su misura e ultime modifiche"], countries: ["Paesi", "Ferma il traffico con interi paesi"], modes: ["Modalità", "Notte, ospiti, vacanza"] }],
+  activity: ["Attività", { traffic: ["Traffico", "Chi usa la linea, adesso e nelle ultime ore"], apps: ["App usate", "Netflix, YouTube e le altre, per persona"], sites: ["Siti visitati", "Chi ha chiesto cosa, e cosa è stato fermato"], stats: ["Statistiche", "Numeri del DNS e del firewall"], logs: ["Registro", "Cerca tra blocchi, allarmi e modifiche"] }],
+  network: ["Rete", { line: ["Linea Internet", "Velocità, ritardo, interruzioni"], omada: ["Wi-Fi e switch", "Qualità, canali, access point"], phone: ["Telefono", "Stato della linea telefonica"], vpn: ["VPN", "Entrare da fuori, o uscire da un altro paese"] }],
+  safety: ["Sicurezza", { protection: ["Protezione", "Malware, attacchi, indirizzi pericolosi"], security: ["Controlli", "Cosa conviene sistemare"], census: ["Scansione della rete", "Porte e servizi di tutti i dispositivi"], doors: ["Porte verso Internet", "Aprine una per il tempo che serve"] }],
+  more: ["Altro", { status: ["Stato", "Cosa funziona e cosa no"], settings: ["Impostazioni", "Notifiche, nomi, copie, aggiornamenti"], claude: ["Claude", "Collegamento, permessi, indagini"], advanced: ["Console", "Terminale su OPNsense"] }],
+};
+const sectionOf = p => Object.keys(SECTIONS).find(k => (UNDER[p] || p) in SECTIONS[k][1]);
+const EXTRA = ["apps", "logs", "line", "phone", "omada"];
+for (const [k, [title, list]] of Object.entries(SECTIONS)) pages[k] = async () => {
+  await getCaps();
+  const row = ([p, [n, about]], there) => el("a", { class: "row", href: "#" + p }, ico(p, there ? "" : "off"), el("div", {}, el("b", {}, n), el("small", {}, about)), "›"), all = Object.entries(list), miss = all.filter(([p]) => EXTRA.includes(p) && !caps[p]);
+  return [el("h1", {}, title), el("div", { class: "card list hub" }, ...all.filter(x => !miss.includes(x)).map(x => row(x, true))),
+    ...(miss.length ? [el("h2", {}, "Da aggiungere, se vuoi"), el("div", { class: "card list hub" }, ...miss.map(x => row(x, false)))] : [])];
+};
 async function show(jump) {
   const mine = ++run, [page, arg] = (location.hash.slice(1) || "home").split("/"), draw = pages[page] || pages.home;
   try {
@@ -347,9 +371,10 @@ async function show(jump) {
     nav.hidden = false;
     if (!caps) await getCaps().catch(() => {});
     if (mine !== run) return;
-    for (const k of ["apps", "logs", "line", "phone", "omada"]) nav.querySelector(`[href="#${k}"]`).hidden = !caps?.[k];
-    for (const a of nav.querySelectorAll("a")) a.hash === "#" + (UNDER[page] || page) ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
-    if (jump || first) nav.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
+    for (const k of EXTRA) nav.querySelector(`[href="#${k}"]`).hidden = !caps?.[k];
+    const here = "#" + (UNDER[page] || page), sec = "#" + sectionOf(page);
+    for (const a of nav.querySelectorAll("a")) a.hash === here ? a.setAttribute("aria-current", "page") : a.hash === sec ? a.setAttribute("aria-current", "true") : a.removeAttribute("aria-current");
+    if (jump || first) [...nav.querySelectorAll("[aria-current]")].filter(a => a.offsetParent).at(-1)?.scrollIntoView({ block: "nearest" });
     if (jump) scrollTo(0, 0);
   } catch (x) { if (mine === run) fail(x); }
 }

@@ -5,6 +5,8 @@ const mins = n => n >= 60 ? `${Math.floor(n / 60)} h${n % 60 ? " " + n % 60 + " 
 const shaperError = e => /403/.test(e) ? "Manca un permesso: in OPNsense aggiungi all'utente ezyopn «Firewall: Shaper»." : e;
 const groupState = g => g.paused ? (g.slowed ? "Linea lenta, " : "In pausa, ") + g.paused + (g.until ? ", fino a " + when(g.until) : "") : g.extra_until ? "Tempo in più fino a " + when(g.extra_until) : g.daily ? `Oggi ${mins(g.used)} su ${mins(g.daily)}` : `Oggi ${mins(g.used)}`;
 const back = (t, href) => el("a", { class: "back", href }, t);
+// Torna alla sezione di cui la pagina fa parte.
+const up = () => { const k = sectionOf((location.hash.slice(1) || "home").split("/")[0]); return k ? back(SECTIONS[k][0], "#" + k) : back("Home", "#home"); };
 const saying = () => el("div", { class: "mute", role: "alert" });
 let form = null; // ciò che si sta modificando: resta anche quando la pagina si ridisegna
 
@@ -18,7 +20,7 @@ function clock(o, key) {
 function picks(items, list, set) {
   return el("div", { class: "card list" }, ...items.map(([v, t, s]) => el("label", { class: "pick" }, el("input", { type: "checkbox", checked: list.includes(v), onchange: e => { list = e.target.checked ? [...list, v] : list.filter(x => x !== v); set(list); } }), el("span", {}, t, s ? el("small", {}, s) : null))));
 }
-const devicePicks = async (list, set) => picks((await api("/api/devices")).map(d => [d.mac, name(d), [d.interface, d.ip].filter(Boolean).join(", ")]), list, set);
+const devicePicks = async (list, set) => picks((await api("/api/devices")).map(d => [d.mac, name(d), [d.interface, name(d) !== d.ip && d.ip].filter(Boolean).join(", ")]), list, set);
 const closedNote = r => { if (r.closed === false) fail(new Error("Fatto, ma i collegamenti già aperti possono durare ancora qualche minuto.")); };
 
 function bars(hours, key, show, label) {
@@ -138,7 +140,7 @@ function radios(items, cur, set, label) {
 }
 // Filtra l'elenco senza ridisegnare la pagina, così non si perde il cursore.
 const finder = (id, label, list) => [el("label", { for: id }, label), el("input", { id, type: "search", autocomplete: "off", oninput: e => { const q = e.target.value.trim().toLowerCase(); for (const r of list.children) r.hidden = !r.dataset.t.includes(q); } }), list];
-const vpnDevices = (all, v, f, key) => picks(all.filter(d => !v.outside.includes(d.mac) && (key === "free" || !f.free.includes(d.mac))).map(d => [d.mac, name(d), [d.interface, d.ip].filter(Boolean).join(", ")]), f[key], x => f[key] = x);
+const vpnDevices = (all, v, f, key) => picks(all.filter(d => !v.outside.includes(d.mac) && (key === "free" || !f.free.includes(d.mac))).map(d => [d.mac, name(d), [d.interface, name(d) !== d.ip && d.ip].filter(Boolean).join(", ")]), f[key], x => f[key] = x);
 const whoText = v => v.all ? (v.free.length ? "Tutti tranne " + v.free.length : "Tutta la casa") : v.macs.length === 1 ? "1 dispositivo" : v.macs.length + " dispositivi";
 
 async function whoCards(v, f) {
@@ -476,10 +478,17 @@ function dnsPage(top, list, pc) {
     el("div", { class: "mute" }, "I numeri vengono da Unbound e si aggiornano al massimo ogni due minuti. Un sito può generare più richieste.")];
 }
 
+// Le categorie dei filtri, nello stesso ordine in Filtri e in Siti da controllare.
+const KINDS = [["Pubblicità e pericoli", ["ads", "threats", "new"]], ["Famiglia", ["adult", "gambling", "piracy", "social", "games", "video"]], ["Per aggirare i filtri", ["bypass", "relay", "tor"]]];
+const byKind = (list, draw) => [...KINDS.map(([t, keys]) => [t, keys.map(k => list.find(x => x.key === k)).filter(Boolean)]), ["Elenchi tuoi", list.filter(x => !KINDS.some(([, k]) => k.includes(x.key)))]]
+  .flatMap(([t, x]) => x.length ? [el("h2", {}, t), el("div", { class: "card list" }, ...x.map(draw))] : []);
+const swich = (on, label, fn) => el("button", { type: "button", role: "switch", class: "switch", "aria-checked": String(on), "aria-label": label, onclick: fn });
+const door = (href, title, about, extra) => el("a", { class: "row", href }, el("div", {}, el("b", {}, title), el("small", {}, about)), el("div", { class: "num" }, extra || "›"));
+
 Object.assign(pages, {
   async sites(mac) {
     await getCaps();
-    if (!caps.control) return [back("Home", "#home"), el("h1", {}, "Siti visitati"), off("--enable-control")];
+    if (!caps.control) return [up(), el("h1", {}, "Siti visitati"), off("--enable-control")];
     if (mac && mac !== look.arg) look = { arg: mac, mac, only: "", find: "" }; else if (!mac && look.arg) look = { mac: null, only: "", find: "" };
     const q = Object.entries(look).filter(([k, v]) => k !== "arg" && v).map(([k, v]) => k + "=" + encodeURIComponent(v)).join("&"), s = await api("/api/sites" + (q ? "?" + q : "")), say = saying();
     const top = [back(mac ? "Dispositivo" : "Home", mac ? "#device/" + encodeURIComponent(mac) : "#home"), el("h1", {}, "Siti visitati")];
@@ -499,7 +508,7 @@ Object.assign(pages, {
       s.busy ? el("div", { class: "card mute", role: "status" }, "OPNsense sta applicando le scelte: servono un paio di minuti.") : null,
       s.devices.length > 1 ? el("details", { class: "card" }, el("summary", {}, el("b", {}, look.mac ? who.get(look.mac === "-" ? "" : look.mac) || "Un dispositivo" : "Tutti i dispositivi")), opts([[null, "Tutti"], ...s.devices.map(d => [d.mac || "-", who.get(d.mac)])], look.mac, v => { look.mac = v; if (mac) location.hash = "sites"; })) : null,
       el("div", { class: "card" }, opts([["", "Tutti i siti"], ["blocked", "Solo bloccati"]], look.only, v => look.only = v), find),
-      s.sites.length ? el("div", { class: "card list" }, ...s.sites.map(g => { const all = g.blocked === g.n; return el("details", { class: "row site" }, el("summary", {}, el("b", {}, g.site), el("small", {}, [when(g.ts), look.mac ? "" : g.macs.length > 2 ? g.macs.length + " dispositivi" : g.macs.map(m => who.get(m)).join(", "), g.blocked ? (all ? "bloccato" : `${times(g.blocked)} su ${num(g.n)} bloccato`) : times(g.n)].filter(Boolean).join(", "))),
+      s.sites.length ? el("div", { class: "card list" }, ...s.sites.map(g => { const all = g.blocked === g.n; return el("details", { class: "row site" }, el("summary", {}, el("b", {}, g.site), el("small", {}, [when(g.ts), look.mac ? "" : g.macs.length > 2 ? g.macs.length + " dispositivi" : g.macs.map(m => who.get(m)).join(", "), g.blocked ? (all ? "bloccato" : `bloccato ${times(g.blocked)} su ${num(g.n)}`) : times(g.n)].filter(Boolean).join(", "))),
         el("div", {}, g.shared ? el("div", { class: "mute" }, "Ospita contenuti di molti siti diversi: scegli i singoli nomi.") : !all && !mark(g.site) && g.hosts.some(h => h.host !== g.site) ? act(`Blocca tutto ${g.site}`, "stop", block(g.site), say) : null, g.shared ? null : keepIn(g.site),
           ...g.hosts.map(h => el("div", { class: "row" }, el("div", {}, el("b", {}, h.host), el("small", {}, times(h.n) + (h.blocked ? (h.why ? `, elenco: ${h.why}` : ", bloccato") : ""))), button(h.host, h.blocked, h.why, h.ours))))); }))
         : el("div", { class: "card" }, look.find || look.only || look.mac ? "Nessun sito con questi criteri." : "Ancora nessun sito. I primi arrivano entro un paio di minuti."),
@@ -513,7 +522,7 @@ Object.assign(pages, {
   },
   async apps(who) {
     await getCaps();
-    const home = [back("Home", "#home"), el("h1", {}, "App usate")];
+    const home = [up(), el("h1", {}, "App usate")];
     if (!caps.apps) return [...home, el("div", { class: "card" }, el("b", {}, "Plugin facoltativo, non installato"), el("div", {}, "Riconosce le app con ntopng: quanto YouTube, quanti giochi, e chi usa una VPN o Tor. Tutto il resto di EzyOpn funziona anche senza."),
       el("div", { class: "mute" }, "Aggiunge un container di servizio su Proxmox, con 2 GB di memoria. Poi si accende, si spegne e si aggiorna da qui. OPNsense non viene toccato."), el("div", {}, "Nella shell di Proxmox:"), el("pre", {}, 'bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins/ntopng.sh)"'))];
     const week = span === "week", a = await api("/api/apps?" + (who ? "who=" + encodeURIComponent(who) + "&" : "") + (week ? "range=week" : "")), say = saying();
@@ -527,7 +536,7 @@ Object.assign(pages, {
       act("Accendi", "main", async () => { await api("/api/apps", { on: true }); await show(); }, say), say), card];
     const time = s => s < 60 ? "" : mins(Math.round(s / 60)), pe = a.people.find(p => p.who === who), dv = a.devices.find(d => d.who === who), five = a.apps.filter(x => x.app !== "Altro traffico").slice(0, 5), rest = a.apps.filter(x => !five.includes(x));
     const series = five.map((x, i) => ({ name: x.app, cls: "c" + (i + 1), values: x.values })).concat(rest.length ? [{ name: "Altro", cls: "cx", values: a.times.map((_, i) => rest.reduce((n, x) => n + x.values[i], 0)) }] : []);
-    const day = t => new Date(t * 1000).toLocaleDateString("it-IT", { weekday: "short", hour: "2-digit" }), max = Math.max(1, ...a.apps.map(x => x.down + x.up));
+    const day = t => new Date(t * 1000).toLocaleDateString("it-IT", { weekday: "short", hour: "2-digit", minute: "2-digit" }), max = Math.max(1, ...a.apps.map(x => x.down + x.up));
     const users = (title, list, label) => list.length ? [el("h2", {}, title), el("div", { class: "card list" }, ...list.map(x => el("a", { class: "row", href: "#apps/" + encodeURIComponent(x.who) }, el("div", {}, el("b", {}, label(x)), el("small", {}, x.top.map(t => [t.app, time(t.secs)].filter(Boolean).join(" ")).join(", ") || "Ancora niente")), el("div", { class: "num" }, "›"))))] : [];
     return [who ? back("App usate", "#apps") : home[0], el("h1", {}, who ? (pe ? pe.name : dv ? distinct(dv) : "Dispositivo") : "App usate"), say,
       a.error ? el("div", { class: "warn" }, a.error[0].toUpperCase() + a.error.slice(1) + ". Il resto di EzyOpn continua a funzionare.") : busy || !i?.on ? el("div", { class: "card mute", role: "status" }, (busy || "Il plugin si sta avviando") + "…") : null,
@@ -611,7 +620,7 @@ Object.assign(pages, {
   },
   async census() {
     await getCaps();
-    const c = await api("/api/census"), r = c.running, say = saying(), last = c.runs.at(-1), top = [back("Sicurezza", "#security"), el("h1", {}, "Scansione della rete")];
+    const c = await api("/api/census"), r = c.running, say = saying(), last = c.runs.at(-1), top = [up(), el("h1", {}, "Scansione della rete")];
     if (r) setTimeout(() => location.hash === "#census" && !document.querySelector("dialog, details[open]") && show(), 3000);
     const names = new Map((r || c.free.length ? await api("/api/devices") : []).map(d => [d.mac, name(d)])), many = (n, a, b) => num(n) + " " + (n === 1 ? a : b);
     const go = (deep, logins) => async () => {
@@ -636,12 +645,12 @@ Object.assign(pages, {
   },
   async stats(tab) {
     const fw = tab === "firewall", say = saying(), bar = (n, max) => el("progress", { max, value: n, "aria-hidden": "true" }), pc = (a, b) => b ? dec(100 * a / b) + "%" : "0%";
-    const top = [back("Home", "#home"), el("h1", {}, "Statistiche"), el("div", { class: "opts" }, ...[["dns", "DNS"], ["firewall", "Firewall"]].map(([k, t]) => el("button", { type: "button", "aria-pressed": String((k === "firewall") === fw), onclick: () => location.hash = "stats/" + k }, t))), say];
+    const top = [up(), el("h1", {}, "Statistiche"), el("div", { class: "opts" }, ...[["dns", "DNS"], ["firewall", "Firewall"]].map(([k, t]) => el("button", { type: "button", "aria-pressed": String((k === "firewall") === fw), onclick: () => location.hash = "stats/" + k }, t))), say];
     const list = (title, rows, none) => [el("h2", {}, title), rows.length ? el("div", { class: "card list" }, ...rows.map(([a, b, n, href]) => el(href ? "a" : "div", { class: "row", href }, el("div", { class: "grow" }, el("b", {}, a), b ? el("small", {}, b) : null, bar(n, Math.max(...rows.map(r => r[2])))), el("div", { class: "num" }, num(n))))) : el("div", { class: "card" }, none)];
     if (fw) {
       const week = span === "week", b = await api("/api/stats/blocks?side=" + side + (week ? "&range=week" : "")), net = side === "net", tot = net ? b.net : b.home, five = b.devices.filter(d => d.values), slot = slots(five.map(d => d.mac));
       const series = net ? five.map(d => ({ name: "Da fuori", cls: "c1", values: d.values })) : five.map(d => ({ name: distinct(d), cls: "c" + slot.get(d.mac), values: d.values })).concat(b.rest.some(Boolean) ? [{ name: "Altri", cls: "cx", values: b.rest }] : []);
-      const day = t => new Date(t * 1000).toLocaleDateString("it-IT", { weekday: "short", hour: "2-digit" }), all = b.reasons.reduce((a, r) => a + r.n, 0);
+      const day = t => new Date(t * 1000).toLocaleDateString("it-IT", { weekday: "short", hour: "2-digit", minute: "2-digit" }), all = b.reasons.reduce((a, r) => a + r.n, 0);
       return [...top, el("div", { class: "card" }, el("div", { class: "row1" }, el("b", {}, "Collegamenti bloccati"), el("div", { class: "big" }, num(tot))),
           opts([["home", "Dai dispositivi"], ["net", "Da fuori"]], side, v => side = v), opts([["day", "24 ore"], ["week", "7 giorni"]], span, v => span = v),
           tot ? plot({ kind: "stack", xs: b.times, step: b.step, stamp: week ? day : hour, total: week ? "Totale 7 giorni" : "Totale 24 ore", series, show: num, label: "Collegamenti bloccati dal firewall" }) : el("div", { class: "mute" }, "Nessuno in questo periodo."),
@@ -659,8 +668,8 @@ Object.assign(pages, {
   async people() {
     const [p] = await Promise.all([api("/api/people"), getCaps()]);
     form = null;
-    if (!caps.control) return [back("Home", "#home"), el("h1", {}, "Persone e gruppi"), off("--enable-control")];
-    return [back("Home", "#home"), el("div", { class: "head" }, el("h1", {}, "Persone e gruppi"), el("a", { class: "btn main", href: "#group/new" }, "Nuovo")),
+    if (!caps.control) return [up(), el("h1", {}, "Persone e gruppi"), off("--enable-control")];
+    return [up(), el("div", { class: "head" }, el("h1", {}, "Persone e gruppi"), el("a", { class: "btn main", href: "#group/new" }, "Nuovo")),
       ...(p.groups.length ? p.groups.map(g => el("div", { class: "card" }, el("a", { class: "row1", href: "#group/" + g.id }, el("div", {}, el("b", {}, g.name), el("div", { class: "mute" }, groupState(g))), "›"), groupButtons(g)))
         : [el("div", { class: "card" }, "Riunisci i dispositivi di una persona, o tutte le TV: li metti in pausa con un tocco, a orari o dopo un certo tempo al giorno.")])];
   },
@@ -685,9 +694,9 @@ Object.assign(pages, {
   async modes() {
     const [p] = await Promise.all([api("/api/people"), getCaps()]);
     form = null;
-    if (!caps.control) return [back("Home", "#home"), el("h1", {}, "Modalità"), off("--enable-control")];
+    if (!caps.control) return [up(), el("h1", {}, "Modalità"), off("--enable-control")];
     const about = { usual: "nuovi dispositivi come al solito", allow: "chi arriva entra subito", quarantine: "chi arriva resta isolato" }, say = saying();
-    return [back("Home", "#home"), el("h1", {}, "Modalità"), say, ...Object.entries(p.modes).map(([k, m]) => {
+    return [up(), el("h1", {}, "Modalità"), say, ...Object.entries(p.modes).map(([k, m]) => {
       const on = p.mode === k, set = (v, minutes) => async () => { closedNote(await api("/api/mode", { key: k, on: v, minutes }) ); await show(); };
       const does = [m.groups.length ? "in pausa: " + m.groups.map(i => p.groups.find(g => g.id === i)?.name).filter(Boolean).join(", ") : "", m.rules.length ? (m.rules.length === 1 ? "accende una regola" : `accende ${m.rules.length} regole`) : "", about[m.newcomers], m.when ? `da sola ${m.when.from}–${m.when.to}` : ""].filter(Boolean).join("; ");
       return el("div", { class: on ? "state" : "card" }, el("a", { class: "row1", href: "#mode/" + k }, el("div", {}, el("b", {}, m.name + (on ? ", accesa" : "")), el("div", { class: "mute" }, does[0].toUpperCase() + does.slice(1) + (on && p.mode_until ? ". Fino a " + when(p.mode_until) : ""))), "›"),
@@ -712,8 +721,9 @@ Object.assign(pages, {
     const row = p => el(p.page ? "a" : "div", { class: "row", ...(p.page && { href: "#" + p.page }) }, el("div", {}, el("b", { class: "key" }, el("i", { class: "dot " + p.state }), p.name), p.text ? el("small", {}, p.text) : null,
       h.since[p.key] ? el("small", {}, "Da " + when(h.since[p.key])) : null, p.fix ? el("small", { class: "fix" }, p.fix) : null), el("div", { class: "num state-" + p.state }, word[p.state]));
     const list = (title, x) => x.length ? [el("h2", {}, title), el("div", { class: "card list" }, ...x.map(row))] : [];
-    return [back("Home", "#home"), el("h1", {}, "Stato"), el("div", { class: "card " + (bad.some(p => p.state === "bad") ? "warn" : "pale") }, el("b", {}, !bad.length ? "Tutto quello che hai acceso funziona" : bad.length === 1 ? "Una cosa da sistemare" : bad.length + " cose da sistemare"), el("div", { class: "mute" }, `${ok.length} attive, ${off_.length} spente`)),
-      ...list("Da sistemare", bad), ...list("In attesa", wait), ...list("Attive", ok), off_.length ? el("details", { class: "card" }, el("summary", {}, el("b", {}, `Spente, ${off_.length}`)), el("div", {}, ...off_.map(row))) : null,
+    const at = p => p.key === "nuclei" ? "safety" : p.page && sectionOf(p.page) || ({ home: "", ettore: "more", alarms: "safety" })[p.page] || "", groups = x => ["", ...Object.keys(SECTIONS)].flatMap(k => list(k ? SECTIONS[k][0] : "Le basi", x.filter(p => at(p) === k)));
+    return [up(), el("h1", {}, "Stato"), el("div", { class: "card " + (bad.some(p => p.state === "bad") ? "warn" : "pale") }, el("b", {}, !bad.length ? "Tutto quello che hai acceso funziona" : bad.length === 1 ? "Una cosa da sistemare" : bad.length + " cose da sistemare"), el("div", { class: "mute" }, `${ok.length} attive, ${off_.length} spente`)),
+      ...list("Da sistemare", bad), ...list("In attesa", wait), ...groups(ok), off_.length ? el("details", { class: "card" }, el("summary", {}, el("b", {}, `Spente, ${off_.length}`)), el("div", {}, ...off_.map(row))) : null,
       el("div", { class: "mute" }, "Se una funzione resta ferma per mezz'ora ricevi un avviso.")];
   },
   async address() {
@@ -803,7 +813,7 @@ Object.assign(pages, {
       on.length && w.blind ? el("div", { class: "warn" }, "Tutte le richieste arrivano da OPNsense stesso: gli avvisi non possono dire quale dispositivo è stato.") : null,
       w.busy ? el("div", { class: "card mute", role: "status" }, "OPNsense sta applicando i blocchi: servono un paio di minuti.") : null,
       el("div", { class: "card pale" }, "Gli avvisi mostrano le abitudini di chi vive in casa: dillo alle persone prima di accenderli."),
-      el("div", { class: "card list" }, ...w.lists.filter(l => !l.mine).map(row)),
+      ...byKind(w.lists.filter(l => !l.mine), row),
       el("h2", {}, "Elenchi tuoi"), mine.length ? el("div", { class: "card list" }, ...mine.map(row)) : null, el("div", { class: "two" }, el("a", { class: "btn main", href: "#ready" }, "Elenchi pronti"), el("a", { class: "btn", href: "#list" }, "Aggiungi il tuo")),
       el("details", { class: "card" }, el("summary", {}, el("b", {}, w.macs.length ? `Avvisi per ${w.macs.length === 1 ? "un dispositivo" : w.macs.length + " dispositivi"}` : "Avvisi per tutti i dispositivi")), el("div", {}, el("div", { class: "mute" }, "Nessuna scelta vuol dire tutti." + (w.free ? " Chi hai escluso dal registro dei siti resta escluso anche qui." : "")), await devicePicks(w.macs, v => w.macs = v), act("Salva", "", async () => { await api("/api/watch", { macs: w.macs }); await show(); }, say))),
       el("div", { class: "mute" }, "«Blocca» vale per tutta la casa. Per un gruppo usa la pagina Filtri; per un dispositivo o a orari crea una regola. «Mi fido» spegne gli avvisi di protezione che riguardano quell'elenco: restano solo nello storico. Un avviso al giorno per dispositivo e per elenco; si cancellano dopo sette giorni."),
@@ -850,25 +860,26 @@ Object.assign(pages, {
   },
   async filters() {
     await getCaps();
-    if (!caps.control) return [back("Home", "#home"), el("h1", {}, "Filtri"), off("--enable-control")];
+    if (!caps.control) return [up(), el("h1", {}, "Filtri"), off("--enable-control")];
     const ci = await api("/api/cipher"), f = await api("/api/filters"), cur = f.scopes.find(s => s.scope === (form?.key === "f" && form.scope)) || f.scopes[0], say = saying();
     if (f.busy || ci.step) setTimeout(() => location.hash === "#filters" && refresh(), 4000);
-    return [back("Home", "#home"), el("h1", {}, "Filtri"),
+    return [up(), el("h1", {}, "Filtri"),
       f.error ? el("div", { class: "warn", role: "status" }, /403/.test(f.error) ? "Manca un permesso: in OPNsense aggiungi all'utente ezyopn «Services: Unbound»." : "Filtri non applicati: " + f.error)
         : f.busy ? el("div", { class: "card mute", role: "status" }, "OPNsense sta preparando gli elenchi: può servire qualche minuto.") : null,
       f.scopes.length > 1 ? el("div", { class: "chips" }, ...f.scopes.map(s => el("button", { "aria-pressed": String(s === cur), onclick: () => { form = { key: "f", scope: s.scope }; show(); } }, s.name))) : null,
-      el("div", { class: "card list" }, ...f.categories.map(c => { const on = cur.on.includes(c.key); return el("div", { class: "row" }, el("div", {}, el("b", {}, c.name), el("small", {}, c.about)),
-        el("button", { type: "button", role: "switch", class: "switch", "aria-checked": String(on), "aria-label": c.name, onclick: async e => { e.currentTarget.disabled = true; try { await api("/api/filters", { scope: cur.scope, on: on ? cur.on.filter(x => x !== c.key) : [...cur.on, c.key] }); show(); } catch (x) { fail(x, say); } } })); })),
+      ...byKind(f.categories, c => { const on = cur.on.includes(c.key); return el("div", { class: "row" }, el("div", {}, el("b", {}, c.name), el("small", {}, c.about)),
+        el("button", { type: "button", role: "switch", class: "switch", "aria-checked": String(on), "aria-label": c.name, onclick: async e => { e.currentTarget.disabled = true; try { await api("/api/filters", { scope: cur.scope, on: on ? cur.on.filter(x => x !== c.key) : [...cur.on, c.key] }); show(); } catch (x) { fail(x, say); } } })); }),
       el("div", { class: "card row1" }, el("div", {}, el("b", {}, "Ricerca sicura"), el("div", { class: "mute" }, ci.step ? ci.step + "…" : "Risultati espliciti fuori da Google, YouTube, Bing e DuckDuckGo, per tutta la casa. YouTube nasconde anche i commenti")), el("button", { type: "button", role: "switch", class: "switch", "aria-checked": String(ci.safe), "aria-label": "Ricerca sicura", disabled: !!ci.step, onclick: async e => { e.currentTarget.disabled = true; try { await api("/api/cipher", { safe: !ci.safe }); await show(); } catch (x) { fail(x, say); } } })),
-      ci.error ? el("div", { class: "warn" }, ci.error) : null, say, el("a", { class: "card row1", href: "#dns" }, el("div", {}, el("b", {}, "DNS cifrato"), el("div", { class: "mute" }, "L'operatore non vede quali siti chiedi")), "›"), el("a", { class: "card row1", href: "#ready" }, el("div", {}, el("b", {}, "Altri elenchi pronti"), el("div", { class: "mute" }, "OISD, StevenBlack, telemetria di TV e telefoni, app spia, incontri")), "›"), el("a", { class: "card row1", href: "#watch" }, el("div", {}, el("b", {}, "Elenchi tuoi e avvisi"), el("div", { class: "mute" }, "Aggiungi un elenco, o ricevi un avviso senza bloccare")), "›"), chosen(f.chosen, f.busy), el("a", { class: "card row1", href: "#sites" }, el("div", {}, el("b", {}, "Siti visitati"), el("div", { class: "mute" }, "Trova cosa ha fermato un filtro")), "›"), el("div", { class: "mute" }, "Vale per chi usa il DNS di OPNsense (Unbound). «Aggiramento» ferma chi prova a usarne un altro cifrato. App già aperte possono continuare per qualche minuto.")];
+      ci.error ? el("div", { class: "warn" }, ci.error) : null, say, chosen(f.chosen, f.busy), el("h2", {}, "Altro sui filtri"), el("div", { class: "card list" }, door("#ready", "Altri elenchi pronti", "Malware, telemetria di TV e telefoni, app spia"), door("#watch", "Elenchi tuoi e avvisi", "Aggiungi un elenco, o ricevi un avviso senza bloccare"), door("#dns", "DNS cifrato", "L'operatore non vede quali siti chiedi"), door("#sites", "Siti visitati", "Trova cosa ha fermato un filtro")),
+      el("div", { class: "mute" }, "Vale per chi usa il DNS di OPNsense (Unbound). «Aggiramento» ferma chi prova a usarne un altro cifrato. App già aperte possono continuare per qualche minuto.")];
   },
   async traffic() {
     await getCaps();
-    if (!caps.traffic) return [back("Home", "#home"), el("h1", {}, "Traffico"), el("div", { class: "card" }, "La misura è spenta nella configurazione.")];
+    if (!caps.traffic) return [up(), el("h1", {}, "Traffico"), el("div", { class: "card" }, "La misura è spenta nella configurazione.")];
     const t = await api("/api/traffic"), day = range === "day", pts = t.speed[range], max = Math.max(1, ...t.top.map(x => x.down + x.up));
     const five = t.top.slice(0, 5), rest = t.devices.rest.some(Boolean), slot = slots(five.map(x => x.mac));
     const series = five.map(x => ({ name: distinct(x), cls: "c" + slot.get(x.mac), values: t.devices.macs[x.mac] })).concat(rest ? [{ name: "Altri", cls: "cx", values: t.devices.rest }] : []);
-    return [back("Home", "#home"), el("h1", {}, "Traffico"), t.error ? el("div", { class: "warn" }, "Misura ferma: " + t.error) : null,
+    return [up(), el("h1", {}, "Traffico"), t.error ? el("div", { class: "warn" }, "Misura ferma: " + t.error) : null,
       el("div", { class: "card" }, el("div", { class: "row1" }, el("b", {}, "Velocità in uso"), el("div", { class: "mute" }, t.speed.now ? "adesso" : "in attesa di dati")),
         el("div", { class: "two" }, ...[["down", "In arrivo", "c1"], ["up", "In uscita", "c2"]].map(([k, l, c]) => el("div", {}, el("div", { class: "mute key" }, el("i", { class: "ln " + c }), l), el("div", { class: "big" }, t.speed.now ? speed(t.speed.now[k]) : "n.d."), el("div", { class: "mute" }, "Max 24 h: " + speed(t.speed.peak[k]))))),
         opts([["hour", "Ultima ora"], ["day", "24 ore"]], range, v => range = v),
@@ -935,15 +946,15 @@ Object.assign(pages, {
       el("b", {}, "Misura da sola"), el("div", { class: "opts" }, ...[[0, "Mai"], [24, "1 volta al giorno"], [12, "Ogni 12 ore"], [4, "Ogni 4 ore"]].map(([h, n]) => el("button", { type: "button", "aria-pressed": String(x.every === h), onclick: async () => { try { await api("/api/speed/auto", { every: h }); await show(); } catch (er) { fail(er, say); } } }, n))),
       el("div", { class: "mute" }, "Su una linea da 1 Gbit/s ogni prova usa tra 1 e 1,5 GB."),
       x.last.length > 1 ? el("details", {}, el("summary", {}, "Prove precedenti"), ...x.last.slice(1).map(p => info(when(p.ts), "", `${speed(p.down)} / ${speed(p.up)}`))) : null);
-    if (l.off) return [back("Home", "#home"), el("h1", {}, "Linea Internet"), test, fl && fluidCard(fl), el("div", { class: "card" }, "La misura di ritardo e interruzioni è spenta nella configurazione.")];
-    return [back("Home", "#home"), el("h1", {}, "Linea Internet"), l.down ? el("div", { class: "warn" }, "Internet non funziona in questo momento.") : null,
+    if (l.off) return [up(), el("h1", {}, "Linea Internet"), test, fl && fluidCard(fl), el("div", { class: "card" }, "La misura di ritardo e interruzioni è spenta nella configurazione.")];
+    return [up(), el("h1", {}, "Linea Internet"), l.down ? el("div", { class: "warn" }, "Internet non funziona in questo momento.") : null,
       el("div", { class: "card dark" }, el("div", { class: "two" }, el("div", {}, el("div", { class: "mute" }, "Ritardo medio"), el("div", { class: "big" }, l.ms == null ? "n.d." : dec(l.ms) + " ms")), el("div", {}, el("div", { class: "mute" }, "Perdite"), el("div", { class: "big" }, l.loss == null ? "n.d." : dec(l.loss) + "%"))),
         bars(l.hours, "ms", n => dec(n) + " ms", "Ritardo per ora"), axis(l.hours), el("div", { class: "mute" }, "In arancione le ore con tentativi falliti")),
       test, fl && fluidCard(fl), el("h2", {}, "Interruzioni"),
       l.outages.length ? el("div", { class: "card list" }, ...l.outages.map(o => info(when(o.start), "", o.stop ? mins(Math.max(1, Math.round((o.stop - o.start) / 60))) : "In corso"))) : el("div", { class: "card" }, "Nessuna da quando EzyOpn misura la linea.")];
   },
   async omada(id) {
-    const o = await api("/api/omada"), top = [back("Home", "#home"), el("h1", {}, "Wi-Fi e switch")], say = saying();
+    const o = await api("/api/omada"), top = [up(), el("h1", {}, "Wi-Fi e switch")], say = saying();
     if (o.none) return [...top, off("--enable-omada")];
     const word = { ok: "Collegato", bad: "Non raggiungibile", busy: "Si riavvia", unknown: "Sconosciuto" }, dot = { ok: "ok", bad: "bad", busy: "wait", unknown: "wait" }, fw = o.firmware, busyFw = Object.keys(fw.run)[0];
     if (id) {
@@ -993,7 +1004,7 @@ Object.assign(pages, {
       o.at ? el("div", { class: "mute" }, "Ultima lettura riuscita: " + when(o.at) + ". Si ripete ogni minuto; l'avviso parte dopo tre letture negative di fila. Chi è via cavo si vede solo se passa da uno switch Omada.") : null];
   },
   async phone() {
-    const p = await api("/api/phone"), top = [back("Home", "#home"), el("h1", {}, "Telefono")];
+    const p = await api("/api/phone"), top = [up(), el("h1", {}, "Telefono")];
     if (p.none) return [...top, off("--enable-phone")];
     const word = { ok: "Operativo", call: "In chiamata", bad: "Non operativo", off: "Disattivato", unknown: "Sconosciuto" }, dot = { ok: "ok", call: "ok", bad: "bad", off: "off", unknown: "wait" };
     return [...top, p.error ? el("div", { class: "warn" }, `Non riesco a leggere il FRITZ!Box: ${p.error}. Non vuol dire che la linea sia caduta.`) : null,
@@ -1006,15 +1017,13 @@ Object.assign(pages, {
   },
   async security() {
     const [list] = await Promise.all([api("/api/security"), getCaps()]), bad = list.filter(x => x.level === "warn").length, tag = { warn: "Da vedere", info: "Consiglio", ok: "A posto" };
-    return [back("Home", "#home"), el("div", {}, el("h1", {}, "Sicurezza"), el("div", { class: "mute" }, bad ? (bad === 1 ? "Una cosa da vedere" : bad + " cose da vedere") : "Niente di urgente")),
-      el("a", { class: "card row1", href: "#census" }, el("div", {}, el("b", {}, "Scansione della rete"), el("div", { class: "mute" }, "Porte aperte e servizi di tutti i dispositivi")), "›"),
-      caps.control ? el("a", { class: "card row1", href: "#doors" }, el("div", {}, el("b", {}, "Porte verso Internet"), el("div", { class: "mute" }, "Aprine una per il tempo che serve, poi si chiude da sola")), "›") : null,
+    return [up(), el("div", {}, el("h1", {}, "Controlli"), el("div", { class: "mute" }, bad ? (bad === 1 ? "Una cosa da vedere" : bad + " cose da vedere") : "Niente di urgente")),
       ...list.map(x => el("div", { class: "card " + x.level }, el("div", {}, el("div", { class: "tag" }, tag[x.level]), el("b", {}, x.title), x.detail ? el("div", { class: "mute" }, x.detail) : null))),
       caps.ai && bad ? el("button", { onclick: () => askEttore("Ho questi avvisi di sicurezza, da dove comincio? " + list.filter(x => x.level === "warn").map(x => x.title + ". " + x.detail).join(" ")) }, "Chiedi a Ettore") : null];
   },
   async doors() {
     await getCaps();
-    const top = [back("Sicurezza", "#security"), el("h1", {}, "Porte verso Internet")];
+    const top = [up(), el("h1", {}, "Porte verso Internet")];
     if (!caps.control) return [...top, off("--enable-control")];
     const p = await api("/api/doors"), say = saying();
     if (p.denied) return [...top, el("div", { class: "card" }, el("b", {}, "Serve un permesso in più"), el("div", {}, "In OPNsense, System, Access, Users, aggiungi all'utente ezyopn «Firewall: NAT: Destination NAT».")), el("button", { onclick: show }, "Ho aggiunto il permesso")];
@@ -1028,7 +1037,7 @@ Object.assign(pages, {
     };
     return [...top, p.error ? el("div", { class: "warn" }, p.error) : null,
       p.open.length ? [el("h2", {}, "Aperte da qui"), ...p.open.map(x => { const s = saying(); return el("div", { class: "card" }, el("b", {}, `Porta ${x.out}, ${x.name}`), el("div", { class: "mute" }, [x.proto, x.in !== x.out ? `porta ${x.in} del dispositivo` : null, x.from ? "solo da " + x.from : "da tutta Internet"].filter(Boolean).join(", ")), el("div", {}, x.until ? "Si chiude " + when(x.until) : "Senza scadenza"), act("Chiudi adesso", "stop", async () => { await api("/api/doors", { close: x.id }); await show(); }, s), s); })] : el("div", { class: "card pale" }, "Nessuna porta aperta da qui."),
-      el("h2", {}, "Apri una porta"), el("div", { class: "card" }, el("label", { for: "dw" }, "Dispositivo"), el("select", { id: "dw", onchange: e => f.mac = e.target.value }, el("option", { value: "" }, "Scegli"), ...p.devices.map(d => el("option", { value: d.mac, selected: d.mac === f.mac }, `${d.name} (${d.ip})`))),
+      el("h2", {}, "Apri una porta"), el("div", { class: "card" }, el("label", { for: "dw" }, "Dispositivo"), el("select", { id: "dw", onchange: e => f.mac = e.target.value }, el("option", { value: "" }, "Scegli"), ...p.devices.map(d => el("option", { value: d.mac, selected: d.mac === f.mac }, d.name === d.ip ? d.ip : `${d.name} (${d.ip})`))),
         ...txt("do", "Porta da Internet", "out", "25565"), ...txt("di", "Porta del dispositivo, se diversa", "in", "La stessa"), el("div", { class: "mute" }, "Protocollo"), opts([["tcp", "TCP"], ["udp", "UDP"], ["tcp/udp", "Tutti e due"]], f.proto, v => f.proto = v),
         el("div", { class: "mute" }, "Per quanto"), opts([[60, "1 ora"], [240, "4 ore"], [480, "8 ore"], [1440, "1 giorno"], [10080, "1 settimana"], [0, "Senza scadenza"]], f.minutes, v => f.minutes = v), ...txt("df", "Solo da questo indirizzo, facoltativo", "from", "203.0.113.7"),
         act("Apri la porta", "main", go, say), say),
@@ -1038,7 +1047,7 @@ Object.assign(pages, {
   },
   async vpn(arg) {
     await getCaps();
-    if (!caps.control) return [back("Home", "#home"), el("h1", {}, "VPN"), off("--enable-control")];
+    if (!caps.control) return [up(), el("h1", {}, "VPN"), off("--enable-control")];
     const v = await api("/api/vpn"), g = Object.entries(v.gateways), say = saying();
     if (v.module?.ready && arg === "setup") return vpnSetup(v);
     if (v.module?.ready && arg === "who") return vpnWho(v);
@@ -1052,14 +1061,14 @@ Object.assign(pages, {
       f.gateway ? el("h2", {}, "Dispositivi") : null, f.gateway ? await devicePicks(f.macs, x => f.macs = x) : null,
       f.gateway ? el("div", { class: "card pale" }, "Se la VPN cade, OPNsense li fa uscire dalla linea normale. Per lasciarli invece senza Internet attiva in Firewall, Settings, Advanced «Skip rules when gateway is down». L'IPv6 di questi dispositivi resta fermo, perché non passerebbe dalla VPN.") : null, say,
       act("Salva", "main", async () => { await api("/api/vpn", { gateway: f.macs.length ? f.gateway : "", macs: f.macs }); form = null; await show(); }, say)];
-    const head = [back("Home", "#home"), el("h1", {}, "VPN")], tail = await tailCards(), top = [...head, ...tail];
+    const head = [up(), el("h1", {}, "VPN")], tail = await tailCards(), top = [...head, ...tail];
     if (v.module && !(v.gateway && !v.own)) return [...head, ...await vpnModule(v), ...tail];
     return [...top, el("h2", {}, "Far uscire i dispositivi da una VPN"), v.module ? null : el("details", { class: "card" }, el("summary", {}, el("b", {}, "Con il modulo VPN"), el("div", { class: "mute" }, "Facoltativo: scegli provider, paese e dispositivi da qui")), el("div", {}, el("div", {}, "Aggiunge un container con gluetun, che conosce più di venti provider, e una scheda di rete a OPNsense. Se la VPN cade, i dispositivi scelti restano senza Internet invece di uscire dalla linea normale."), el("div", {}, "Nella shell di Proxmox:"), el("pre", {}, PLUGIN_VPN))),
       v.module ? el("div", { class: "card" }, "Per usare il modulo VPN scegli prima «Nessuna VPN» qui sotto e salva.") : null, ...mine];
   },
   async advanced() {
     await getCaps();
-    const c = caps.console ? await api("/api/console").catch(() => null) : null, head = [back("Home", "#home"), el("h1", {}, "Avanzate"), el("h2", {}, "Console di OPNsense")];
+    const c = caps.console ? await api("/api/console").catch(() => null) : null, head = [up(), el("h1", {}, "Console di OPNsense")];
     if (caps.console && !c) return [...head, el("div", { class: "card" }, el("b", {}, "Solo dalla rete di casa"), el("div", {}, "Sei collegato da fuori, tramite Cloudflare: da qui la console non si apre."))];
     if (!c) return [...head, el("div", { class: "card" }, el("div", {}, "Un terminale SSH su OPNsense, qui nell'app. È spenta: chi la usa può cambiare tutto nel firewall, quindi si attiva solo dalla shell di Proxmox, con l'ID del container al posto di ID:"), el("pre", {}, "pct exec ID -- /usr/local/sbin/ezyopn --enable-console"),
       el("div", { class: "mute" }, "Si apre solo dalla rete di casa e chiede ogni volta la password dell'app e quella di OPNsense."))];
@@ -1070,7 +1079,7 @@ Object.assign(pages, {
   },
   async countries() {
     await getCaps();
-    if (!caps.control) return [back("Home", "#home"), el("h1", {}, "Paesi"), off("--enable-control")];
+    if (!caps.control) return [up(), el("h1", {}, "Paesi"), off("--enable-control")];
     const c = await api("/api/countries" + (span === "week" ? "?range=week" : "")), say = saying(), label = new Intl.DisplayNames(["it"], { type: "region" }), nome = k => { try { return label.of(k); } catch { return k; } };
     if (form?.key !== "geo") form = { key: "geo", on: c.on, free: c.free, find: "" };
     const f = form, usual = ["RU", "BY", "IR", "KP", "CN"], first = [...new Set([...usual, ...c.on])], big = ["US", "IE", "NL", "DE", "FR", "GB", "SE"];
@@ -1079,7 +1088,7 @@ Object.assign(pages, {
     const totals = Object.entries(c.by_country).map(([k, v]) => [k, v.reduce((a, b) => a + b, 0)]).sort((a, b) => b[1] - a[1]), all = totals.reduce((a, t) => a + t[1], 0);
     const five = totals.filter(([k]) => k).slice(0, 5).map(t => t[0]), slot = slots(five, flags), more = totals.filter(([k]) => !five.includes(k));
     const series = five.map(k => ({ name: nome(k), cls: "c" + slot.get(k), values: c.by_country[k] })).concat(more.length ? [{ name: "Altri", cls: "cx", values: c.times.map((_, i) => more.reduce((a, [k]) => a + c.by_country[k][i], 0)) }] : []);
-    const day = t => new Date(t * 1000).toLocaleDateString("it-IT", { weekday: "short", hour: "2-digit" }), when_ = span === "week" ? "7 giorni" : "24 ore";
+    const day = t => new Date(t * 1000).toLocaleDateString("it-IT", { weekday: "short", hour: "2-digit", minute: "2-digit" }), when_ = span === "week" ? "7 giorni" : "24 ore";
     const bar = (n, max) => el("progress", { max, value: n, "aria-hidden": "true" });
     const charts = !c.on.length && !all ? [] : [
       el("div", { class: "card" }, el("div", { class: "row1" }, el("b", {}, "Collegamenti fermati"), el("div", { class: "big" }, num(all))),
@@ -1087,7 +1096,7 @@ Object.assign(pages, {
         all ? plot({ kind: "stack", xs: c.times, step: c.step, stamp: span === "week" ? day : hour, total: "Totale " + when_, series, show: num, label: "Collegamenti fermati per paese" }) : el("div", { class: "mute" }, "Nessuno, per ora.")),
       totals.length > 1 ? el("div", { class: "card list" }, ...totals.slice(0, 12).map(([k, v]) => el("div", { class: "row" }, el("div", { class: "grow" }, el("b", { class: "key" }, el("i", { class: five.includes(k) ? "c" + slot.get(k) : "cx" }), k ? nome(k) : "Altri paesi"), bar(v, totals[0][1])), el("div", { class: "num" }, num(v), el("small", {}, dec(100 * v / all) + "%"))))) : null];
     const list = el("div", {}), draw = () => list.replaceChildren(picks(rest.filter(([, n]) => n.toLowerCase().includes(f.find.toLowerCase())), f.on, v => f.on = v)); draw();
-    return [back("Home", "#home"), el("div", {}, el("h1", {}, "Paesi"), el("div", { class: "mute" }, c.on.length ? "Per tutta la casa sono bloccati: " + c.on.map(nome).join(", ") : "Nessun paese bloccato")),
+    return [up(), el("div", {}, el("h1", {}, "Paesi"), el("div", { class: "mute" }, c.on.length ? "Per tutta la casa sono bloccati: " + c.on.map(nome).join(", ") : "Nessun paese bloccato")),
       c.error ? el("div", { class: "warn" }, "Non applicato: " + c.error) : null,
       c.trial_left != null ? trial({ trial_left: c.trial_left }, ok => async () => { await api("/api/countries/confirm", { ok }); form = null; show(); }, "Annulla blocco") : null,
       !c.data.count ? el("div", { class: "card" }, el("b", {}, "Prima serve l'elenco degli indirizzi"), el("ol", {}, el("li", {}, "Crea un account gratuito su maxmind.com, GeoLite2, e genera una chiave."),
@@ -1110,20 +1119,20 @@ Object.assign(pages, {
   },
   async protection() {
     await getCaps();
-    if (!caps.control) return [back("Home", "#home"), el("h1", {}, "Protezione"), off("--enable-control")];
+    if (!caps.control) return [up(), el("h1", {}, "Protezione"), off("--enable-control")];
     const p = await api("/api/protection"), say = saying(), all = Object.values(p.by_cat).flat().reduce((a, b) => a + b, 0), cls = { list: "c1", exploit: "c2", scan: "c3", behave: "c4", malware: "c5", other: "cx" };
     if (p.busy) setTimeout(() => location.hash === "#protection" && !document.querySelector("dialog, details[open]") && show(), 4000);
     const set = b => async e => { e.currentTarget.disabled = true; try { await api("/api/protection", b); await show(); } catch (x) { await show(); fail(x); } };
     const sw = (k, label, ask) => el("button", { type: "button", role: "switch", class: "switch", "aria-checked": String(p[k]), "aria-label": label, disabled: !!p.busy, onclick: e => { if (ask && !p[k] && !confirm(ask)) return; set({ [k]: !p[k] })(e); } });
     const part = (k, title, about, extra, ask) => el("div", { class: "card" }, el("div", { class: "row1" }, el("div", {}, el("b", {}, title), el("div", { class: "mute" }, about)), sw(k, title, ask)),
       p.errors[k] ? el("div", { class: "warn" }, /403/.test(p.errors[k]) ? "Manca un permesso: in OPNsense aggiungi all'utente ezyopn «Services: Intrusion Detection»." : "Non riuscito: " + p.errors[k]) : null, p.errors[k] && p[k] ? act("Riprova", "", async () => { await api("/api/protection", { [k]: true }); await show(); }) : null, ...extra);
-    const day = t => new Date(t * 1000).toLocaleDateString("it-IT", { weekday: "short", hour: "2-digit" });
+    const day = t => new Date(t * 1000).toLocaleDateString("it-IT", { weekday: "short", hour: "2-digit", minute: "2-digit" });
     const series = Object.keys(p.cats).filter(k => p.by_cat[k]).map(k => ({ name: p.cats[k], cls: cls[k], values: p.by_cat[k] })), any = p.lists || p.crowd || p.behave || p.ids || p.signs;
-    return [back("Home", "#home"), el("div", {}, el("h1", {}, "Protezione"), el("div", { class: "mute" }, any ? "Ultimi 7 giorni" : "Tutto spento: scegli cosa accendere")), say,
+    return [up(), el("div", {}, el("h1", {}, "Protezione"), el("div", { class: "mute" }, any ? "Ultimi 7 giorni" : "Tutto spento: scegli cosa accendere")), say,
       any || all ? el("div", { class: "card" }, el("div", { class: "row1" }, el("b", {}, "Eventi"), el("div", { class: "big" }, num(all))),
         all ? plot({ kind: "stack", xs: p.times, step: p.step, stamp: day, total: "Totale 7 giorni", series, show: num, label: "Eventi di protezione per tipo" }) : el("div", { class: "mute" }, "Nessuno, ed è una buona notizia.")) : null,
       part("lists", "Indirizzi pericolosi", "Blocca reti criminali e server usati dai malware", [p.busy === "lists" ? el("div", { class: "mute", role: "status" }, "Applico…") : null,
-        p.lists ? el("div", { class: "mute" }, p.redpill.error ? "Red Pill non raggiungibile da EzyOpn: il blocco continua, mancano i dettagli." : p.redpill.count ? `Red Pill spiega ogni minaccia: ${num(p.redpill.count)} indirizzi, aggiornato ${p.redpill.date.replace("T", " ")} UTC` : "Red Pill in arrivo…") : null,
+        p.lists ? el("div", { class: "mute" }, p.redpill.error ? "Red Pill non raggiungibile da EzyOpn: il blocco continua, mancano i dettagli." : p.redpill.count ? `Red Pill spiega ogni minaccia: ${num(p.redpill.count)} indirizzi, aggiornato ${when(Date.parse(p.redpill.date.replace(" ", "T") + "Z") / 1000)}` : "Red Pill in arrivo…") : null,
         p.lists && p.feeds.length ? el("div", {}, ...p.feeds.map(f => el("div", { class: "row1 mute" }, el("span", {}, f.name), el("span", {}, f.count ? num(f.count) : "in arrivo")))) : null]),
       part("crowd", "CrowdSec", "Blocca chi sta attaccando altri nel mondo, in entrambe le direzioni", [p.busy === "crowd" ? el("div", { class: "mute", role: "status" }, "Applico…") : null,
         p.crowd && p.crowdsec.count != null ? el("div", { class: "row1 mute" }, el("span", {}, "Indirizzi"), el("span", {}, p.crowdsec.count ? num(p.crowdsec.count) : "in arrivo")) : null,
@@ -1162,17 +1171,20 @@ Object.assign(pages, {
   async proposals() {
     const [p] = await Promise.all([api("/api/proposals"), getCaps()]), open = p.filter(x => x.state === "in attesa"), old = p.filter(x => x.state !== "in attesa"), say = saying();
     const go = (x, ok) => async () => { const r = await api("/api/proposal", { id: x.id, ok }); if (ok && r.kind === "rule") location.hash = "rules"; else await show(); };
-    return [back("Home", "#home"), el("h1", {}, "Proposte"), say,
+    return [up(), el("h1", {}, "Proposte"), say,
       ...(open.length ? open.map(x => el("div", { class: "card" }, el("div", {}, el("div", { class: "mute" }, "Da Claude, " + when(x.ts)), el("b", {}, x.sentence), x.reason ? el("div", { class: "mute" }, "Motivo indicato: " + x.reason) : null),
         el("div", { class: "two" }, act(x.kind === "rule" ? "Applica in prova" : "Approva", "main", go(x, true), say), act("Rifiuta", "", go(x, false), say))))
         : [el("div", { class: "card" }, caps.mcp ? "Nessuna proposta in attesa. Quando Claude ne prepara una la trovi qui." : "Qui arrivano le proposte di Claude, quando attivi il collegamento con ezyopn --enable-mcp.")]),
       old.length ? el("h2", {}, "Già decise") : null, old.length ? el("div", { class: "card list" }, ...old.map(x => info(x.sentence, when(x.ts), x.state))) : null];
   },
   async claude() {
-    const [c] = await Promise.all([api("/api/claude"), getCaps()]), say = saying();
-    if (!c.enabled) return [back("Home", "#home"), el("h1", {}, "Claude"), el("div", { class: "card" }, "Claude può leggere lo stato della rete e preparare proposte, che approvi tu qui. I dati che legge vengono inviati a Claude."), off("--enable-mcp")];
+    const [c, brain] = await Promise.all([api("/api/claude"), api("/api/brain"), getCaps()]), say = saying(), detective = [el("h2", {}, "Indagini"), brain.off ? off("--enable-claude") : el("div", { class: "card" }, el("div", { class: "row1" }, el("b", {}, "Speso questo mese"), el("div", {}, `${money(brain.spent.usd)} $ su ${num(brain.limit)}`)), el("progress", { max: brain.limit, value: brain.spent.usd, "aria-label": "Spesa del mese" }),
+             brain.error ? el("div", { class: "warn" }, brain.error) : null, el("b", {}, "Modello"), opts(brain.models.map(m => [m.id, m.name.replace("Claude ", "")]), brain.model, async v => { try { await api("/api/brain", { model: v }); await show(); } catch (x) { fail(x, say); } }),
+             ...brain.models.filter(m => m.id === brain.model).map(m => el("div", { class: "mute" }, `Un'indagine costa ${guess(m)}, come stima.`)), el("b", {}, "Tetto al mese"), opts([[2, "2 $"], [5, "5 $"], [10, "10 $"], [20, "20 $"]], brain.limit, async v => { try { await api("/api/brain", { limit: v }); await show(); } catch (x) { fail(x, say); } }),
+             el("div", { class: "mute" }, "Parte solo quando premi «Indaga». I nomi diventano sigle; MAC e registro dei siti non escono. Imposta un limite anche su platform.claude.com."))];
+    if (!c.enabled) return [up(), el("h1", {}, "Claude"), el("div", { class: "card" }, "Claude può leggere lo stato della rete e preparare proposte, che approvi tu qui. I dati che legge vengono inviati a Claude."), off("--enable-mcp"), ...detective];
     const conf = '"ezyopn": ' + JSON.stringify({ command: "python3", args: ["/percorso/ezyopn-mcp.py"], env: c.env }, null, 2), late = c.refused && c.refused > (c.last || 0);
-    return [back("Home", "#home"), el("h1", {}, "Claude"),
+    return [up(), el("h1", {}, "Claude"),
       late ? el("div", { class: "warn" }, `Un collegamento con un token sbagliato, ${when(c.refused)}. Copia di nuovo il token nella configurazione.`) : null,
       el("div", { class: "card list" }, info("Server MCP", c.env.EZYOPN_URL, "Attivo"), info("Ultimo collegamento", c.last ? "" : "Claude non è ancora riuscito a collegarsi", c.last ? when(c.last) : "Mai"),
         el("a", { class: "row", href: "#proposals" }, el("div", {}, el("b", {}, "Proposte"), el("small", {}, "Le applichi solo tu")), el("div", { class: "num" }, caps.proposals ? caps.proposals + " in attesa" : "›"))),
@@ -1187,11 +1199,11 @@ Object.assign(pages, {
         el("li", {}, "In Claude, Impostazioni, Sviluppatore, Modifica configurazione. Dentro «mcpServers» aggiungi, separato da una virgola dagli altri:", el("pre", {}, conf)),
         el("li", {}, "Correggi il percorso e metti il token. Per rivederlo, nella shell di Proxmox:", el("pre", {}, "pct exec ID -- /usr/local/sbin/ezyopn --enable-mcp")),
         el("li", {}, "Sul Mac consenti a Claude l'accesso in Impostazioni di Sistema, Privacy e sicurezza, Rete locale."), el("li", {}, "Chiudi del tutto Claude e riaprilo."))),
-      el("details", { class: "card" }, el("summary", {}, el("b", {}, "Cosa può fare")), el("ul", {}, ...c.tools.map(t => el("li", {}, t.about))))];
+      el("details", { class: "card" }, el("summary", {}, el("b", {}, "Cosa può fare")), el("ul", {}, ...c.tools.map(t => el("li", {}, t.about)))), ...detective];
   },
   async update(now) {
     const u = await api("/api/update" + (now ? "?now=1" : "")), say = saying(), l = u.last;
-    if (u.busy) { follow(); return [back("Home", "#home"), el("h1", {}, "Aggiornamento"), el("div", { class: "card", role: "status" }, el("b", {}, l.text), el("div", { class: "mute" }, "Dura circa un minuto. L'app si riavvia e torna da sola: puoi lasciare aperta questa pagina."))]; }
+    if (u.busy) { follow(); return [up(), el("h1", {}, "Aggiornamento"), el("div", { class: "card", role: "status" }, el("b", {}, l.text), el("div", { class: "mute" }, "Dura circa un minuto. L'app si riavvia e torna da sola: puoi lasciare aperta questa pagina."))]; }
     return [back("Impostazioni", "#settings"), el("h1", {}, "Aggiornamento"),
       l?.step === "failed" ? el("div", { class: "warn" }, l.text) : null, l?.step === "done" && !u.available ? el("div", { class: "card pale" }, `Aggiornato ${when(l.ts)}.`) : null,
       el("div", { class: "card" }, el("b", {}, u.error ? "Non riesco a controllare su GitHub" : u.available ? "C'è una nuova versione" : "Hai l'ultima versione"),
@@ -1206,35 +1218,37 @@ Object.assign(pages, {
       el("div", { class: "mute" }, "Impostazioni, regole e nomi restano. Se la nuova versione non risponde, torna da sola quella di prima. Le regole già scritte in OPNsense continuano a valere durante il riavvio.")];
   },
   async settings() {
-    const [s, brain, ck] = await Promise.all([api("/api/settings"), api("/api/brain"), api("/api/clock"), getCaps()]), say = saying();
+    const [s, ck] = await Promise.all([api("/api/settings"), api("/api/clock"), getCaps()]), say = saying(), sw = swich;
     const save = async b => { try { await api("/api/settings", b); show(); } catch (x) { fail(x, say); } };
-    const kinds = { new_device: "Dispositivo nuovo", blocks: "Molti blocchi insoliti", upload: "Invio di dati insolito", line: "Interruzioni di Internet", firewall: "OPNsense non risponde", brief: "Riepilogo del mattino", proposal: "Proposte di Claude", threat: "Protezione: malware, attacchi, scansioni", strange: "Abitudini insolite", offline: "Dispositivi spariti o tornati", plan: "Limite dati del mese", port: "Nuove porte aperte", site: "Avvisi sui siti", vpn: "VPN Tailscale: nuovi dispositivi e scadenza", health: "Una funzione di EzyOpn si ferma", phone: "Linea telefonica non operativa", wifi: "Access point o switch non raggiungibile" };
-    const sw = (on, label, fn) => el("button", { type: "button", role: "switch", class: "switch", "aria-checked": String(on), "aria-label": label, onclick: fn }), ntfy = s.sinks.ntfy;
-    return [back("Home", "#home"), el("h1", {}, "Impostazioni"), say,
+    return [up(), el("h1", {}, "Impostazioni"), say, el("h2", {}, "Avvisi e dispositivi"),
+      el("div", { class: "card list" }, door("#notify", "Notifiche", caps.notify ? `${s.notify.length} tipi di avviso accesi su ${s.kinds.length}` : "Non ancora attive"), door("#habits", "Allarmi", "Scegli cosa controllare"), door("#names", "Nomi e riconoscimento", "Da dove arrivano nome e tipo dei dispositivi")),
       el("div", { class: "card list" }, el("div", { class: "row" }, el("div", {}, el("b", {}, "Quarantena"), el("small", {}, "Un dispositivo nuovo resta senza Internet finché non lo accetti. Può passare qualche decina di secondi prima che sia isolato.")), sw(s.quarantine, "Quarantena", () => save({ quarantine: !s.quarantine }))),
         caps.control ? el("div", { class: "row" }, el("div", {}, el("b", {}, "Orologio di casa per tutti"), el("small", {}, "Chi chiede l'ora a Internet la riceve da OPNsense. Solo IPv4")), sw(ck.on, "Orologio di casa per tutti", async () => { try { await api("/api/clock", { on: !ck.on }); await show(); } catch (x) { fail(/403/.test(x.message) ? new Error("Manca un permesso: in OPNsense aggiungi all'utente ezyopn «Firewall: NAT: Destination NAT».") : x, say); } })) : null),
       el("div", { class: "card" }, el("b", {}, "Riepilogo del mattino"), opts([["", "Mai"], ["07:00", "7:00"], ["08:00", "8:00"], ["09:00", "9:00"]], s.brief, v => save({ brief: v })), el("div", { class: "mute" }, caps.ai_auto ? "Lo scrive Ettore, con i numeri di EzyOpn." : "Con i numeri di EzyOpn. Se attivi Ettore con Ollama, lo scrive lui.")),
-      el("h2", {}, "Notifiche"),
-      caps.notify ? el("div", { class: "card list" }, ...s.kinds.map(k => el("div", { class: "row" }, el("div", {}, el("b", {}, kinds[k])), sw(s.notify.includes(k), kinds[k], () => save({ notify: s.notify.includes(k) ? s.notify.filter(x => x !== k) : [...s.notify, k] })))),
-        el("div", { class: "row" }, el("div", {}, el("b", {}, "Prova"), el("small", {}, ntfy?.error ? "Ultimo invio non riuscito: " + ntfy.error : "Manda un avviso adesso")), act("Invia", "", async () => { await api("/api/notify/test", { ok: true }); show(); }, say))) : off("--enable-notify"),
-      el("a", { class: "card row1", href: "#update" }, el("div", {}, el("b", {}, "Aggiornamento di EzyOpn"), el("div", { class: "mute" }, caps.update ? "Nuova versione disponibile" : "Controlla e installa da qui")), "›"),
-      caps.control ? el("a", { class: "card row1", href: "#opnsense" }, el("div", {}, el("b", {}, "Aggiornamento di OPNsense"), el("div", { class: "mute" }, "Con un punto di ripristino prima di cominciare")), "›") : null,
-      el("h2", {}, "Indagini con Claude"), brain.off ? off("--enable-claude") : el("div", { class: "card" }, el("div", { class: "row1" }, el("b", {}, "Speso questo mese"), el("div", {}, `${money(brain.spent.usd)} $ su ${num(brain.limit)}`)), el("progress", { max: brain.limit, value: brain.spent.usd, "aria-label": "Spesa del mese" }),
-        brain.error ? el("div", { class: "warn" }, brain.error) : null, el("b", {}, "Modello"), opts(brain.models.map(m => [m.id, m.name.replace("Claude ", "")]), brain.model, async v => { try { await api("/api/brain", { model: v }); await show(); } catch (x) { fail(x, say); } }),
-        ...brain.models.filter(m => m.id === brain.model).map(m => el("div", { class: "mute" }, `Un'indagine costa ${guess(m)}, come stima.`)), el("b", {}, "Tetto al mese"), opts([[2, "2 $"], [5, "5 $"], [10, "10 $"], [20, "20 $"]], brain.limit, async v => { try { await api("/api/brain", { limit: v }); await show(); } catch (x) { fail(x, say); } }),
-        el("div", { class: "mute" }, "Parte solo quando premi «Indaga». I nomi diventano sigle; MAC e registro dei siti non escono. Imposta un limite anche su platform.claude.com.")),
+      el("h2", {}, "Sistema"), el("div", { class: "card list" }, door("#update", "Aggiornamento di EzyOpn", caps.update ? "Nuova versione disponibile" : "Controlla e installa da qui"),
+        caps.control ? door("#opnsense", "Aggiornamento di OPNsense", "Con un punto di ripristino prima di cominciare") : null, door("#backup", "Copia di sicurezza", "Impostazioni di EzyOpn e OPNsense, cifrate"), door("#address", "Indirizzo di EzyOpn", "L'IP con cui si apre l'app e a cui arrivano i log")),
+      caps.ha ? null : el("h2", {}, "Home Assistant e Alexa"), caps.ha ? null : off("--enable-ha")];
+  },
+  async notify() {
+    const [s] = await Promise.all([api("/api/settings"), getCaps()]), say = saying(), sw = swich, ntfy = s.sinks.ntfy, top = [back("Impostazioni", "#settings"), el("h1", {}, "Notifiche")];
+    if (!caps.notify) return [...top, off("--enable-notify")];
+    const save = async b => { try { await api("/api/settings", b); show(); } catch (x) { fail(x, say); } };
+    const kinds = { new_device: "Dispositivo nuovo", blocks: "Molti blocchi insoliti", upload: "Invio di dati insolito", line: "Interruzioni di Internet", firewall: "OPNsense non risponde", brief: "Riepilogo del mattino", proposal: "Proposte di Claude", threat: "Protezione: malware, attacchi, scansioni", strange: "Abitudini insolite", offline: "Dispositivi spariti o tornati", plan: "Limite dati del mese", port: "Nuove porte aperte", site: "Avvisi sui siti", vpn: "VPN Tailscale: nuovi dispositivi e scadenza", health: "Una funzione di EzyOpn si ferma", phone: "Linea telefonica non operativa", wifi: "Access point o switch non raggiungibile" };
+    const sets = [["Dispositivi", ["new_device", "offline", "strange", "upload"]], ["Sicurezza", ["threat", "port", "blocks", "site"]], ["Rete", ["line", "plan", "wifi", "phone", "vpn"]], ["Sistema", ["firewall", "health", "proposal", "brief"]]], rest = s.kinds.filter(k => !sets.some(x => x[1].includes(k)));
+    return [...top, say, el("div", { class: "mute" }, "Scegli cosa ti arriva sul telefono. Nell'app vedi comunque tutto."), el("div", { class: "card list" }, el("div", { class: "row" }, el("div", {}, el("b", {}, "Prova"), el("small", {}, ntfy?.error ? "Ultimo invio non riuscito: " + ntfy.error : "Manda un avviso adesso")), act("Invia", "", async () => { await api("/api/notify/test", { ok: true }); show(); }, say))),
+      ...[...sets, ["Altro", rest]].flatMap(([t, keys]) => (keys = keys.filter(k => s.kinds.includes(k))).length ? [el("h2", {}, t), el("div", { class: "card list" }, ...keys.map(k => el("div", { class: "row" }, el("div", {}, el("b", {}, kinds[k] || k)), sw(s.notify.includes(k), kinds[k] || k, () => save({ notify: s.notify.includes(k) ? s.notify.filter(x => x !== k) : [...s.notify, k] })))))] : [])];
+  },
+  async names() {
+    const s = await api("/api/settings"), say = saying(), sw = swich;
+    return [back("Impostazioni", "#settings"), el("h1", {}, "Nomi e riconoscimento"), say,
       el("h2", {}, "Nomi dei dispositivi"), el("div", { class: "card list" },
         el("div", { class: "row" }, el("div", {}, el("b", {}, "Come si presentano loro"), el("small", {}, s.names.heard ? `Dagli annunci in rete, ultimo ${when(s.names.heard)}. I nomi arrivano quando un dispositivo si ricollega.` : "Ancora nessun annuncio. Arrivano quando un dispositivo si ricollega."))),
         el("div", { class: "row" }, el("div", {}, el("b", {}, "Elenco DHCP di OPNsense"), el("small", {}, s.names.fixed ? "Acceso nel file di configurazione" : "Dà subito i nomi che OPNsense conosce già. Il permesso che serve consente anche di cambiare il DHCP: OPNsense non ne ha uno di sola lettura"), s.names.error ? el("div", { class: "warn" }, "Non riesco a leggerlo: " + s.names.error) : null),
           s.names.fixed ? null : sw(s.names.list, "Elenco DHCP di OPNsense", async () => { try { await api("/api/names", { list: !s.names.list }); await show(); } catch (x) { fail(x, say); } })),
-        el("div", { class: "mute" }, `${s.names.dhcp} dispositivi su ${s.names.total} hanno un nome dal DHCP. Quello che scegli tu vince sempre.`)),
+        el("div", { class: "mute" }, `${s.names.dhcp === 1 ? "1 dispositivo" : s.names.dhcp + " dispositivi"} su ${s.names.total} ${s.names.dhcp === 1 ? "ha" : "hanno"} un nome dal DHCP. Quello che scegli tu vince sempre.`)),
       el("h2", {}, "Riconoscimento dei dispositivi"), !s.finger ? off("--enable-fingerbank") : el("div", { class: "card" }, el("div", { class: "row1" }, el("b", {}, "Fingerbank"), el("div", {}, `${s.finger.known} su ${s.finger.total}`)), s.finger.error ? el("div", { class: "warn" }, "Fingerbank: " + s.finger.error) : null,
-        el("div", { class: "mute" }, s.finger.heard ? `${s.finger.dhcp} riconosciuti dagli annunci DHCP, ultimo ${when(s.finger.heard)}.` : "Ancora nessun annuncio DHCP: per ora si vede solo il produttore. Arrivano quando un dispositivo si ricollega."), el("div", { class: "mute" }, "A Fingerbank vanno solo l'impronta DHCP e il produttore, mai nomi, indirizzi o MAC completi.")),
-      el("a", { class: "card row1", href: "#address" }, el("div", {}, el("b", {}, "Indirizzo di EzyOpn"), el("div", { class: "mute" }, "L'IP con cui si apre l'app e a cui arrivano i log")), "›"),
-      el("a", { class: "card row1", href: "#backup" }, el("div", {}, el("b", {}, "Copia di sicurezza"), el("div", { class: "mute" }, "Impostazioni di EzyOpn e OPNsense, cifrate")), "›"),
-      caps.apps ? null : el("a", { class: "card row1", href: "#apps" }, el("div", {}, el("b", {}, "Plugin: app usate"), el("div", { class: "mute" }, "Facoltativo, non installato")), "›"),
-      caps.ha ? null : el("h2", {}, "Home Assistant e Alexa"), caps.ha ? null : off("--enable-ha")];
-  }
+        el("div", { class: "mute" }, s.finger.heard ? `${s.finger.dhcp} riconosciuti dagli annunci DHCP, ultimo ${when(s.finger.heard)}.` : "Ancora nessun annuncio DHCP: per ora si vede solo il produttore. Arrivano quando un dispositivo si ricollega."), el("div", { class: "mute" }, "A Fingerbank vanno solo l'impronta DHCP e il produttore, mai nomi, indirizzi o MAC completi."))];
+  },
 });
 function groupButtons(g) {
   const say = saying(), pause = m => async () => { const r = await api("/api/group/pause", { id: g.id, minutes: m }); await show(); closedNote(r); }, extra = m => async () => { await api("/api/group/extra", { id: g.id, minutes: m }); show(); };

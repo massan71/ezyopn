@@ -10,6 +10,17 @@ def clean(s, n=80):
     return "" if s in ("?", "*") else s
 
 
+SAYS = [(re.compile(a), b) for a, b in ((r"\[Errno 111\] Connection refused", "collegamento rifiutato"), (r"\[Errno 113\] No route to host", "non raggiungibile in rete"), (r"\[Errno 101\] Network is unreachable", "rete non raggiungibile"),
+        (r"\[Errno 104\] Connection reset by peer", "collegamento interrotto"), (r"\[Errno -\d\] [^)\];]*", "nome non trovato nel DNS"), (r"(The read operation |_ssl\.c:\d+: |The handshake operation )?timed out", "non ha risposto in tempo"), (r"\[Errno \d+\] ", ""))]
+
+
+def plain(text):
+    """Gli errori di rete più comuni, in italiano."""
+    text = str(text)
+    for a, b in SAYS: text = a.sub(b, text)
+    return text
+
+
 def order(ip):
     """Per ordinare gli indirizzi come numeri: .9 prima di .10. Chi non ne ha uno va in fondo."""
     p = str(ip or "").split(".")

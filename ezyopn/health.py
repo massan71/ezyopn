@@ -1,10 +1,14 @@
 """Stato di ogni parte di EzyOpn: accesa, spenta o ferma, con il motivo e il rimedio. Avvisa se qualcosa resta ferma."""
 import logging, os, shutil, subprocess, threading, time
+from .inventory import plain
 from .tunnel import NAME
 
 log = logging.getLogger("health")
 EVERY, PATIENCE, SLOW = 300, 1800, 3600
 UNBOUND = "In OPNsense aggiungi all'utente ezyopn il permesso «Services: Unbound»"
+
+
+def size(mb): return f"{mb / 1000:.1f} GB" if mb >= 2000 else f"{mb} MB"
 
 
 def memory():
@@ -24,7 +28,7 @@ class Health(threading.Thread):
         """[{key, name, state: ok|off|wait|warn|bad, text, fix, page}]"""
         s, now, out = self.svc, time.time(), []
         young = now - self.born < 300
-        def add(key, name, state, text="", fix="", page=""): out.append({"key": key, "name": name, "state": state, "text": str(text)[:300], "fix": fix, "page": page})
+        def add(key, name, state, text="", fix="", page=""): out.append({"key": key, "name": name, "state": state, "text": plain(text)[:300], "fix": fix, "page": page})
         def part(key, name, on, error, page, good="", fix="", off=""):
             fix = fix if not error or "403" in str(error) or not fix.startswith("In OPNsense aggiungi") else ""
             add(key, name, "off" if not on else "bad" if error else "ok", off if not on else error or good, fix if error else "", page)
@@ -78,11 +82,11 @@ class Health(threading.Thread):
         add("nuclei", "Controllo dei dispositivi", "off" if not s.nuclei else "ok" if there else "bad", "" if there or not s.nuclei else "Il suo servizio non risponde", "" if there else "Nel container: " + ("systemctl restart ezyopn-scan" if s.nuclei else "ezyopn --enable-nuclei"), "")
         part("virustotal", "VirusTotal", s.rep, s.rep and s.rep.error, "protection")
         f = s.finger and s.finger.view()
-        part("finger", "Riconoscimento dei dispositivi", f, f and f["error"], "settings", "" if not f or f["heard"] else "Nessun annuncio DHCP finora: arrivano quando un dispositivo si ricollega")
+        part("finger", "Riconoscimento dei dispositivi", f, f and f["error"], "names", "" if not f or f["heard"] else "Nessun annuncio DHCP finora: arrivano quando un dispositivo si ricollega")
         # verso fuori
         bad = [f"{n}: {x.error}" for n, x in s.notify.sinks.items() if x.error]
-        part("notify", "Notifiche", s.notify.sinks, "; ".join(bad), "settings", fix="Prova un invio dalle Impostazioni")
-        for k, name, page in (("ai", "Ettore", "ettore"), ("claude", "Indagini con Claude", "settings"), ("tail", "Tailscale", "vpn"), ("tunnel", "Accesso con Cloudflare", "")):
+        part("notify", "Notifiche", s.notify.sinks, "; ".join(bad), "notify", fix="Prova un invio dalla pagina Notifiche")
+        for k, name, page in (("ai", "Ettore", "ettore"), ("claude", "Indagini con Claude", "claude"), ("tail", "Tailscale", "vpn"), ("tunnel", "Accesso con Cloudflare", "")):
             x = self.slow.get(k)
             on = {"ai": s.ettore and s.ettore.auto, "claude": s.claude_ai, "tail": c, "tunnel": s.cfg.get("access", {}).get("enabled")}[k]
             if not on: add(k, name, "off", "", "", page)
@@ -101,7 +105,7 @@ class Health(threading.Thread):
         total, free = memory()
         d = shutil.disk_usage(os.path.dirname(s.backup.folder) or "/")
         low, full = total and free < max(50, total * .08), d.free < 200e6 or d.used / d.total > .92
-        add("space", "Memoria e disco del container", "warn" if low or full else "ok", f"Liberi {free} MB di memoria su {total}, {d.free / 1e9:.1f} GB di disco su {d.total / 1e9:.1f}".replace(".", ","), "Nella shell di Proxmox: pct set 105 --memory 1024" if low else "Nella shell di Proxmox: pct resize 105 rootfs +2G" if full else "")
+        add("space", "Memoria e disco del container", "warn" if low or full else "ok", f"Liberi {size(free)} di memoria su {size(total)}, {d.free / 1e9:.1f} GB di disco su {d.total / 1e9:.1f}".replace(".", ","), "Nella shell di Proxmox: pct set 105 --memory 1024" if low else "Nella shell di Proxmox: pct resize 105 rootfs +2G" if full else "")
         return out
 
     def look(self):

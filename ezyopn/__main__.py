@@ -337,7 +337,7 @@ class Service:
 
     def notify_test(self, b):
         if not self.notify.sinks: raise rules.RuleError("Le notifiche non sono attive. Nel container esegui: ezyopn --enable-notify")
-        self.notify.push("test", "Prova di EzyOpn", "Se la leggi, le notifiche funzionano.", "settings", force=True)
+        self.notify.push("test", "Prova di EzyOpn", "Se la leggi, le notifiche funzionano.", "notify", force=True)
         return {"ok": True}
 
     def vpn(self, q):
