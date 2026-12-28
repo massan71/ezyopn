@@ -807,7 +807,7 @@ Object.assign(pages, {
       el("h2", {}, "Elenchi tuoi"), mine.length ? el("div", { class: "card list" }, ...mine.map(row)) : null, el("div", { class: "two" }, el("a", { class: "btn main", href: "#ready" }, "Elenchi pronti"), el("a", { class: "btn", href: "#list" }, "Aggiungi il tuo")),
       el("details", { class: "card" }, el("summary", {}, el("b", {}, w.macs.length ? `Avvisi per ${w.macs.length === 1 ? "un dispositivo" : w.macs.length + " dispositivi"}` : "Avvisi per tutti i dispositivi")), el("div", {}, el("div", { class: "mute" }, "Nessuna scelta vuol dire tutti." + (w.free ? " Chi hai escluso dal registro dei siti resta escluso anche qui." : "")), await devicePicks(w.macs, v => w.macs = v), act("Salva", "", async () => { await api("/api/watch", { macs: w.macs }); await show(); }, say))),
       el("div", { class: "mute" }, "«Blocca» vale per tutta la casa. Per un gruppo usa la pagina Filtri; per un dispositivo o a orari crea una regola. «Mi fido» spegne gli avvisi di protezione che riguardano quell'elenco: restano solo nello storico. Un avviso al giorno per dispositivo e per elenco; si cancellano dopo sette giorni."),
-      el("div", { class: "mute" }, "Il confronto si fa qui. Sul telefono arriva solo «C'è un avviso sui siti»: il nome del sito e il dispositivo non vanno a Ettore, a Claude o al SIEM. A volte è un'app o una pubblicità a chiedere un sito, non una persona.")];
+      el("div", { class: "mute" }, "Il confronto si fa qui. Sul telefono arriva solo «C'è un avviso sui siti»: il nome del sito e il dispositivo non vanno a Ettore o al SIEM, e a Claude solo se lo permetti nella sua pagina. A volte è un'app o una pubblicità a chiedere un sito, non una persona.")];
   },
   async ready() {
     await getCaps();
@@ -1147,7 +1147,11 @@ Object.assign(pages, {
       el("div", { class: "card list" }, info("Server MCP", c.env.EZYOPN_URL, "Attivo"), info("Ultimo collegamento", c.last ? "" : "Claude non è ancora riuscito a collegarsi", c.last ? when(c.last) : "Mai"),
         el("a", { class: "row", href: "#proposals" }, el("div", {}, el("b", {}, "Proposte"), el("small", {}, "Le applichi solo tu")), el("div", { class: "num" }, caps.proposals ? caps.proposals + " in attesa" : "›"))),
       el("div", { class: "card" }, el("div", { class: "row1" }, el("div", {}, el("b", {}, "Può scrivere i nomi"), el("div", { class: "mute" }, "Dà i nomi ai dispositivi senza chiederti l'approvazione ogni volta. Pause, blocchi e regole restano proposte")),
-        el("button", { type: "button", role: "switch", class: "switch", "aria-checked": String(c.names), "aria-label": "Può scrivere i nomi", onclick: async () => { try { await api("/api/claude/can", { names: !c.names }); await show(); } catch (x) { fail(x, say); } } })), say),
+        el("button", { type: "button", role: "switch", class: "switch", "aria-checked": String(c.names), "aria-label": "Può scrivere i nomi", onclick: async () => { try { await api("/api/claude/can", { names: !c.names }); await show(); } catch (x) { fail(x, say); } } })),
+        el("div", { class: "row1" }, el("div", {}, el("b", {}, "Può leggere gli allarmi sui siti"), el("div", { class: "mute" }, "Claude vede quale dispositivo ha chiesto quale sito dei tuoi elenchi. Il registro completo dei siti visitati resta qui")),
+          el("button", { type: "button", role: "switch", class: "switch", "aria-checked": String(c.sites), "aria-label": "Può leggere gli allarmi sui siti", onclick: async () => {
+            if (!c.sites && !confirm("Far leggere a Claude gli allarmi sui siti?\n\nI nomi dei siti e dei dispositivi escono di casa e vanno ad Anthropic, anche quelli delle altre persone. Puoi spegnerlo quando vuoi.")) return;
+            try { await api("/api/claude/can", { sites: !c.sites }); await show(); } catch (x) { fail(x, say); } } })), say),
       el("details", { class: "card", open: !c.last }, el("summary", {}, el("b", {}, "Come collegarlo")), el("ol", {},
         el("li", {}, "Sul computer con Claude scarica il ponte:", el("pre", {}, "cd ~ && curl -fsSLO https://raw.githubusercontent.com/massan71/ezyopn/main/tools/ezyopn-mcp.py")),
         el("li", {}, "In Claude, Impostazioni, Sviluppatore, Modifica configurazione. Dentro «mcpServers» aggiungi, separato da una virgola dagli altri:", el("pre", {}, conf)),

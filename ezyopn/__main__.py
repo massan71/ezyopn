@@ -412,7 +412,7 @@ class Service:
         if a.get("cert_file"):
             with open(a["cert_file"]) as f: pem = f.read()
             env["EZYOPN_FINGERPRINT"] = hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem.split("-----END CERTIFICATE-----")[0] + "-----END CERTIFICATE-----\n")).hexdigest()
-        return {"enabled": bool(self.cfg.get("mcp", {}).get("enabled")), "last": self.store.meta("mcp_last"), "refused": self.store.meta("mcp_refused"), "names": self.store.meta("mcp_names") is True, "env": env,
+        return {"enabled": bool(self.cfg.get("mcp", {}).get("enabled")), "last": self.store.meta("mcp_last"), "refused": self.store.meta("mcp_refused"), "names": self.store.meta("mcp_names") is True, "sites": self.store.meta("mcp_sites") is True, "env": env,
                 "tools": [{"name": k, "about": v[1], "reads": k.startswith("leggi_")} for k, v in server.tools.items()]}
 
     def proposals(self, q):
@@ -421,8 +421,10 @@ class Service:
         return self.store.rows("SELECT id, ts, kind, sentence, reason, state FROM proposals ORDER BY state='in attesa' DESC, id DESC LIMIT 50")
 
     def claude_can(self, b):
-        self.store.set_meta("mcp_names", b.get("names") is True)
-        self.audit("Claude " + ("può" if b.get("names") is True else "non può più") + " scrivere i nomi dei dispositivi", "app")
+        for k, what in (("names", "scrivere i nomi dei dispositivi"), ("sites", "leggere gli allarmi sui siti")):
+            if k not in b: continue
+            self.store.set_meta("mcp_" + k, b[k] is True)
+            self.audit("Claude " + ("può " if b[k] is True else "non può più ") + what, "app")
         return {"ok": True}
 
     def decide(self, b):

@@ -172,8 +172,12 @@ class Server:
                                      "testo": e["text"], "dettaglio": e["detail"], "altro_indirizzo": e["other"], "volte": e["n"]} for e in v["events"]]}
 
     def alarms(self, a):
-        by, w = {m: i for i, m in self._ids().items()}, self.svc.world()
-        return [{"quando": self._when(x["ts"]), "testo": x["message"], "dispositivo": by.get(x["mac"]), "nome": w.name(x["mac"]) if x["mac"] in w.devices else None, "visto": bool(x["handled"])} for x in self.svc.alarms(None) if x["kind"] != "site"][:30]
+        by, w, sites = {m: i for i, m in self._ids().items()}, self.svc.world(), self.store.meta("mcp_sites") is True
+        rows = self.svc.alarms(None)
+        out = [{"quando": self._when(x["ts"]), **({"tipo": "siti"} if x["kind"] == "site" else {}), "testo": x["message"], "dispositivo": by.get(x["mac"]), "nome": w.name(x["mac"]) if x["mac"] in w.devices else None, "visto": bool(x["handled"])} for x in rows if sites or x["kind"] != "site"][:30]
+        hidden = 0 if sites else sum(x["kind"] == "site" and not x["handled"] for x in rows)
+        if hidden: out.append({"non_mostrati": hidden, "motivo": "Allarmi sui siti ancora da vedere. Li leggi solo se la persona accende «Può leggere gli allarmi sui siti» in EzyOpn, pagina Claude."})
+        return out
 
     def rules(self, a):
         p = self.svc.rules_page(None)

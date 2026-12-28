@@ -1839,7 +1839,12 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual((w(self.TV), w(self.CAM)), ("TV sala", "Ingresso")); self.assertRaises(rules.RuleError, s.decide, {"id": p["id"], "ok": True}); call((tv, "No")); s.decide({"id": s.proposals(None)[0]["id"], "ok": False}); self.assertEqual(w(self.TV), "TV sala")
             s.claude_can({"names": True}); text, bad = call((tv, "Televisore")); self.assertEqual((bad, w(self.TV)), (False, "Televisore")); self.assertIn("TV sala → Televisore", text); self.assertTrue(s.store.one("SELECT 1 FROM audit WHERE who='Claude' AND message LIKE '%TV sala → Televisore%'")); self.assertFalse([x for x in s.proposals(None) if x["state"] == "in attesa"])
             for x in (((tv, "a" * 41),), ((tv, "a"), (tv, "b")), ((999, "x"),), (), ((tv, 5),)): self.assertTrue(call(*x)[1])
-            self.assertEqual(w(self.TV), "Televisore"); call((tv, "")); self.assertEqual(w(self.TV), before); self.assertIn("in attesa", m._run("proponi_pausa", {"dispositivo": tv, "azione": "pausa", "minuti": 5, "motivo": "x"})[0]); s.claude_can({}); self.assertFalse(s.store.meta("mcp_names"))
+            self.assertEqual(w(self.TV), "Televisore"); call((tv, "")); self.assertEqual(w(self.TV), before); self.assertIn("in attesa", m._run("proponi_pausa", {"dispositivo": tv, "azione": "pausa", "minuti": 5, "motivo": "x"})[0]); s.claude_can({"names": False}); self.assertFalse(s.store.meta("mcp_names"))
+            # allarmi sui siti: di base si sa solo quanti sono
+            s.alarm("site", self.TV, "Adulti: ha chiesto segreto.example", about={"site": "segreto.example"}); s.alarm("strange", self.TV, "Sta usando Tor"); read = lambda: m._run("leggi_allarmi", {})[0]
+            self.assertNotIn("segreto", read()); self.assertEqual(json.loads(read())[-1]["non_mostrati"], 1); s.claude_can({"names": True}); self.assertNotIn("segreto", read())  # un permesso non ne porta un altro
+            s.claude_can({"sites": True}); self.assertTrue(s.store.meta("mcp_names")); x = next(x for x in json.loads(read()) if x.get("tipo") == "siti"); self.assertEqual((x["testo"], x["dispositivo"], x["visto"]), ("Adulti: ha chiesto segreto.example", tv, False)); self.assertNotIn("non_mostrati", read())
+            s.claude_can({"sites": False}); self.assertNotIn("segreto", read())
         finally:
             s.stop.set(); th.join(20)
 

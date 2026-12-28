@@ -220,7 +220,7 @@ OPNsense non ha permessi di sola lettura per queste pagine: ognuno dà anche la 
 
 **Altri elenchi pronti.** In Filtri, oppure accanto a quelli tuoi: si attivano con un interruttore, che li blocca per tutta la casa, e restano spenti finché non li scegli. Vengono da [OISD](https://github.com/sjhgvr/oisd) (GPL-3.0), [StevenBlack](https://github.com/StevenBlack/hosts) (MIT), [HaGeZi](https://github.com/hagezi/dns-blocklists) (GPL-3.0), [Echap](https://github.com/AssoEchap/stalkerware-indicators) e [ShadowWhisperer](https://github.com/ShadowWhisperer/BlockLists) (pubblico dominio). EzyOpn contiene solo i loro indirizzi, non i file.
 
-**Avvisi sui siti.** Spenti all'inizio: si accendono da Allarmi, Scegli, Siti da controllare. EzyOpn scarica gli elenchi di [HaGeZi](https://github.com/hagezi/dns-blocklists) (GPL-3.0) e fa il confronto da sé; servono le statistiche di Unbound, non il registro dei siti. Puoi aggiungere fino a 20 elenchi, da un indirizzo https o scritti a mano. Un avviso al giorno per dispositivo e per elenco, conservato sette giorni. Il nome del sito e il dispositivo non vanno a ntfy, webhook, SIEM, Ettore o Claude. Avvisa chi vive in casa prima di accenderli.
+**Avvisi sui siti.** Spenti all'inizio: si accendono da Allarmi, Scegli, Siti da controllare. EzyOpn scarica gli elenchi di [HaGeZi](https://github.com/hagezi/dns-blocklists) (GPL-3.0) e fa il confronto da sé; servono le statistiche di Unbound, non il registro dei siti. Puoi aggiungere fino a 20 elenchi, da un indirizzo https o scritti a mano. Un avviso al giorno per dispositivo e per elenco, conservato sette giorni. Il nome del sito e il dispositivo non vanno a ntfy, webhook, SIEM o Ettore; a Claude solo se accendi «Può leggere gli allarmi sui siti». Avvisa chi vive in casa prima di accenderli.
 
 **CrowdSec.** Facoltativo, con un account gratuito. L'alias `crowdsec`, con le credenziali, lo crei tu in OPNsense: i passi sono in Protezione. EzyOpn controlla solo che esista e non legge le credenziali.
 
@@ -375,7 +375,7 @@ Stampa gli interruttori da copiare nella configurazione, uno per gruppo e modali
 pct exec 105 -- /usr/local/sbin/ezyopn --enable-mcp
 ```
 
-Stampa i comandi per Claude Code e per l'app Claude sul computer, che si collegano dalla rete di casa con [un piccolo ponte](tools/ezyopn-mcp.py). Claude legge lo stato della rete e prepara proposte: le approvi o rifiuti nell'app, e scadono dopo 24 ore. Può anche dare i nomi ai dispositivi: come proposta, oppure subito se accendi «Può scrivere i nomi» nella pagina Claude. Pause, blocchi e regole passano sempre da te. Non riceve MAC, chiavi o password.
+Stampa i comandi per Claude Code e per l'app Claude sul computer, che si collegano dalla rete di casa con [un piccolo ponte](tools/ezyopn-mcp.py). Claude legge lo stato della rete e prepara proposte: le approvi o rifiuti nell'app, e scadono dopo 24 ore. Può anche dare i nomi ai dispositivi: come proposta, oppure subito se accendi «Può scrivere i nomi» nella pagina Claude. Pause, blocchi e regole passano sempre da te. Gli allarmi sui siti li legge solo se accendi «Può leggere gli allarmi sui siti», spento all'inizio: i nomi dei siti e dei dispositivi vanno allora ad Anthropic. Non riceve MAC, chiavi o password.
 
 ## Comandi
 
