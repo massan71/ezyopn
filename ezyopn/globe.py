@@ -1,6 +1,7 @@
 """Mappa dal vivo: in che paese stanno gli indirizzi con cui parla la casa. L'elenco si scarica intero e si consulta qui: nessun indirizzo esce per essere cercato."""
 import array, bisect, collections, hashlib, ipaddress, json, logging, os, threading, time
 from . import lookout
+from .inventory import plain
 
 log = logging.getLogger("mappa")
 URL = "https://github.com/sapics/ip-location-db/releases/download/%s/server-country-ipv%d-num.csv%s"  # dove stanno i server; libero, PDDL
@@ -11,7 +12,7 @@ class World(threading.Thread):
     def __init__(self, svc, folder):
         super().__init__(daemon=True, name="mappa")
         self.svc, self.store, self.path, self.fetch = svc, svc.store, os.path.join(folder, "paesi"), lookout.fetch
-        self.wake, self.error, self.busy, self.at, self.data, self.watched = threading.Event(), None, False, 0, {}, 0
+        self.wake, self.error, self.busy, self.at, self.data, self.watched, self.tried = threading.Event(), None, False, 0, {}, 0, 0
         self.ring, self.n = collections.deque(maxlen=1500), 0
 
     # --- elenco dei paesi
@@ -72,10 +73,10 @@ class World(threading.Thread):
         while not self.svc.stop.is_set():
             # si scarica solo se qualcuno apre la mappa, e poi una volta alla settimana finche' la si usa
             if time.time() - (self.store.meta("world_seen") or 0) < IDLE and time.time() - self.at > WEEK:
-                self.busy = True
+                self.busy, self.tried = True, time.time()
                 try: self.download(); self.error = None
                 except Exception as e:
-                    self.error = str(e)
+                    self.error = plain(e).rstrip(".")
                     log.warning("elenco dei paesi: %s", e)
                 self.busy = False
             self.wake.wait(1800)
@@ -94,7 +95,7 @@ class World(threading.Thread):
         now, w, T = time.time(), self.svc.world(), self.svc.traffic
         self.watched = now
         if now - (self.store.meta("world_seen") or 0) > 3600: self.store.set_meta("world_seen", now)
-        if not self.data and not self.busy and not self.error: self.wake.set()
+        if not self.data and not self.busy and now - self.tried > 120: self.wake.set()  # chi guarda la mappa non aspetta mezz'ora
         by, names, stop, lost = {}, {}, {}, 0
         def who(m):
             if m and m not in names: names[m] = w.name(m)

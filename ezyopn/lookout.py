@@ -60,14 +60,14 @@ class Nets:
         return any(v == a.version and (x >> size - p << size - p) in s for (v, p), s in self.by.items())
 
 
-def address(url):
+def address(url, most=500):
     """Solo https verso Internet: un elenco non deve diventare un modo per interrogare la rete di casa."""
     url = str(url).strip()
     try:
         u = urlsplit(url)
         ok = u.scheme == "https" and u.hostname and "." in u.hostname and not u.username and not u.password and u.port in (None, 443)
     except ValueError: ok = False
-    if not ok or len(url) > 500 or re.search(r"[\s,\"'\\\x00-\x1f\x7f-\uffff]", url): raise RuleError("Indirizzo non valido: deve iniziare con https:// e non contenere spazi, virgole o password.")
+    if not ok or len(url) > most or re.search(r"[\s,\"'\\\x00-\x1f\x7f-\uffff]", url): raise RuleError("Indirizzo non valido: deve iniziare con https:// e non contenere spazi, virgole o password.")
     return url
 
 
@@ -78,7 +78,7 @@ class Safe(urllib.request.HTTPRedirectHandler):
 
 
 def public(url):
-    host = urlsplit(address(url)).hostname
+    host = urlsplit(address(url, 4000)).hostname  # GitHub rimanda a indirizzi firmati, lunghi quasi mille caratteri
     if not all(ipaddress.ip_address(x[4][0].split("%")[0]).is_global for x in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)): raise RuleError("L'indirizzo porta dentro la rete di casa.")
 
 

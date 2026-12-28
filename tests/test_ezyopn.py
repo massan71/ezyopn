@@ -75,6 +75,13 @@ class Unit(unittest.TestCase):
         js = read("app.js") + read("more.js") + read("globe.js"); there = set(re.findall(r"^  (?:async )?(\w+)\(.*\) \{", js, re.M)) | set(re.findall(r'^  (\w+): \["', js, re.M)); nav = set(re.findall(r'href="#(\w+)"', read("index.html")))
         self.assertEqual(nav - there, set()); self.assertEqual({x for x in re.findall(r'"#(\w+)[/"]', js) if not re.fullmatch("[0-9A-F]{6}|fff", x)} - there - {"fxsay"}, set()); self.assertGreater(len(nav), 25)
 
+    def test_redirect(self):
+        # GitHub rimanda a indirizzi lunghissimi: si seguono, ma mai dentro casa
+        far, S = "https://release-assets.example/x?sig=" + "a" * 900, lookout.Safe(); req = __import__("urllib.request").request.Request("https://github.example/x"); self.assertRaises(rules.RuleError, lookout.address, far)
+        with unittest.mock.patch.object(lookout.socket, "getaddrinfo", lambda *a, **k: [(0, 0, 0, "", ("93.184.216.34", 443))]): self.assertEqual(S.redirect_request(req, None, 302, "", {}, far).full_url, far)
+        with unittest.mock.patch.object(lookout.socket, "getaddrinfo", lambda *a, **k: [(0, 0, 0, "", ("192.168.1.1", 443))]): self.assertRaises(rules.RuleError, S.redirect_request, req, None, 302, "", {}, far)
+        self.assertRaises(rules.RuleError, S.redirect_request, req, None, 302, "", {}, "http://github.example/x")
+
     def test_order(self):
         self.assertEqual(sorted(["192.168.1.103", "", "192.168.1.17", "10.0.0.9", None, "192.168.1.2"], key=inventory.order), ["10.0.0.9", "192.168.1.2", "192.168.1.17", "192.168.1.103", "", None])
 
@@ -904,7 +911,7 @@ class EndToEnd(unittest.TestCase):
         G.fetch = fetch
         try:
             self.assertEqual(asked, []); self.assertFalse(G.live()); files["bad"] = True  # finche' nessuno apre la mappa non si scarica niente
-            v = s.globe.view({}); self.assertTrue(wait(lambda: G.error)); self.assertIn("impronta", G.error); self.assertFalse(G.view({})["ready"]); files.clear(); G.error = None; G.wake.set(); self.assertTrue(wait(lambda: G.data and not G.busy)); self.assertTrue(G.live())
+            v = s.globe.view({}); self.assertTrue(wait(lambda: G.error)); self.assertIn("impronta", G.error); self.assertFalse(G.view({})["ready"]); files.clear(); G.tried = 0; G.view({}); self.assertTrue(wait(lambda: G.data and not G.busy)); self.assertTrue(G.live())
             self.assertEqual([G.find(x) for x in ("5.1.2.3", "8.200.0.1", "9.9.9.9", "100.0.1.7", "2a00:1450::1", "0.0.0.1", "x")], ["RU", "US", "", "IT", "IE", "", ""]); self.assertEqual(G.data[4][0][:2].tolist(), [n("5.0.0.0"), n("8.0.0.0")])
             G.data = {}; G.load(); self.assertEqual(G.find("8.8.8.8"), "US")  # riletto dal disco
             with open(G.path, "r+b") as f: f.truncate(500)

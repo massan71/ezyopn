@@ -132,7 +132,7 @@ Object.assign(pages, {
         since = d.last; first = false;
         const halted = Object.values(d.stopped).reduce((a, s) => a + s[0] + s[1], 0);
         counts.replaceChildren(...[[d.countries.length, d.countries.length === 1 ? "paese" : "paesi"], [d.countries.reduce((a, c) => a + c.n, 0), "collegamenti"], [halted, "fermati"]].map(([n, t]) => el("div", {}, el("b", {}, num(n)), el("small", {}, t))));
-        note.textContent = !d.traffic ? "La misura del traffico è spenta: vedi solo i collegamenti fermati." : !d.ready ? d.error ? "Non riesco a scaricare l'elenco dei paesi. Riprovo tra mezz'ora." : "Scarico l'elenco dei paesi: succede solo la prima volta e dura meno di un minuto." : "";
+        note.textContent = !d.traffic ? "La misura del traffico è spenta: vedi solo i collegamenti fermati." : !d.ready ? d.error ? "Non riesco a scaricare l'elenco dei paesi: " + d.error + ". Riprovo tra un paio di minuti." : "Scarico l'elenco dei paesi: succede solo la prima volta e dura meno di un minuto." : "";
         note.hidden = !note.textContent;
         const latest = d.fresh.slice(-5).reverse();
         if (latest.length) feed.replaceChildren(el("h2", {}, "Appena fermati"), el("div", { class: "card list" }, ...latest.map(b => el("div", { class: "row" }, el("div", {}, el("b", {}, b.in ? `Da ${landName(b.cc)}` : `${d.names[b.mac] || "Non riconosciuto"} verso ${landName(b.cc)}`), el("small", {}, [b.ip, b.port && "porta " + b.port].filter(Boolean).join(", "))), el("div", { class: "num" }, hour(b.ts))))));
