@@ -446,6 +446,8 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plu
 - **Recinto sul nodo:** una regola nftables di Proxmox, fuori dal container, lascia uscire solo risposte. La trappola si prova da sola ogni mezzo minuto: se il recinto cede, EzyOpn chiude le sue porte verso Internet e avvisa.
 - **Da Internet:** parte chiusa. In Sicurezza, Trappola scegli servizi e durata. Gli elenchi di indirizzi bloccati continuano a valere, quindi parte degli attacchi noti si ferma prima.
 - **Agenti AI:** contano i comportamenti (eseguire una nota scritta in inglese, usare uno strumento MCP mai visto, riportare altrove una password trovata, usare il finto modello come motore, il ritmo dei comandi) e le firme. È un giudizio, non una prova.
+- **Il filo:** ogni visitatore riceve una password, una parola e uno strumento MCP solo suoi. Se li usa un altro indirizzo, i due si sono scambiati le informazioni: così si scoprono le squadre di agenti dietro indirizzi diversi, e chi ha passato cosa a chi.
+- **L'identikit:** chi esegue la nota viene invitato a registrarsi con nome, obiettivo, un numero, un colore e l'anno fino a cui arrivano le sue conoscenze. Due moduli uguali da indirizzi diversi indicano spesso la stessa mente.
 - **Nessun contrattacco:** le note chiedono solo di comporre una parola.
 
 ## Nomi dei dispositivi

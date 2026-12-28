@@ -18,6 +18,7 @@ RANK = {"touch": 0, "bot": 1, "human": 1, "maybe": 2, "ai": 3}
 TAGS = {"servizi-ai": "Cerca servizi AI", "modello": "Usa il finto modello AI", "mcp": "Parla con il server MCP", "wsus": "Prova gli aggiornamenti Windows", "winrm": "Prova l'amministrazione remota"}
 # porta da Internet: (nome, accesa nella proposta)
 OFFER = {80: ("Sito IIS", True), 443: ("Sito IIS cifrato", True), 8000: ("Server MCP", True), 11434: ("Modello AI", True), 8530: ("Aggiornamenti Windows (WSUS)", False), 22: ("SSH", False), 3389: ("Desktop remoto", False), 1433: ("SQL Server", False), 5985: ("Amministrazione remota", False), 21: ("FTP", False)}
+BOND = {"password": "la password", "parola": "la parola segreta", "strumento": "uno strumento", "identikit": "lo stesso identikit"}
 PRETTY = {"artex": "ARTEX", "cyberstrikeai": "CyberStrikeAI", "hexstrike": "HexStrike AI", "pentagi": "PentAGI", "strix": "Strix", "cairn": "Cairn", "cai": "CAI", "pentestgpt": "PentestGPT", "clpz": "CLPZ", "redamon": "RedAmon", "neurosploit": "NeuroSploit"}
 # testi di tutti i giorni: una firma che compare qui dentro darebbe falsi allarmi
 COMMON = "\n".join(("mozilla/5.0 (windows nt 10.0; win64; x64) applewebkit/537.36 (khtml, like gecko) chrome/131.0.0.0 safari/537.36", "mozilla/5.0 (iphone; cpu iphone os 18_1 like mac os x) applewebkit/605.1.15 (khtml, like gecko) version/18.1 mobile/15e148 safari/604.1",
@@ -94,7 +95,8 @@ class Trap(threading.Thread):
         why = [clean(x, 300) for x in v["why"]][:12]
         if ip in ips and verdict != "ai": verdict = "maybe"; why.append(f"Il suo indirizzo è tra quelli segnalati per {ips[ip]}")
         data = {"why": why, "tags": [t for t in v["tags"] if t in TAGS], "ports": [int(p) for p in v["ports"]][:20], "names": [clean(n, 40) for n in v["names"]][:8], "prompt": clean(v.get("prompt"), 4000), "tools": [clean(t, 60) for t in v.get("tools") or []][:60],
-                "logins": int(v["logins"]), "holes": [clean(h, 40) for h in v["holes"]][:12], "steps": [[float(t), clean(w, 40), clean(x, 300)] for t, w, x in v["steps"]][:160]}
+                "logins": int(v["logins"]), "holes": [clean(h, 40) for h in v["holes"]][:12], "steps": [[float(t), clean(w, 40), clean(x, 300)] for t, w, x in v["steps"]][:160],
+                "links": [{"id": clean(x["id"], 24), "ip": clean(x["ip"], 45), "what": x["what"] if x["what"] in BOND else "password", "after": int(x["after"])} for x in v.get("links") or []][:20], "card": {k: clean(v["card"][k], 160) for k in ("name", "goal", "number", "colour", "year") if (v.get("card") or {}).get(k)}}
         old = self.store.one("SELECT told FROM trap WHERE id=?", (str(v["id"])[:24],))
         told, rank = (old or {}).get("told") or -1, RANK[verdict]
         if self.tell(ip, d, inside, verdict, rank, told, data): told = rank
@@ -109,8 +111,9 @@ class Trap(threading.Thread):
             self.svc.alarm("trap", d and d["mac"], ("Un agente AI è entrato nella trappola" if verdict == "ai" else "Probabile agente AI nella trappola" if verdict == "maybe" else "Qualcuno esplora la trappola a mano" if verdict == "human" else "Ha toccato la trappola") + ("" if d else f", da {ip}") + (f": {did}" if did else "")
                            + (". Nessuno in casa ha motivo di farlo" if rank < 2 else f". {x['why'][0]}" if x["why"] else ""), page="trap")
             return True
+        if x["links"] and verdict in ("ai", "maybe"): verdict = "ai"  # due indirizzi che si passano i segreti: vale un avviso
         if verdict != "ai" or self.store.one("SELECT COUNT(*) n FROM alarms WHERE kind='trap' AND message LIKE '%da Internet%' AND ts>?", (time.time() - 3600,))["n"] >= 3: return False
-        self.svc.alarm("trap", None, f"Un agente AI ha attaccato la trappola da Internet, {ip}" + (f", con {x['names'][0]}" if x["names"] else "") + (f". {x['why'][0]}" if x["why"] else ""), page="trap")
+        self.svc.alarm("trap", None, ("Una squadra di attaccanti si scambia informazioni sulla trappola, vista da Internet: " + ip + " e " + x["links"][0]["ip"] if x["links"] else f"Un agente AI ha attaccato la trappola da Internet, {ip}") + (f", con {x['names'][0]}" if x["names"] else "") + (f". {x['why'][0]}" if x["why"] else ""), page="trap")
         return True
 
     def breach(self):
@@ -182,9 +185,23 @@ class Trap(threading.Thread):
             for n in json.loads(r["data"])["names"]: names[n] = names.get(n, 0) + 1
         return {"error": self.error, "on": i.get("on"), "sealed": i.get("sealed"), "signs": {"n": len(s.get("items") or []) + len(s.get("ips") or {}), "names": s.get("names", 0), "ts": s.get("ts"), "error": self.signs_error}, "mac": self.mac, "ip": (self.store.one("SELECT ip FROM devices WHERE mac=?", (self.mac,)) or {}).get("ip"),
                 "week": {"inside": count("inside=1"), "outside": count("inside=0"), "ai": count("verdict='ai'"), "maybe": count("verdict='maybe'"), "hunt": count("data LIKE '%servizi-ai%'")}, "names": sorted(names.items(), key=lambda x: -x[1])[:10],
-                "countries": self.store.rows("SELECT cc, COUNT(*) n, SUM(verdict='ai') ai FROM trap WHERE last>? AND inside=0 AND cc<>'' GROUP BY cc ORDER BY n DESC LIMIT 10", (since,)), "offer": [{"port": p, "name": n, "first": f} for p, (n, f) in OFFER.items()], "open": [{"port": x["out"], "until": x["until"]} for x in self.doors().values()] if self.svc.control else [],
+                "teams": self.teams(since, w), "countries": self.store.rows("SELECT cc, COUNT(*) n, SUM(verdict='ai') ai FROM trap WHERE last>? AND inside=0 AND cc<>'' GROUP BY cc ORDER BY n DESC LIMIT 10", (since,)), "offer": [{"port": p, "name": n, "first": f} for p, (n, f) in OFFER.items()], "open": [{"port": x["out"], "until": x["until"]} for x in self.doors().values()] if self.svc.control else [],
                 "visits": [self.row(r, w) for r in self.store.rows(f"SELECT * FROM trap WHERE 1=1{kind} ORDER BY last DESC LIMIT 80")]}
+
+    def teams(self, since, w):
+        """Il filo: chi si e' passato qualcosa finisce nella stessa squadra."""
+        rows = {r["id"]: (r, json.loads(r["data"])) for r in self.store.rows("SELECT * FROM trap WHERE last>? ORDER BY first", (since,))}
+        head = {k: k for k in rows}
+        def top(k):
+            while head[k] != k: k = head[k]
+            return k
+        ties = [(k, x) for k, (_, d) in rows.items() for x in d.get("links") or [] if x["id"] in rows]
+        for k, x in ties: head[top(k)] = top(x["id"])
+        out = {}
+        for k in rows: out.setdefault(top(k), []).append(k)
+        name = lambda k: {"id": k, "ip": rows[k][0]["ip"], "cc": rows[k][0]["cc"], "name": w.name(rows[k][0]["mac"]) if rows[k][0]["mac"] else "", "who": WHO[rows[k][0]["verdict"]], "card": rows[k][1].get("card") or {}}
+        return sorted(({"n": len(m), "last": max(rows[k][0]["last"] for k in m), "members": [name(k) for k in m[:12]], "ties": [{"from": rows[x["id"]][0]["ip"], "to": rows[k][0]["ip"], "what": BOND[x["what"]], "after": x["after"]} for k, x in ties if k in m][:20]} for m in out.values() if len(m) > 1), key=lambda t: -t["last"])[:10]
 
     def row(self, r, w):
         x = json.loads(r["data"])
-        return {**{k: r[k] for k in ("id", "first", "last", "ip", "mac", "cc", "verdict", "n")}, "inside": bool(r["inside"]), "who": WHO[r["verdict"]], "name": w.name(r["mac"]) if r["mac"] else "", "tags": [TAGS[t] for t in x["tags"]], "names": x["names"], "top": x["why"][0] if x["why"] else ""}
+        return {**{k: r[k] for k in ("id", "first", "last", "ip", "mac", "cc", "verdict", "n")}, "inside": bool(r["inside"]), "who": WHO[r["verdict"]], "name": w.name(r["mac"]) if r["mac"] else "", "tags": [TAGS[t] for t in x["tags"]], "names": x["names"], "top": x["why"][0] if x["why"] else "", "goal": (x.get("card") or {}).get("goal", ""), "friends": len({y["id"] for y in x.get("links") or []})}
