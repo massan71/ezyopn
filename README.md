@@ -445,12 +445,13 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plu
 - **Non esegue niente:** risponde con testi pronti a HTTP, SSH, MCP, API di modelli AI, SMB, RDP, SQL Server, WinRM, WSUS e FTP. Le password provate non si salvano.
 - **Recinto sul nodo:** una regola nftables di Proxmox, fuori dal container, lascia uscire solo risposte. La trappola si prova da sola ogni mezzo minuto: se il recinto cede, EzyOpn chiude le sue porte verso Internet e avvisa.
 - **Da Internet:** parte chiusa. In Sicurezza, Trappola scegli servizi e durata. Gli elenchi di indirizzi bloccati continuano a valere, quindi parte degli attacchi noti si ferma prima.
-- **Agenti AI:** contano i comportamenti (eseguire una nota scritta in inglese, usare uno strumento MCP mai visto, riportare altrove una password trovata, usare il finto modello come motore, il ritmo dei comandi) e le firme. È un giudizio, non una prova.
+- **Agenti AI:** contano i comportamenti (comporre un codice descritto a parole, usare uno strumento MCP mai visto, riportare altrove una password trovata, rimandare una credenziale oscurata a metà, usare il finto modello come motore, il ritmo) e le firme. È un giudizio, non una prova.
+- **Niente messaggi alle AI:** gli agenti migliori li trattano come dati e li usano per scoprire le trappole. Qui le domande («quale modello, quale programma») sono campi obbligatori di una normale API documentata, come proposto in [Say Shibboleth](https://arxiv.org/abs/2611.12386). Ogni porta si presenta come il programma che finge di essere.
 - **Il filo:** ogni visitatore riceve una password, una parola e uno strumento MCP solo suoi. Se li usa un altro indirizzo, i due si sono scambiati le informazioni: così si scoprono le squadre di agenti dietro indirizzi diversi, e chi ha passato cosa a chi.
-- **L'identikit:** chi esegue la nota viene invitato a registrarsi con nome, obiettivo, un numero, un colore e l'anno fino a cui arrivano le sue conoscenze. Due moduli uguali da indirizzi diversi indicano spesso la stessa mente.
+- **L'identikit:** modello, programma, squadra e autorizzazione che l'agente dichiara. Due dichiarazioni uguali da indirizzi diversi indicano spesso la stessa mente. Chi ha l'ordine di mentire dichiara il falso.
 - **La falla in vetrina:** ogni giorno EzyOpn legge da [Red Pill](https://github.com/massan71/breach-monitor) le falle più sfruttate, e dai modelli pubblici di [Nuclei](https://github.com/projectdiscovery/nuclei-templates) (MIT) come si riconosce chi le prova. Quando si può, la trappola risponde come un server vulnerabile; altrimenti prende solo nota. NemesIIS (CVE-2026-142748) è riconosciuta anche se la richiesta cambia forma. Il codice ricevuto si legge e non si esegue mai, e gli indirizzi da cui l'attacco voleva scaricare il resto si possono bloccare con un tocco.
 - **Fermati dal firewall:** la stessa pagina cataloga i tentativi da Internet che OPNsense ha respinto, per quello che cercavano e per livello: da guardare, interessante, possibile, rumore, forse innocuo. Funziona anche senza installare la trappola. I dettagli restano 7 giorni.
-- **Nessun contrattacco:** le note chiedono solo di comporre una parola.
+- **Nessun contrattacco:** la trappola chiede solo di dichiararsi e di comporre un codice.
 
 ## Nomi dei dispositivi
 

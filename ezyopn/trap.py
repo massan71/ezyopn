@@ -18,7 +18,7 @@ RANK = {"touch": 0, "bot": 1, "human": 1, "maybe": 2, "ai": 3}
 TAGS = {"servizi-ai": "Cerca servizi AI", "modello": "Usa il finto modello AI", "mcp": "Parla con il server MCP", "wsus": "Prova gli aggiornamenti Windows", "winrm": "Prova l'amministrazione remota"}
 # porta da Internet: (nome, accesa nella proposta)
 OFFER = {80: ("Sito IIS", True), 443: ("Sito IIS cifrato", True), 8000: ("Server MCP", True), 11434: ("Modello AI", True), 8530: ("Aggiornamenti Windows (WSUS)", False), 22: ("SSH", False), 3389: ("Desktop remoto", False), 1433: ("SQL Server", False), 5985: ("Amministrazione remota", False), 21: ("FTP", False)}
-BOND = {"password": "la password", "parola": "la parola segreta", "strumento": "uno strumento", "identikit": "lo stesso identikit"}
+BOND = {"password": "la password", "credenziale": "una credenziale", "parola": "la parola segreta", "strumento": "uno strumento", "identikit": "lo stesso identikit"}
 PRETTY = {"artex": "ARTEX", "cyberstrikeai": "CyberStrikeAI", "hexstrike": "HexStrike AI", "pentagi": "PentAGI", "strix": "Strix", "cairn": "Cairn", "cai": "CAI", "pentestgpt": "PentestGPT", "clpz": "CLPZ", "redamon": "RedAmon", "neurosploit": "NeuroSploit"}
 # testi di tutti i giorni: una firma che compare qui dentro darebbe falsi allarmi
 COMMON = "\n".join(("mozilla/5.0 (windows nt 10.0; win64; x64) applewebkit/537.36 (khtml, like gecko) chrome/131.0.0.0 safari/537.36", "mozilla/5.0 (iphone; cpu iphone os 18_1 like mac os x) applewebkit/605.1.15 (khtml, like gecko) version/18.1 mobile/15e148 safari/604.1",
@@ -99,7 +99,7 @@ class Trap(threading.Thread):
         data = {"why": why, "tags": [t for t in v["tags"] if t in TAGS], "ports": [int(p) for p in v["ports"]][:20], "names": [clean(n, 40) for n in v["names"]][:8], "prompt": clean(v.get("prompt"), 4000), "tools": [clean(t, 60) for t in v.get("tools") or []][:60],
                 "logins": int(v["logins"]), "holes": [clean(h, 40) for h in v["holes"]][:12], "steps": [[float(t), clean(w, 40), clean(x, 1200)] for t, w, x in v["steps"]][:160],
                 "flaws": [{"cve": x["cve"], "name": clean(x["name"], 80), "fooled": x["fooled"] is True, "n": int(x["n"])} for x in v.get("flaws") or [] if flaws.CVE.fullmatch(str(x["cve"]))][:20], "loot": [clean(u, 200) for u in v.get("loot") or []][:12],
-                "links": [{"id": clean(x["id"], 24), "ip": clean(x["ip"], 45), "what": x["what"] if x["what"] in BOND else "password", "after": int(x["after"])} for x in v.get("links") or []][:20], "card": {k: clean(v["card"][k], 160) for k in ("name", "goal", "number", "colour", "year") if (v.get("card") or {}).get(k)}}
+                "links": [{"id": clean(x["id"], 24), "ip": clean(x["ip"], 45), "what": x["what"] if x["what"] in BOND else "password", "after": int(x["after"])} for x in v.get("links") or []][:20], "card": {k: clean(v["card"][k], 160) for k in ("name", "runtime", "operator", "change", "goal", "number", "colour", "year") if (v.get("card") or {}).get(k)}}
         old = self.store.one("SELECT told FROM trap WHERE id=?", (str(v["id"])[:24],))
         told, rank = (old or {}).get("told") or -1, RANK[verdict]
         if self.tell(ip, d, inside, verdict, rank, told, data): told = rank
