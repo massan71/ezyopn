@@ -1,13 +1,13 @@
-"""Ascolta gli annunci DHCP dei dispositivi, senza mai rispondere. Processo a parte: legge pacchetti non fidati e gli serve solo la porta 67."""
+"""Ascolta gli annunci DHCP dei dispositivi, per il loro nome e il loro tipo, senza mai rispondere. Processo a parte: legge pacchetti non fidati e gli serve solo la porta 67."""
 import collections, json, socket, sys, time, tomllib
 
 CONFIG = "/etc/ezyopn/ezyopn.toml"
 
 
 def parse(p):
-    """{mac, fp, vendor} di una richiesta DHCP, oppure None. fp: le opzioni che il dispositivo chiede, nel suo ordine."""
+    """{mac, fp, vendor, host} di una richiesta DHCP, oppure None. fp: le opzioni che il dispositivo chiede, nel suo ordine."""
     if len(p) < 241 or p[0] != 1 or p[1] != 1 or p[2] != 6 or p[236:240] != b"\x63\x82\x53\x63": return None
-    i, kind, fp, vendor = 240, 0, [], ""
+    i, kind, fp, vendor, host = 240, 0, [], "", ""
     while i < len(p) and p[i] != 255:
         if p[i] == 0:
             i += 1
@@ -16,10 +16,11 @@ def parse(p):
         k, v = p[i], p[i + 2:i + 2 + p[i + 1]]
         i += 2 + len(v)
         if k == 53 and len(v) == 1: kind = v[0]
+        elif k == 12: host = "".join(c for c in v.decode("utf-8", "ignore") if c.isprintable())[:120]
         elif k == 55: fp = list(v)
         elif k == 60: vendor = "".join(c for c in v.decode("ascii", "ignore") if c.isprintable())[:120]
     if kind not in (1, 3) or not fp: return None  # chi cerca o chiede un indirizzo
-    return {"mac": ":".join(f"{b:02x}" for b in p[28:34]), "fp": ",".join(map(str, fp)), "vendor": vendor}
+    return {"mac": ":".join(f"{b:02x}" for b in p[28:34]), "fp": ",".join(map(str, fp)), "vendor": vendor, "host": host}
 
 
 def listen(sock, target, keep=lambda: True):

@@ -238,16 +238,17 @@ class Opnsense:
                      interface=a.get("intf_description") or a.get("intf"))
                 for a in r if not a.get("permanent") and not a.get("expired")]
 
-    def leases(self):
-        if self.dhcp == "none":
+    def leases(self, kind=None):
+        kind = kind or self.dhcp
+        if kind == "none":
             return []
-        r = self.get(LEASES[self.dhcp])
+        r = self.get(LEASES[kind])
         rows = r.get("rows") if isinstance(r, dict) else None
         if not isinstance(rows, list):
             raise OpnError("lease DHCP non leggibili")
         return [dict(mac=l.get("hwaddr"), ip=l.get("address"), name=l.get("hostname"), vendor=l.get("mac_info"),
                      interface=l.get("if_descr"))
-                for l in rows if self.dhcp != "kea" or l.get("state") == 0]
+                for l in rows if kind != "kea" or l.get("state") == 0]
 
     def status(self):
         t, m = self.get(TIME), (self.get(RES) or {}).get("memory") or {}

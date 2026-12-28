@@ -1,7 +1,7 @@
 import argparse, base64, getpass, hashlib, json, logging, os, queue, signal, socket, ssl, sys, threading, time, tomllib
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from . import address, api, apps, auth, backup, census, cipher, clock, console, control, detective, dns, doors, ettore, events, filterlog, fingerbank, fixed, habits, health, household, inventory, line, logs, lookout, mcp, notify, nuclei, omada, phone, protect, remote, reputation, rules, shaper, sites, speed, stats, tail, traffic, tunnel, update, upgrade, watch, signs
+from . import address, api, apps, auth, backup, census, cipher, clock, console, control, detective, dns, doors, ettore, events, filterlog, fingerbank, fixed, habits, health, household, inventory, line, logs, lookout, mcp, naming, notify, nuclei, omada, phone, protect, remote, reputation, rules, shaper, sites, speed, stats, tail, traffic, tunnel, update, upgrade, watch, signs
 from .opnsense import Opnsense, OpnError
 from .siem import Sender
 from .store import Store
@@ -55,7 +55,8 @@ class Service:
         x = cfg.get("gluetun", {})
         self.tunnel = tunnel.Tunnel(self, tunnel.Gluetun(x, secret("EZYOPN_GLUETUN_TOKEN"), lambda mac: (self.store.one("SELECT ip FROM devices WHERE mac=?", (mac,)) or {}).get("ip")), x["nic"]) if x.get("enabled") and cfg.get("control", {}).get("enabled") else None
         self.nuclei = nuclei.Nuclei(self, cfg["nuclei"].get("socket") or nuclei.SOCK) if cfg.get("nuclei", {}).get("enabled") else None
-        self.finger = fingerbank.Fingerbank(self, secret("EZYOPN_FINGERBANK_KEY"), os.path.dirname(os.path.abspath(cfg.get("database", "/var/lib/ezyopn/ezyopn.db"))), cfg["fingerbank"].get("url") or fingerbank.URL) if cfg.get("fingerbank", {}).get("enabled") else None
+        self.names = naming.Names(self, os.path.dirname(os.path.abspath(cfg.get("database", "/var/lib/ezyopn/ezyopn.db"))))
+        self.finger = fingerbank.Fingerbank(self, secret("EZYOPN_FINGERBANK_KEY"), cfg["fingerbank"].get("url") or fingerbank.URL) if cfg.get("fingerbank", {}).get("enabled") else None
         self.rep = reputation.Reputation(self, reputation.VirusTotal(secret("EZYOPN_VIRUSTOTAL_KEY"))) if cfg.get("virustotal", {}).get("enabled") else None
         self.census, self.cipher = census.Census(self), cipher.Cipher(self)
         self.doors, self.remote = doors.Doors(self), remote.Remote(self)
@@ -77,7 +78,7 @@ class Service:
                  "/api/rule/add": lambda b: self.need().add(b["spec"]), "/api/rule/confirm": lambda b: self.need().confirm(b["id"]),
                  "/api/rule/toggle": lambda b: self.need().toggle(b["id"], b["on"] is True), "/api/rule/delete": lambda b: self.need().delete(b["id"])}
         guard |= {"/api/group/save": self.group_save, "/api/group/delete": self.group_delete, "/api/group/pause": self.group_pause, "/api/group/extra": self.group_extra,
-                  "/api/mode": self.mode_set, "/api/mode/save": self.mode_save, "/api/settings": self.settings_save, "/api/filters": lambda b: self.need() and self.filters.save(b),
+                  "/api/mode": self.mode_set, "/api/mode/save": self.mode_save, "/api/settings": self.settings_save, "/api/names": self.names.save, "/api/filters": lambda b: self.need() and self.filters.save(b),
                   "/api/vpn": self.vpn_save, **{f"/api/vpn/{k}": (lambda b, k=k: getattr(self.module(), k)(b)) for k in ("setup", "attempt", "who", "never", "power", "another", "rotation", "update")}, "/api/backup": self.backup.save, "/api/address": lambda b: self.address.save(b), "/api/census": lambda b: self.census.save(b), "/api/cipher": lambda b: self.cipher.save(b), "/api/fluid": lambda b: self.fluid.save(b), "/api/clock": lambda b: self.clock.save(b), "/api/doors": self.doors.save, "/api/fixed": lambda b: self.fixed.save(b), "/api/opnsense": lambda b: self.upgrade.save(b), "/api/rescue": lambda b: self.need().rescue(str(b["mac"]), int(b["minutes"])), "/api/wake": self.wake, "/api/update/back": self.update_back, "/api/investigate": self.investigate, "/api/brain": self.claude_save, "/api/tailscale": lambda b: self.need() and self.tail.save(b), "/api/countries": self.countries_save, "/api/protection": self.protect.save, "/api/protection/block": self.protect.block, "/api/apps": lambda b: self.ntopng().save(b), "/api/apps/update": lambda b: self.ntopng().update(b), "/api/scan": lambda b: self.scanner().start(b), "/api/scan/stop": lambda b: self.scanner().stop(b), "/api/sites": lambda b: self.need() and self.sites.save(b), "/api/site": lambda b: self.need() and self.filters.choose(b), "/api/watch": lambda b: self.need() and self.lookout.save(b), "/api/list/save": lambda b: self.need() and self.lookout.list_save(b), "/api/list/add": lambda b: self.need() and self.lookout.list_add(b), "/api/ready": lambda b: self.need() and self.lookout.ready_save(b), "/api/list/delete": lambda b: self.need() and self.lookout.list_delete(b), "/api/update": self.update_start, "/api/countries/confirm": self.countries_end, "/api/accept": self.accept, "/api/proposal": self.decide, "/api/claude/can": self.claude_can}
         writes |= guard | {"/api/notify/test": self.notify_test, "/api/habits": self.habits.save, "/api/mute": self.mute, "/api/verify": self.verify, "/api/speed": lambda b: self.speed.start(), "/api/speed/auto": self.speed.save, "/api/brief/read": self.brief_read}
         c = cfg.get("control", {})
@@ -326,7 +327,7 @@ class Service:
 
     def settings(self, q):
         s = self.house.settings()
-        return {k: s[k] for k in ("quarantine", "brief", "notify")} | {"kinds": household.KINDS, "sinks": self.notify.view(), "finger": self.finger.view() if self.finger else None}
+        return {k: s[k] for k in ("quarantine", "brief", "notify")} | {"kinds": household.KINDS, "sinks": self.notify.view(), "finger": self.finger.view() if self.finger else None, "names": self.names.view()}
 
     def settings_save(self, b):
         if b.get("quarantine"): self.need()
@@ -609,8 +610,10 @@ class Service:
         return {"ok": True, "name": name}
 
     def sync(self):
-        found, by_ip = inventory.merge(self.fw.leases(), self.fw.arp(), self.skip)
-        if (me := by_ip.get(self.my_ip())) and not me["name"]: me["name"] = "EzyOpn"  # il nostro container, se non ha gia' un nome
+        leases = self.fw.leases()
+        found, by_ip = inventory.merge(leases, self.fw.arp(), self.skip)
+        self.names.apply(found, leases)
+        if (me := by_ip.get(self.my_ip())) and me["name"].lower() in ("", "ezyopn"): me["name"] = "EzyOpn"  # il nostro container, se non ha un altro nome
         new = self.store.sync(found, bool(self.control) and self.house.quarantine())
         custom = {r["mac"]: r["custom_name"] for r in self.store.rows("SELECT mac, custom_name FROM devices WHERE custom_name<>''")}
         for d in found: d["name"] = custom.get(d["mac"], d["name"])
@@ -706,7 +709,7 @@ class Service:
         for t in work: t.start()
         if self.sender: self.sender.start()
         if self.control: threading.Thread(target=self.control.loop, args=(self.stop,), daemon=True).start()
-        for t in (self.traffic, self.line, self.phone, self.omada, self.watch, self.filters, self.notify, self.protect, self.sites if self.control else None, self.lookout if self.control else None, self.tail if self.control else None, self.finger, self.apps, self.tunnel, self.backup, self.health, self.address, self.rep, self.census, self.cipher if self.control else None, self.upgrade if self.control else None, self.doors if self.control else None):
+        for t in (self.traffic, self.line, self.phone, self.omada, self.watch, self.filters, self.notify, self.protect, self.sites if self.control else None, self.lookout if self.control else None, self.tail if self.control else None, self.names, self.finger, self.apps, self.tunnel, self.backup, self.health, self.address, self.rep, self.census, self.cipher if self.control else None, self.upgrade if self.control else None, self.doors if self.control else None):
             if t:
                 t.start()
                 if isinstance(t, threading.Thread): self.parts[t.name] = t

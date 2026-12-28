@@ -43,4 +43,5 @@ install -m 0644 deploy/ezyopn-net.service deploy/ezyopn-net.path /etc/systemd/sy
 systemctl daemon-reload
 systemctl enable --now ezyopn-update.path >/dev/null 2>&1 || echo "Attenzione: l'aggiornamento dall'app non è attivo."
 systemctl enable --now ezyopn-net.path >/dev/null 2>&1 || true
-if systemctl is-active --quiet ezyopn; then systemctl restart ezyopn; systemctl try-restart ezyopn-dhcp ezyopn-scan || true; echo "EzyOpn aggiornato."; else echo "Installato. Ora esegui: ezyopn --setup"; fi
+systemctl enable ezyopn-dhcp >/dev/null 2>&1 || echo "Attenzione: i nomi che i dispositivi dichiarano non arriveranno."
+if systemctl is-active --quiet ezyopn; then systemctl restart ezyopn; systemctl restart ezyopn-dhcp || true; systemctl try-restart ezyopn-scan || true; echo "EzyOpn aggiornato."; else echo "Installato. Ora esegui: ezyopn --setup"; fi

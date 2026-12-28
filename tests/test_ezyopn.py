@@ -2,7 +2,7 @@ import base64, hashlib, http.client, io, json, os, re, shutil, socket, sqlite3, 
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from datetime import datetime
-from ezyopn import apps, auth, backup, census, cipher, clock, console, control, detective, dhcp, dns, fingerbank, fixed, doctor, ettore, habits, household, line, lookout, mcp, notify, omada, phone, protect, ready, reputation, rules, shaper, scanner, setup, signs, sites, speed, tunnel, update, events, filterlog, inventory, traffic, watch, upgrade, wifi, logs
+from ezyopn import apps, auth, backup, census, cipher, clock, console, control, detective, dhcp, dns, fingerbank, fixed, doctor, ettore, habits, household, line, lookout, mcp, naming, notify, opnsense, omada, phone, protect, ready, reputation, rules, shaper, scanner, setup, signs, sites, speed, tunnel, update, events, filterlog, inventory, traffic, watch, upgrade, wifi, logs
 from ezyopn.__main__ import Service
 from ezyopn.store import Store
 from ezyopn.opnsense import Opnsense, OpnError
@@ -67,7 +67,7 @@ class Unit(unittest.TestCase):
 
     def test_dhcp(self):
         P, M = self.packet, "aa:00:00:00:00:51"
-        self.assertEqual(dhcp.parse(P(M, (53, b"\x01"), (12, b"nome-privato"), (55, bytes([1, 3, 6])), (60, b"android\x00-dhcp"))), {"mac": M, "fp": "1,3,6", "vendor": "android-dhcp"})
+        self.assertEqual(dhcp.parse(P(M, (53, b"\x01"), (12, b"nome-privato"), (55, bytes([1, 3, 6])), (60, b"android\x00-dhcp"))), {"mac": M, "fp": "1,3,6", "vendor": "android-dhcp", "host": "nome-privato"})
         good = P(M, (53, b"\x03"), (55, b"\x01"))
         for bad in (b"", good[:200], good[:-3], P(M, (53, b"\x05"), (55, b"\x01")), P(M, (53, b"\x01")), P(M, (53, b"\x01"), (55, b"\x01"), op=2), os.urandom(300)): self.assertIsNone(dhcp.parse(bad))
         self.assertIsNone(dhcp.parse(good[:-1] + bytes([60, 200, 1])))  # lunghezza falsa
@@ -420,7 +420,7 @@ class EndToEnd(unittest.TestCase):
         hidden = iter(["corta", "x", KEY, SECRET, "breve", "password-di-prova", "diversa-diversa", "password-di-prova", "password-di-prova"])
         with mock.patch("builtins.input", lambda q: next(typed)), mock.patch("getpass.getpass", lambda q: next(hidden)), mock.patch("subprocess.run") as run, mock.patch("builtins.print"):
             setup.run(d + "/ezyopn.toml")
-        self.assertEqual(run.call_args.args[0], ["systemctl", "restart", "ezyopn"])
+        self.assertEqual([c.args[0][-1] for c in run.call_args_list if "restart" in c.args[0]], ["ezyopn", "ezyopn-dhcp"])
         import tomllib
         c = tomllib.load(open(d + "/ezyopn.toml", "rb"))
         self.assertEqual((c["opnsense"]["fingerprint"], c["opnsense"]["dhcp"], c["syslog"]["allow_from"]), (self.fp, "none", ["127.0.0.1"]))
@@ -847,7 +847,7 @@ class EndToEnd(unittest.TestCase):
             # il nostro container ha un nome, se non ne ha gia' uno
             with unittest.mock.patch.object(s, "my_ip", lambda: cam):
                 for was, want in (("", "EzyOpn"), ("ingresso", "ingresso")):
-                    with unittest.mock.patch.object(inventory, "merge", lambda *a, was=was, real=inventory.merge: (lambda f, b: (b[cam].update(name=was), (f, b))[1])(*real(*a))): s.sync()
+                    with unittest.mock.patch.object(inventory, "merge", lambda *a, was=was, real=inventory.merge: (lambda f, b: (b[cam].update(name=was), (f, b))[1])(*real(*a))), unittest.mock.patch.object(s.names, "table", lambda l: {}): s.sync()
                     self.assertEqual(s.device({"mac": self.CAM})["name"], want)
             # telecamera che invia molto piu' del solito, una volta sola
             h = int(time.time() // 3600); s.store.write("DELETE FROM usage")
@@ -876,6 +876,32 @@ class EndToEnd(unittest.TestCase):
             warn = [x["title"] for x in s.watch.security() if x["level"] == "warn"]
             self.assertEqual(warn, ["Porta 554 aperta da Internet", "Una regola lascia entrare da Internet", "OPNsense ha aggiornamenti"])
             self.forbid = ("d_nat",); self.assertTrue(any("permesso" in x["detail"] and x["level"] == "info" for x in s.watch.security()))
+        finally:
+            s.stop.set(); th.join(20)
+
+    def test_names(self):
+        U = naming.useful
+        self.assertEqual([U(x) for x in ("iPhone-di-Anna.lan", "DESKTOP-4F7K2L1", "LGwebOSTV", "proxmox", "Galaxy S23", "caffè.local", "a" * 80, "Sonos\nX")], ["iPhone-di-Anna", "DESKTOP-4F7K2L1", "LGwebOSTV", "proxmox", "Galaxy S23", "caffè", "a" * 40, "SonosX"])
+        for x in (None, "", "*", "?", "localhost", "wlan0", "ESP_1A2B3C", "espressif", "android-3f2a9c81bd", "amazon-0a1b2c3d4e", "001122aabbcc", "aa-bb-cc-dd-ee-ff", "192-168-1-5", "192.168.1.5", "lwip0", "---"): self.assertEqual(U(x), "", x)
+        s, th = self.controlled(); N, dev = s.names, lambda m: s.store.one("SELECT * FROM devices WHERE mac=?", (m,)); mine = lambda: (dev(self.CAM)["name"], dev(self.CAM)["name_from"])
+        try:
+            self.assertEqual(mine(), ("Telecamera", "list")); self.assertTrue(N.view()["fixed"]); self.assertRaises(rules.RuleError, N.save, {"list": True})
+            # senza elenco nel file: vale l'annuncio, che arriva anche se Fingerbank e' spento
+            s.fw.dhcp = "none"; self.assertIsNone(s.finger); s.store.write("UPDATE devices SET name='', name_from=''"); s.sync(); self.assertNotEqual(mine()[1], "list")
+            with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as k:
+                for h in ("ESP_1A2B3C", "cam-giardino.lan"): k.sendto(json.dumps({"mac": self.CAM, "fp": "1,3", "vendor": "", "host": h}).encode(), N.path)
+                k.sendto(b"[1]", N.path); k.sendto(json.dumps({"mac": "x", "fp": "1", "vendor": "", "host": "falso"}).encode(), N.path)
+            self.assertTrue(wait(lambda: s.store.one("SELECT 1 FROM hosts"))); s.sync(); self.assertEqual(mine(), ("cam-giardino", "said")); self.assertEqual(len(s.store.rows("SELECT * FROM hosts")), 1); self.assertTrue(N.view()["heard"])
+            # l'elenco di OPNsense: serve il permesso, e lo si dice
+            real = s.fw.get; s.fw.get = lambda p, *a: (_ for _ in ()).throw(opnsense.OpnError("HTTP 403")) if "leases" in p else real(p, *a)
+            self.assertRaisesRegex(rules.RuleError, "Kea.*Dnsmasq", N.save, {"list": True}); self.assertFalse(N.view()["list"])
+            s.fw.get = real; N.save({"list": True}); self.assertEqual(mine(), ("Telecamera", "list")); self.assertTrue(N.view()["list"]); s.sync(); self.assertEqual(mine()[0], "Telecamera")
+            # un guasto dell'elenco non ferma niente e tiene i nomi; chi e' solo nell'elenco non diventa un dispositivo
+            n = len(s.devices({})); s.fw.get = lambda p, *a: (_ for _ in ()).throw(opnsense.OpnError("spento")) if "leases" in p else real(p, *a); N.at = 0; s.sync(); self.assertEqual((mine()[0], N.view()["error"], len(s.devices({}))), ("Telecamera", "spento", n)); s.fw.get = real
+            # il nome scelto dalla persona vince, e toglierlo riporta quello automatico
+            s.rename({"mac": self.CAM, "name": "Ingresso"}); s.sync(); self.assertEqual(s.world().name(self.CAM), "Ingresso"); self.assertEqual(s.by_ip[dev(self.CAM)["ip"]]["name"], "Ingresso"); m = {d["nome"]: d["nome_da"] for d in mcp.Server(s).devices({})}; self.assertEqual(m["Ingresso"], "scelto nell'app")
+            s.rename({"mac": self.CAM, "name": ""}); self.assertEqual(s.world().name(self.CAM), "Telecamera")
+            N.save({"list": False}); s.sync(); self.assertEqual(mine(), ("cam-giardino", "said"))
         finally:
             s.stop.set(); th.join(20)
 
@@ -1414,7 +1440,7 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual(dev(self.CAM)["guess"], "")  # MAC casuale e nessun annuncio: non si chiede niente
             # un annuncio vero, dal processo che ascolta fino al dispositivo
             a, b = socket.socket(socket.AF_INET, socket.SOCK_DGRAM), socket.socket(socket.AF_INET, socket.SOCK_DGRAM); a.bind(("127.0.0.1", 0)); a.settimeout(.2); go = [1]
-            t = threading.Thread(target=dhcp.listen, args=(a, G.path, lambda: go)); t.start(); pk = Unit.packet(self.CAM, (53, b"\x01"), (12, b"nome-privato"), (55, bytes([1, 3, 6])), (60, b"dhcpcd"))
+            t = threading.Thread(target=dhcp.listen, args=(a, s.names.path, lambda: go)); t.start(); pk = Unit.packet(self.CAM, (53, b"\x01"), (12, b"nome-privato"), (55, bytes([1, 3, 6])), (60, b"dhcpcd"))
             for _ in range(5): b.sendto(pk, a.getsockname())
             self.assertTrue(wait(lambda: dev(self.CAM)["guess"])); go.clear(); t.join(5); a.close(); b.close(); d = dev(self.CAM)
             self.assertEqual((d["guess"], d["guess_kind"], d["guess_score"], d["guess_from"], d["name"]), ("Telecamera <b>X</b>", "Apparecchio smart", 88, "dhcp", "Telecamera"))

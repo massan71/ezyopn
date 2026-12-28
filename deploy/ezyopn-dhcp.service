@@ -1,7 +1,8 @@
 [Unit]
-Description=EzyOpn, ascolto degli annunci DHCP per riconoscere i dispositivi
+Description=EzyOpn, ascolto degli annunci DHCP per il nome e il tipo dei dispositivi
 After=network-online.target ezyopn.service
 Wants=network-online.target
+ConditionPathExists=/etc/ezyopn/ezyopn.toml
 
 [Service]
 User=ezyopn

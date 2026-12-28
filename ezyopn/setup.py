@@ -109,6 +109,7 @@ def run(config):
     auth.write_password(c.get("password_file", os.path.join(d, "password")), pw)
     subprocess.run(["systemctl", "enable", "ezyopn"], check=True, capture_output=True)
     subprocess.run(["systemctl", "restart", "ezyopn"], check=True)
+    subprocess.run(["systemctl", "restart", "ezyopn-dhcp"], capture_output=True)  # i nomi che i dispositivi dichiarano: se non parte, il resto funziona
     me = my_ip(ip)
     print(f"\nEzyOpn è attivo.\n\n  App:  https://{me}:{c['api']['port']}   (il browser avvisa: il certificato è autofirmato)\n"
           f"\n  Ultimo passo in OPNsense, System > Settings > Logging > Remote:\n"
@@ -591,7 +592,6 @@ def disable_fingerbank(config):
     from .store import Store
     text, c = _load(config)
     if not c.get("fingerbank", {}).get("enabled"): return print("Il riconoscimento non è attivo.")
-    subprocess.run(["systemctl", "disable", "--now", "ezyopn-dhcp"], capture_output=True)
     _store(config, text, "fingerbank", {"enabled": False})
     s = Store(c["database"])
     s.write("DELETE FROM fingers")

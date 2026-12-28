@@ -1,5 +1,5 @@
 """Riconosce il tipo dei dispositivi con Fingerbank. Escono di casa solo l'impronta DHCP e il produttore: mai nomi, indirizzi o MAC completi."""
-import http.client, json, logging, os, socket, ssl, threading, time
+import http.client, json, logging, ssl, threading, time
 from urllib.parse import urlsplit
 from .inventory import clean
 
@@ -48,32 +48,18 @@ def read(x):
 
 
 class Fingerbank(threading.Thread):
-    def __init__(self, svc, key, folder, url=URL):
+    def __init__(self, svc, key, url=URL):
         super().__init__(daemon=True, name="fingerbank")
-        self.svc, self.store, self.key, self.url, self.path = svc, svc.store, key, url, os.path.join(folder, "dhcp.sock")
+        self.svc, self.store, self.key, self.url = svc, svc.store, key, url
         self.wake, self.error, self.until, self.gap = threading.Event(), None, 0, 1
 
-    # --- annunci in arrivo dal processo che ascolta
+    # --- annunci in arrivo, passati da naming.py
     def hear(self, r):
         mac, fp, vendor = str(r["mac"])[:17], str(r["fp"])[:800], clean(r["vendor"], 120)
         if not all(p.isdigit() for p in fp.split(",")): return
-        self.store.set_meta("dhcp_heard", time.time())
         if self.store.one("SELECT COUNT(*) n FROM fingers")["n"] > 2000: self.store.write("DELETE FROM fingers WHERE ts<?", (time.time() - 86400,))
         self.store.write("INSERT INTO fingers VALUES(?,?,?,?) ON CONFLICT DO UPDATE SET fp=excluded.fp, vendor=excluded.vendor, ts=excluded.ts", (mac, fp, vendor, time.time()))
         self.wake.set()
-
-    def receive(self):
-        try: os.unlink(self.path)
-        except FileNotFoundError: pass
-        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
-            s.bind(self.path)
-            os.chmod(self.path, 0o600)
-            s.settimeout(1)
-            while not self.svc.stop.is_set():
-                try: self.hear(json.loads(s.recv(4096)))
-                except TimeoutError: pass
-                except (ValueError, KeyError, TypeError): pass
-                except Exception: log.exception("annuncio DHCP")
 
     # --- domande
     def signature(self, d):
@@ -109,7 +95,6 @@ class Fingerbank(threading.Thread):
         self.error = None
 
     def run(self):
-        threading.Thread(target=self.receive, daemon=True, name="dhcp").start()
         while not self.svc.stop.is_set():
             try: self.tick()
             except Exception: log.exception("riconoscimento")
