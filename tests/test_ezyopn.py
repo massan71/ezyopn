@@ -968,6 +968,26 @@ class EndToEnd(unittest.TestCase):
         finally:
             srv.shutdown(); srv.server_close(); [(x.shutdown(), x.server_close()) for x in S.values()]
 
+    def test_knocks(self):
+        from ezyopn import knocks
+        E = lambda **k: {"src": "8.8.4.4", "dst": "93.184.216.34", "proto": "tcp", "sport": 50000, "dport": 22, **k}
+        self.assertEqual([knocks.counts(x) for x in (E(), E(src="192.168.1.9"), E(proto="udp", sport=443), E(proto="udp", sport=5060), {"src": "8.8.4.4", "proto": "icmp"})], [True, False, False, True, False])
+        one = lambda p, seen=False, listed=False: knocks.sort_one(p, seen, listed)
+        self.assertEqual([one(x) for x in ({3389: 1}, {11434: 1, 22: 9}, {8530: 2}, {p: 1 for p in (22, 11434, 901, 902, 903, 904)}, {22281: 40}, {40111: 1}, {23: 1, 2323: 1, 554: 1, 8554: 1, 37777: 1})], ["remote", "ai", "windows", "sweep", "share", "odd", "things"])
+        self.assertEqual((one({22: 1}, True, True), one({22: 1}, False, True)), ("trap", "listed"))
+        s, th = self.controlled(); K = s.knocks
+        try:
+            row = lambda src, port, flags="S": (BSD + f"90,,,02f4bab0,igb1,match,block,in,4,0x0,,64,1,0,DF,6,tcp,60,{src},93.184.216.34,50000,{port},0,{flags},1,2,3,mss").encode()
+            for x in (row("8.8.4.4", 3389), row("8.8.4.4", 3389), row("1.1.1.1", 11434), row("192.168.1.42", 23), row("9.9.9.9", 445, "A")): s.inbox.put(x)
+            self.assertTrue(wait(lambda: K.view()["n"] >= 3)); v = K.view()
+            self.assertEqual([(g["key"], g["level"], g["n"], g["ips"], g["ports"]) for g in v["groups"]], [("ai", "high", 1, 1, [11434]), ("remote", "maybe", 2, 1, [3389])]); self.assertEqual(v["n"], 3)
+            K.add([("5.5.5.5", 22)] * 120); self.assertEqual(next(g for g in K.view()["groups"] if g["key"] == "remote")["stubborn"], 1)
+            s.store.write("INSERT INTO trap VALUES('x',?,?,'1.1.1.1','',0,'','bot',1,'{}',0)", (time.time(), time.time())); g = K.view()["groups"][0]; self.assertEqual((g["key"], g["level"], g["top"][0]["visit"]), ("trap", "watch", "x"))
+            with unittest.mock.patch.object(knocks, "ROWS", len(K.seen)): K.add([(f"7.7.7.{i}", 22) for i in range(9)])
+            v = K.view(); self.assertEqual((v["rest"], v["n"]), (9, 132))
+            s.store.write("UPDATE knocks SET hour=hour-30"); self.assertEqual((K.view()["n"], K.view({"range": "week"})["n"]), (0, 132)); s.store.write("UPDATE knocks SET hour=hour-300"); K.hour = 0; K.add([]); self.assertEqual(s.store.one("SELECT COUNT(*) n FROM knocks")["n"], 0)
+        finally: s.stop.set(); th.join(20)
+
     def test_globe(self):
         import hashlib
         s, th = self.controlled(); G, files, asked = s.globe, {}, []

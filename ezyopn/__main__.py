@@ -1,7 +1,7 @@
 import argparse, base64, getpass, hashlib, json, logging, os, queue, signal, socket, ssl, sys, threading, time, tomllib
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from . import address, api, apps, auth, backup, census, cipher, clock, console, control, detective, dns, doors, ettore, events, filterlog, fingerbank, fixed, globe, habits, health, household, inventory, line, logs, lookout, mcp, naming, notify, nuclei, omada, phone, protect, remote, reputation, rules, shaper, sites, speed, stats, tail, traffic, trap, tunnel, update, upgrade, watch, signs
+from . import address, api, apps, auth, backup, census, cipher, clock, console, control, detective, dns, doors, ettore, events, filterlog, fingerbank, fixed, globe, habits, health, household, inventory, knocks, line, logs, lookout, mcp, naming, notify, nuclei, omada, phone, protect, remote, reputation, rules, shaper, sites, speed, stats, tail, traffic, trap, tunnel, update, upgrade, watch, signs
 from .opnsense import Opnsense, OpnError
 from .siem import Sender
 from .store import Store
@@ -57,6 +57,7 @@ class Service:
         x = cfg.get("gluetun", {})
         self.tunnel = tunnel.Tunnel(self, tunnel.Gluetun(x, secret("EZYOPN_GLUETUN_TOKEN"), lambda mac: (self.store.one("SELECT ip FROM devices WHERE mac=?", (mac,)) or {}).get("ip")), x["nic"]) if x.get("enabled") and cfg.get("control", {}).get("enabled") else None
         self.nuclei = nuclei.Nuclei(self, cfg["nuclei"].get("socket") or nuclei.SOCK) if cfg.get("nuclei", {}).get("enabled") else None
+        self.knocks = knocks.Knocks(self)
         self.globe = globe.World(self, os.path.dirname(os.path.abspath(cfg.get("database", "/var/lib/ezyopn/ezyopn.db"))))
         self.names = naming.Names(self, os.path.dirname(os.path.abspath(cfg.get("database", "/var/lib/ezyopn/ezyopn.db"))))
         self.finger = fingerbank.Fingerbank(self, secret("EZYOPN_FINGERBANK_KEY"), cfg["fingerbank"].get("url") or fingerbank.URL) if cfg.get("fingerbank", {}).get("enabled") else None
@@ -75,7 +76,7 @@ class Service:
                  "/api/device": self.device, "/api/alarms": self.alarms}
         writes = {"/api/alarm": self.handle_alarm, "/api/device": self.rename, "/api/omada/exclude": self.omada_exclude, **{f"/api/omada/{k}": (lambda b, k=k: self.omada_do(k, b)) for k in ("guest", "reconnect", "reboot", "firmware", "tune", "auto")}, "/api/rule/preview": self.preview, "/api/ask": self.ask}
         reads |= {"/api/caps": self.caps, "/api/phone": self.phone_page, "/api/omada": self.omada_page, "/api/rules": self.rules_page, "/api/people": self.people, "/api/settings": self.settings, "/api/filters": lambda q: self.filters.view() if self.filters else self.need(),
-                  "/api/traffic": lambda q: self.traffic.day(q.get("mac")) if self.traffic else None, "/api/logs": self.logs_view, "/api/world": self.globe.view, "/api/trap": lambda q: self.trap.view(q) if self.trap else None, "/api/where": lambda q: self.traffic.where(str(q["mac"]), q.get("by")) if self.traffic else None, "/api/line": lambda q: {**(self.line.view() if self.line else {"off": True}), "test": self.speed.view(self.metered())},
+                  "/api/traffic": lambda q: self.traffic.day(q.get("mac")) if self.traffic else None, "/api/logs": self.logs_view, "/api/world": self.globe.view, "/api/knocks": self.knocks.view, "/api/trap": lambda q: self.trap.view(q) if self.trap else None, "/api/where": lambda q: self.traffic.where(str(q["mac"]), q.get("by")) if self.traffic else None, "/api/line": lambda q: {**(self.line.view() if self.line else {"off": True}), "test": self.speed.view(self.metered())},
                   "/api/security": lambda q: self.watch.security(), "/api/vpn": self.vpn, "/api/vpn/providers": lambda q: self.module().providers(q), "/api/vpn/places": lambda q: self.module().places(q), "/api/health": lambda q: self.health.view(), "/api/address": lambda q: self.address.view(), "/api/census": lambda q: self.census.view(), "/api/cipher": lambda q: self.need() and self.cipher.view(), "/api/fluid": lambda q: self.need() and self.fluid.view(), "/api/clock": lambda q: self.clock.view(), "/api/ready": lambda q: self.need() and self.lookout.ready(), "/api/doors": lambda q: self.doors.view(), "/api/fixed": lambda q: self.need() and self.fixed.view(str(q["mac"])), "/api/opnsense": lambda q: self.need() and self.upgrade.view(), "/api/backup": lambda q: self.backup.view(), "/api/backup/file": self.backup.read, "/api/inquiry": lambda q: self.detective and self.detective.get(q), "/api/brain": lambda q: self.claude_ai.view() if self.claude_ai else {"off": True}, "/api/tailscale": lambda q: self.need() and self.tail.view(), "/api/countries": self.countries, "/api/habits": lambda q: self.habits.view(), "/api/sites": self.sites.view, "/api/watch": lambda q: self.need() and self.lookout.view(), "/api/scan": lambda q: self.scanner().view(q), "/api/apps": lambda q: self.ntopng().view(q), "/api/stats/dns": lambda q: self.stats.dns(), "/api/stats/blocks": self.stats.blocks, "/api/protection": lambda q: self.need() and self.protect.view(), "/api/update": lambda q: self.updates.view(q.get("now") == "1"), "/api/proposals": self.proposals}
         guard = {"/api/logs": self.logs_save, "/api/trap": lambda b: self.trap.save(b) if self.trap else None, "/api/trait": self.trait, "/api/hold": lambda b: self.need().hold(str(b["mac"]), b["mode"], int(b["minutes"]) if b.get("minutes") else None),
                  "/api/rule/add": lambda b: self.need().add(b["spec"]), "/api/rule/confirm": lambda b: self.need().confirm(b["id"]),
@@ -684,7 +685,7 @@ class Service:
             while len(batch) < 500:
                 try: batch.append(self.inbox.get_nowait())
                 except queue.Empty: break
-            out, hits, geo, bad, why = [], [], [], [], {}
+            out, hits, geo, bad, why, calls = [], [], [], [], {}, []
             feeds = self.control.feed_codes(protect.NAMES) if self.control else {}
             codes = self.control.geo_codes() if self.control else {}
             causes = self.control.reason_codes() if self.control else {}
@@ -700,6 +701,7 @@ class Service:
                     s = self.by_ip.get(e["src"])
                     far = e["dst"] if s else e["src"]
                     if traffic.outside(far): self.globe.stopped((s or self.by_ip.get(e["dst"]) or {"mac": ""})["mac"], far, e.get("dport", 0), not s)
+                    if not s and knocks.counts(e): calls.append((e["src"], e["dport"]))
                     if s: self.protect.guard.see(s["mac"], e["dst"], e.get("dport", 0))
                     k = causes.get(e["tracker"], "other")
                     why[k] = why.get(k, 0) + 1
@@ -710,6 +712,7 @@ class Service:
                 try:
                     self.store.push(out)
                     self.store.count_blocks(hits)
+                    if calls: self.knocks.add(calls)
                     if why: self.stats.count_reasons(why)
                     if geo: self.store.count_geo(geo)
                     self.protect.blocked(bad)
