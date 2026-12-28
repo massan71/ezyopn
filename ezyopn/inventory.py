@@ -10,6 +10,12 @@ def clean(s, n=80):
     return "" if s in ("?", "*") else s
 
 
+def order(ip):
+    """Per ordinare gli indirizzi come numeri: .9 prima di .10. Chi non ne ha uno va in fondo."""
+    p = str(ip or "").split(".")
+    return (0, *map(int, p)) if len(p) == 4 and all(x.isdecimal() for x in p) else (1,)
+
+
 def is_random(mac):
     return bool(int(mac[:2], 16) & 2)
 

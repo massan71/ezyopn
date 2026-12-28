@@ -65,6 +65,9 @@ class Unit(unittest.TestCase):
     def packet(mac, *opts, op=1):
         return bytes([op, 1, 6, 0]) + bytes(24) + bytes.fromhex(mac.replace(":", "")) + bytes(10 + 192) + b"\x63\x82\x53\x63" + b"".join(bytes([k, len(v)]) + v for k, v in opts) + b"\xff"
 
+    def test_order(self):
+        self.assertEqual(sorted(["192.168.1.103", "", "192.168.1.17", "10.0.0.9", None, "192.168.1.2"], key=inventory.order), ["10.0.0.9", "192.168.1.2", "192.168.1.17", "192.168.1.103", "", None])
+
     def test_dhcp(self):
         P, M = self.packet, "aa:00:00:00:00:51"
         self.assertEqual(dhcp.parse(P(M, (53, b"\x01"), (12, b"nome-privato"), (55, bytes([1, 3, 6])), (60, b"android\x00-dhcp"))), {"mac": M, "fp": "1,3,6", "vendor": "android-dhcp", "host": "nome-privato"})

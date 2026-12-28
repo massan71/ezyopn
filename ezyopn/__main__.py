@@ -508,7 +508,7 @@ class Service:
               " LEFT JOIN holds h ON h.mac=d.mac ")
 
     def devices(self, q):
-        return self.store.rows(self.DEVICE + "ORDER BY online DESC, blocked DESC, ip", (int(time.time() // 3600) - 24,))
+        return sorted(self.store.rows(self.DEVICE, (int(time.time() // 3600) - 24,)), key=lambda d: inventory.order(d["ip"]))
 
     def device(self, q):
         h, mac = int(time.time() // 3600) - 24, q["mac"]
