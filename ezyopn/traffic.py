@@ -18,6 +18,7 @@ class Traffic(threading.Thread):
     def __init__(self, svc):
         super().__init__(daemon=True, name="traffic")
         self.svc, self.store, self.error, self.last = svc, svc.store, None, None
+        self.open, self.secs = {}, EVERY  # collegamenti aperti all'ultima lettura, per la mappa
         self.tests, self.ports, self.names, self.pool, self.seen, self.hour = {}, {}, {}, concurrent.futures.ThreadPoolExecutor(4, "rdns"), {}, 0
 
     def measure(self, rows):
@@ -45,7 +46,7 @@ class Traffic(threading.Thread):
             d = (self.tests if there in peers and dev["mac"] == me else out).setdefault((dev["mac"], there), [0, 0])
             d[0] += down - was[1]
             d[1] += up - was[0]
-        self.last = now
+        self.last, self.open = now, {k: tuple(v) for k, v in out.items()}
         return {k: v for k, v in out.items() if v[0] or v[1]}
 
     def save(self, sums):
@@ -90,11 +91,16 @@ class Traffic(threading.Thread):
 
     def run(self):
         last = time.monotonic()
-        while not self.svc.stop.wait(EVERY):
+        idle, step = 0, min(5, EVERY)
+        while not self.svc.stop.wait(step):
+            idle += step
+            if idle < (min(10, EVERY) if self.svc.globe.live() else EVERY): continue  # con la mappa aperta legge più spesso
+            idle = 0
             if not self.svc.by_ip: continue
             try:
                 now = time.monotonic()
-                self.poll(min(now - last, 2 * EVERY))
+                self.secs = min(now - last, 2 * EVERY)
+                self.poll(self.secs)
                 last, self.error = now, None
             except Exception as e:
                 if str(e) != self.error: log.warning("traffico: %s", e)

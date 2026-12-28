@@ -12,7 +12,7 @@ from .rules import RuleError
 log = logging.getLogger("web")
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 FILES = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "text/javascript; charset=utf-8"),
-         "/more.js": ("more.js", "text/javascript; charset=utf-8"),
+         "/more.js": ("more.js", "text/javascript; charset=utf-8"), "/globe.js": ("globe.js", "text/javascript; charset=utf-8"), "/world.json": ("world.json", "application/json"),
          "/app.css": ("app.css", "text/css; charset=utf-8"), "/font.woff2": ("font.woff2", "font/woff2"),
          "/manifest.json": ("manifest.json", "application/manifest+json"),
          "/icon.svg": ("icon.svg", "image/svg+xml"), "/icon-180.png": ("icon-180.png", "image/png"), "/icon-512.png": ("icon-512.png", "image/png")}

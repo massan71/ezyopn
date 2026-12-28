@@ -1102,7 +1102,7 @@ Object.assign(pages, {
       !c.data.count ? el("div", { class: "card" }, el("b", {}, "Prima serve l'elenco degli indirizzi"), el("ol", {}, el("li", {}, "Crea un account gratuito su maxmind.com, GeoLite2, e genera una chiave."),
         el("li", {}, "In OPNsense, Firewall, Aliases, GeoIP settings, incolla questo indirizzo con la tua chiave al posto di CHIAVE:", el("pre", {}, "https://download.maxmind.com/app/geoip_download?edition_id=GeoLite2-Country-CSV&license_key=CHIAVE&suffix=zip")),
         el("li", {}, "Premi Apply e aspetta un minuto.")), c.data.set ? el("div", { class: "mute" }, "L'indirizzo è impostato, ma OPNsense non ha ancora scaricato nulla: controlla la chiave.") : null, act("Ricontrolla", "", () => show(), say)) : null,
-      ...charts,
+      ...charts, el("div", { class: "card list" }, door("#world", "Mappa dal vivo", "Con quali paesi parla la casa, adesso")),
       ...(c.data.count ? [
         el("h2", {}, "Blocca"), pick(first),
         el("details", { class: "card" }, el("summary", {}, el("b", {}, "Altri paesi")), el("input", { "aria-label": "Cerca un paese", placeholder: "Cerca", value: f.find, oninput: e => { f.find = e.target.value; draw(); } }), list),

@@ -1,4 +1,4 @@
-import base64, hashlib, http.client, io, json, os, re, shutil, socket, sqlite3, ssl, struct, subprocess, sys, tarfile, tempfile, threading, time, tomllib, unittest, uuid, zoneinfo, urllib.error, urllib.request, unittest.mock
+import ipaddress, base64, hashlib, http.client, io, json, os, re, shutil, socket, sqlite3, ssl, struct, subprocess, sys, tarfile, tempfile, threading, time, tomllib, unittest, uuid, zoneinfo, urllib.error, urllib.request, unittest.mock
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from datetime import datetime
@@ -72,8 +72,8 @@ class Unit(unittest.TestCase):
         # ogni voce del menu e ogni collegamento portano a una pagina che esiste
         web = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ezyopn", "web"); read = lambda f: open(os.path.join(web, f), encoding="utf-8").read()
         import re
-        js = read("app.js") + read("more.js"); there = set(re.findall(r"^  (?:async )?(\w+)\(.*\) \{", js, re.M)) | set(re.findall(r'^  (\w+): \["', js, re.M)); nav = set(re.findall(r'href="#(\w+)"', read("index.html")))
-        self.assertEqual(nav - there, set()); self.assertEqual({x for x in re.findall(r'"#(\w+)[/"]', js) if not re.fullmatch("[0-9A-F]{6}", x)} - there - {"fxsay"}, set()); self.assertGreater(len(nav), 25)
+        js = read("app.js") + read("more.js") + read("globe.js"); there = set(re.findall(r"^  (?:async )?(\w+)\(.*\) \{", js, re.M)) | set(re.findall(r'^  (\w+): \["', js, re.M)); nav = set(re.findall(r'href="#(\w+)"', read("index.html")))
+        self.assertEqual(nav - there, set()); self.assertEqual({x for x in re.findall(r'"#(\w+)[/"]', js) if not re.fullmatch("[0-9A-F]{6}|fff", x)} - there - {"fxsay"}, set()); self.assertGreater(len(nav), 25)
 
     def test_order(self):
         self.assertEqual(sorted(["192.168.1.103", "", "192.168.1.17", "10.0.0.9", None, "192.168.1.2"], key=inventory.order), ["10.0.0.9", "192.168.1.2", "192.168.1.17", "192.168.1.103", "", None])
@@ -891,6 +891,34 @@ class EndToEnd(unittest.TestCase):
             self.forbid = ("d_nat",); self.assertTrue(any("permesso" in x["detail"] and x["level"] == "info" for x in s.watch.security()))
         finally:
             s.stop.set(); th.join(20)
+
+    def test_globe(self):
+        import hashlib
+        s, th = self.controlled(); G, files, asked = s.globe, {}, []
+        n = lambda ip: int(ipaddress.ip_address(ip))
+        v4 = [f"{n('5.0.0.0')},{n('5.255.255.255')},RU", f"{n('8.0.0.0')},{n('8.127.255.255')},US", f"{n('8.128.0.0')},{n('8.255.255.255')},US", "rotta", "1,2,<b>"] + [f"{n('100.0.0.0') + i * 256},{n('100.0.0.0') + i * 256 + 255},{'IT' if i % 2 else 'FR'}" for i in range(50_000)]
+        v6 = [f"{n('2001::') + (i << 80)},{n('2001::') + (i << 80) + (1 << 79)},DE" for i in range(10_000)] + [f"{n('2a00::')},{n('2a00:ffff:ffff:ffff:ffff:ffff:ffff:ffff')},IE"]
+        def fetch(url):
+            asked.append(url); v = 4 if "ipv4" in url else 6; body = "\n".join(v4 if v == 4 else v6) + "\n"
+            yield from [hashlib.sha256(body.encode()).hexdigest() if not files.get("bad") else "0" * 64] if "checksum" in url else body.splitlines(True)
+        G.fetch = fetch
+        try:
+            self.assertEqual(asked, []); self.assertFalse(G.live()); files["bad"] = True  # finche' nessuno apre la mappa non si scarica niente
+            v = s.globe.view({}); self.assertTrue(wait(lambda: G.error)); self.assertIn("impronta", G.error); self.assertFalse(G.view({})["ready"]); files.clear(); G.error = None; G.wake.set(); self.assertTrue(wait(lambda: G.data and not G.busy)); self.assertTrue(G.live())
+            self.assertEqual([G.find(x) for x in ("5.1.2.3", "8.200.0.1", "9.9.9.9", "100.0.1.7", "2a00:1450::1", "0.0.0.1", "x")], ["RU", "US", "", "IT", "IE", "", ""]); self.assertEqual(G.data[4][0][:2].tolist(), [n("5.0.0.0"), n("8.0.0.0")])
+            G.data = {}; G.load(); self.assertEqual(G.find("8.8.8.8"), "US")  # riletto dal disco
+            with open(G.path, "r+b") as f: f.truncate(500)
+            G.data = {}; G.load(); self.assertEqual(G.find("8.8.8.8"), ""); G.download()
+            # collegamenti aperti, dalla lettura del traffico
+            s.traffic = s.traffic or __import__("ezyopn.traffic", fromlist=["x"]).Traffic(s); T = s.traffic; row = lambda i, dst, b: {"id": i, "iface": "igb1", "interface": "LAN", "direction": "in", "src_addr": "192.168.1.42", "dst_addr": dst, "dst_port": "443", "bytes": b}
+            T.last = {}; T.measure([row("a", "8.8.8.8", [100, 900]), row("b", "5.1.1.1", [0, 0]), row("c", "192.168.1.9", [5, 5]), row("d", "9.9.9.9", [1, 1])]); T.resolve = lambda ips: {ip: "dns.esempio.net" for ip in ips}
+            # un blocco in uscita e uno da fuori, come arrivano dal firewall
+            i0 = G.n; G.stopped(self.TV, "5.2.2.2", 23, False); G.stopped("", "5.3.3.3", 22, True); v = G.view({"since": str(i0)})
+            self.assertEqual([(c["cc"], c["n"], c["down"], c["up"], c["who"]) for c in v["countries"]], [("US", 1, 900, 100, [self.TV]), ("RU", 1, 0, 0, [self.TV])]); self.assertEqual((v["stopped"]["RU"], v["lost"], v["home"], v["last"]), ([1, 1], 1, "IT", i0 + 2)); self.assertEqual([(b["cc"], b["in"], b["port"]) for b in v["fresh"]], [("RU", False, 23), ("RU", True, 22)]); self.assertEqual(G.view({"since": str(v["last"])})["fresh"], []); self.assertIn(self.TV, v["names"])
+            d = G.view({"country": "us"}); self.assertEqual((d["open"][0]["name"], d["open"][0]["port"], d["stopped"]), ("dns.esempio.net", 443, [])); self.assertEqual(sorted((x["in"], x["n"], x["ports"], x["who"] != "") for x in G.country("RU")["stopped"]), [(False, 1, [23], True), (True, 1, [22], False)])
+            self.assertEqual({u.split("/")[2] for u in asked}, {"github.com"}); self.assertFalse(any("8.8" in u for u in asked))  # nessun indirizzo esce per essere cercato
+        finally:
+            s.stop.set(); G.wake.set(); th.join(20)
 
     def test_names(self):
         U = naming.useful

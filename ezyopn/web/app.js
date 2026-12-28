@@ -77,7 +77,7 @@ function chart(hours, what = "Blocchi", show = num) {
 }
 
 // Icone: quelle del menu, più poche altre.
-const PATHS = { down: "M12 4v15M6 13l6 6 6-6", up: "M12 20V5M6 11l6-6 6 6", memory: "M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4", clock: "M12 3a9 9 0 100 18 9 9 0 000-18zM12 7.5V12l3 2", send: "M4 15v5h16v-5M12 4v11M8 8l4-4 4 4", note: "M6 3h9l4 4v14H6zM9.5 11h6M9.5 15h6", stop: "M12 3a9 9 0 100 18 9 9 0 000-18zM5.7 5.7l12.6 12.6", update: "M20 11a8 8 0 00-14.5-4M4 4v4h4M4 13a8 8 0 0014.5 4M20 20v-4h-4" };
+const PATHS = { full: "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5", down: "M12 4v15M6 13l6 6 6-6", up: "M12 20V5M6 11l6-6 6 6", memory: "M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4", clock: "M12 3a9 9 0 100 18 9 9 0 000-18zM12 7.5V12l3 2", send: "M4 15v5h16v-5M12 4v11M8 8l4-4 4 4", note: "M6 3h9l4 4v14H6zM9.5 11h6M9.5 15h6", stop: "M12 3a9 9 0 100 18 9 9 0 000-18zM5.7 5.7l12.6 12.6", update: "M20 11a8 8 0 00-14.5-4M4 4v4h4M4 13a8 8 0 0014.5 4M20 20v-4h-4" };
 function ico(k, cls = "") {
   let s = document.querySelector(`nav a[href="#${k}"] svg`)?.cloneNode(true);
   if (!s) {
@@ -348,7 +348,7 @@ const UNDER = { inquiry: "alarms", device: "devices", scan: "devices", dns: "fil
 // Le sezioni del menu: ognuna raccoglie le sue pagine. Sul telefono si apre l'elenco, sul computer sono già tutte in vista.
 const SECTIONS = {
   control: ["Controllo", { people: ["Persone e gruppi", "Orari, tempo al giorno, pausa"], filters: ["Filtri", "Pubblicità, siti pericolosi, categorie"], rules: ["Regole", "Blocchi su misura e ultime modifiche"], countries: ["Paesi", "Ferma il traffico con interi paesi"], modes: ["Modalità", "Notte, ospiti, vacanza"] }],
-  activity: ["Attività", { traffic: ["Traffico", "Chi usa la linea, adesso e nelle ultime ore"], apps: ["App usate", "Netflix, YouTube e le altre, per persona"], sites: ["Siti visitati", "Chi ha chiesto cosa, e cosa è stato fermato"], stats: ["Statistiche", "Numeri del DNS e del firewall"], logs: ["Registro", "Cerca tra blocchi, allarmi e modifiche"] }],
+  activity: ["Attività", { traffic: ["Traffico", "Chi usa la linea, adesso e nelle ultime ore"], world: ["Mappa dal vivo", "Con quali paesi parla la casa, adesso"], apps: ["App usate", "Netflix, YouTube e le altre, per persona"], sites: ["Siti visitati", "Chi ha chiesto cosa, e cosa è stato fermato"], stats: ["Statistiche", "Numeri del DNS e del firewall"], logs: ["Registro", "Cerca tra blocchi, allarmi e modifiche"] }],
   network: ["Rete", { line: ["Linea Internet", "Velocità, ritardo, interruzioni"], omada: ["Wi-Fi e switch", "Qualità, canali, access point"], phone: ["Telefono", "Stato della linea telefonica"], vpn: ["VPN", "Entrare da fuori, o uscire da un altro paese"] }],
   safety: ["Sicurezza", { protection: ["Protezione", "Malware, attacchi, indirizzi pericolosi"], security: ["Controlli", "Cosa conviene sistemare"], census: ["Scansione della rete", "Porte e servizi di tutti i dispositivi"], doors: ["Porte verso Internet", "Aprine una per il tempo che serve"] }],
   more: ["Altro", { status: ["Stato", "Cosa funziona e cosa no"], settings: ["Impostazioni", "Notifiche, nomi, copie, aggiornamenti"], claude: ["Claude", "Collegamento, permessi, indagini"], advanced: ["Console", "Terminale su OPNsense"] }],
@@ -379,6 +379,6 @@ async function show(jump) {
   } catch (x) { if (mine === run) fail(x); }
 }
 addEventListener("hashchange", () => show(true));
-const refresh = () => { if (!document.hidden && !nav.hidden && !/^#(rule$|ettore|group|mode\/|vpn|countries|update|backup|address|census|doors|dns|ready|opnsense|protection|habits|logs|list)/.test(location.hash) && !document.querySelector("dialog, button:disabled, details[open]") && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName)) show(); };
+const refresh = () => { if (!document.hidden && !nav.hidden && !/^#(rule$|ettore|group|mode\/|vpn|countries|update|backup|address|census|doors|dns|ready|opnsense|protection|habits|logs|list|world)/.test(location.hash) && !document.querySelector("dialog, button:disabled, details[open]") && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName)) show(); };
 setInterval(refresh, 30000);
 document.addEventListener("visibilitychange", refresh);

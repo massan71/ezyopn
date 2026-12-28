@@ -39,6 +39,7 @@ Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsen
 - **Segnali di ntopng:** con il plugin facoltativo, avvisa di malware noti, dati nascosti nel DNS, siti dai nomi casuali, e propone di bloccare il sito o l'indirizzo. I segnali incerti, che in una casa sono quasi sempre falsi allarmi, restano nello storico e avvisano solo se il dispositivo ne ha dato anche uno serio.
 - **Allarmi:** dispositivi nuovi, una telecamera che invia molto più del solito, posti mai visti, orari insoliti, contatti a intervalli regolari, collegamenti aperti per ore, DNS esterni, porte aperte, limite dati, interruzioni ([schermata](docs/allarmi.png)).
 - **Linea Internet:** ritardo, perdite, storico delle interruzioni e prova di velocità ([schermata](docs/linea.png)).
+- **Mappa dal vivo:** il mondo con i collegamenti aperti in blu e quelli fermati in arancione, mentre succedono. Tocchi un paese e vedi chi ci sta parlando. Gli indirizzi si localizzano in casa, con l'[elenco libero](https://github.com/sapics/ip-location-db) dei paesi scaricato intero la prima volta che la apri ([schermata](docs/mappa.png)).
 - **Dove va il traffico:** le destinazioni di ogni dispositivo, con porta e quantità, anche solo quelle in uscita.
 - **Intoccabile e Bittorrent OK:** due interruttori per dispositivo. Il primo impedisce di fermarlo per sbaglio, il secondo toglie i falsi allarmi di chi usa BitTorrent.
 - **Wi-Fi e switch Omada:** dove si trova ogni dispositivo, con che segnale, e un avviso se un access point o uno switch non è raggiungibile.
