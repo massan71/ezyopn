@@ -45,7 +45,7 @@ class Signs:
             detail = name if site else f"verso {other}, porta {port}" if dns else ""
             if kind in ("bad", "seen") and not name and self.svc.protect.torrent(mac, port): cat, detail = "other", "probabile scambio BitTorrent"
             about = {"ip": None if dns else outside(other), "site": site}
-            self.tell(cat, mac, "" if dns else other, TEXTS[kind], detail, about, what=kind, where="" if kind in ("looks", "hidden") else site and base(site) or other)
+            self.tell(cat, mac, "" if dns else other, TEXTS[kind], detail, about, port=0 if dns else port, what=kind, where="" if kind in ("looks", "hidden") else site and base(site) or other)
         self.names = {k: v for k, v in list(self.names.items())[-20000:] if v[0] > now - WINDOW}
         under, random = {}, {}
         for (mac, name), (_, dga) in self.names.items():
@@ -61,7 +61,7 @@ class Signs:
             found = [b for b in found if (mac, b) not in tunnels]
             if len(found) >= RANDOM[0]: self.tell("behave", mac, "", TEXTS["random" if len(found) >= RANDOM[1] else "odd"], f"{len(found)} siti, per esempio {', '.join(x[:40] for x in sorted(found)[:3])}", {}, what="random")
 
-    def tell(self, cat, mac, other, text, detail, about, key=None, what="", where=""):
+    def tell(self, cat, mac, other, text, detail, about, key=None, what="", where="", port=0):
         """Una volta all'ora nello storico; niente se Suricata ha gia' segnalato lo stesso incontro o se la persona lo ignora sempre."""
         s, hour, mute = self.svc.store, time.time() - 3600, f"sign:{what}:{mac}:{where}"
         if mute in self.svc.house.settings()["mute"]: return
@@ -71,7 +71,7 @@ class Signs:
         if text in DOUBT:
             if self.serious(mac): detail = ", ".join(filter(None, (detail, "oggi il dispositivo ha dato anche un segnale serio")))
             else: cat = "other"  # si annota senza avvisare
-        self.svc.protect.record(cat, mac, other, text, detail, about=about or None, mute=mute)
+        self.svc.protect.record(cat, mac, other, text, detail, about=about or None, mute=mute, port=port)
         if cat == "other" and text in DOUBT and self.svc.rep: self.svc.rep.later(about, mac, mute)
 
     def serious(self, mac):

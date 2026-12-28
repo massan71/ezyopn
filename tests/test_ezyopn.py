@@ -1557,7 +1557,7 @@ class EndToEnd(unittest.TestCase):
             for i in range(42): add(cam, "192.168.1.1", 53, f"d{i}x9q.fuga.example", "ndpi_dns_suspicious_traffic")
             self.assertNotIn("segreto", json.dumps(apps.Plugin(cfg, "n" * 32).alerts(0))); A.poll(t + 132); self.assertIsNone(A.signs_error)
             self.assertEqual(th_(), {(self.CAM, "93.184.216.34", T["bad"]), (self.TV, "93.184.216.41", T["hit"]), (self.CAM, "", T["tunnel"])}); al = {a["message"].split(":")[0]: a["about"] for a in s.alarms(None) if a["kind"] == "threat"}
-            self.assertEqual((al[T["bad"]], al[T["tunnel"]], al[T["hit"] + ", 93.184.216.41"]), ({"ip": "93.184.216.34", "site": "cattivo.example"}, {"site": "fuga.example"}, {"ip": "93.184.216.41"}))
+            self.assertEqual((al[T["bad"]], al[T["tunnel"]], al[T["hit"] + ", 93.184.216.41, porta 80"]), ({"ip": "93.184.216.34", "site": "cattivo.example"}, {"site": "fuga.example"}, {"ip": "93.184.216.41"}))
             for x in [f"qxz{i}v.example{i}.org" for i in range(11)]: add(tv, "192.168.1.1", 53, x, "ndpi_suspicious_dga_domain")
             A.poll(t + 133); self.assertIn((self.TV, "", T["random"]), th_()); n = len(s.alarms(None)); add(cam, "93.184.216.34", 443, "cattivo.example", "blacklisted"); A.poll(t + 134); self.assertEqual(len(s.alarms(None)), n)
             # segnali incerti: nello storico con l'indirizzo, senza allarme. Con un segnale serio dello stesso dispositivo avvisano
@@ -1845,6 +1845,11 @@ class EndToEnd(unittest.TestCase):
             self.assertNotIn("segreto", read()); self.assertEqual(json.loads(read())[-1]["non_mostrati"], 1); s.claude_can({"names": True}); self.assertNotIn("segreto", read())  # un permesso non ne porta un altro
             s.claude_can({"sites": True}); self.assertTrue(s.store.meta("mcp_names")); x = next(x for x in json.loads(read()) if x.get("tipo") == "siti"); self.assertEqual((x["testo"], x["dispositivo"], x["visto"]), ("Adulti: ha chiesto segreto.example", tv, False)); self.assertNotIn("non_mostrati", read())
             s.claude_can({"sites": False}); self.assertNotIn("segreto", read())
+            # porta, VirusTotal e marca gia' in casa
+            s.protect.record("malware", self.TV, "93.184.216.70", "Contatta un indirizzo segnalato come malevolo", about={"ip": "93.184.216.70"}, port=4444); s.protect.record("list", self.CAM, "93.184.216.71", "Ha cercato un indirizzo pericoloso", "Elenco", port=443); s.rep = unittest.mock.Mock(known=lambda a: [{"target": "93.184.216.70", "ts": 1, "verdict": "bad", "bad": 7, "total": 90}])
+            by_ = {x["testo"]: x for x in json.loads(read()) if "testo" in x}; self.assertIn("Ha cercato un indirizzo pericoloso: Elenco, 93.184.216.71, porta 443", by_); self.assertEqual(by_["Contatta un indirizzo segnalato come malevolo, 93.184.216.70, porta 4444"]["virustotal"][0] | {"quando": 0}, {"cosa": "93.184.216.70", "esito": "pericoloso", "motori": "7 su 90", "quando": 0})
+            for i, v, rnd in ((1, "Marca", 0), (2, "Marca", 0), (3, "Marca", 1), (4, "", 0), (5, "", 0)): s.store.write("INSERT INTO devices(mac,ip,name,vendor,random_mac,first_seen,online) VALUES(?,'','',?,?,?,0)", (f"aa:aa:aa:00:00:0{i}", v, rnd, 100 + i))
+            self.assertEqual([s.kin(f"aa:aa:aa:00:00:0{i}") for i in range(1, 6)], [1, 1, 0, 0, 0]); self.assertEqual(s.kin("aa:aa:aa:00:00:01", 101), 0); s.alarm("new_device", "aa:aa:aa:00:00:02", "Nuovo dispositivo: Marca"); self.assertEqual(next(x for x in json.loads(read()) if x.get("testo") == "Nuovo dispositivo: Marca")["stessa_marca_gia_in_casa"], 1)
         finally:
             s.stop.set(); th.join(20)
 

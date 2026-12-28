@@ -504,11 +504,15 @@ class Service:
                       "spot": self.omada.spot(mac) if self.omada else None, "banned": self.omada.banned(mac) if self.omada else None, "wakeable": not w.my_net or d["interface"] == w.my_net, "destinations": self.store.rows(
             "SELECT dst, port, SUM(n) n FROM blocks WHERE mac=? AND hour>? GROUP BY dst, port ORDER BY n DESC LIMIT 12", (mac, h))}
 
+    def kin(self, mac, before=None):
+        """Quanti altri dispositivi della stessa marca erano gia' in casa. Zero se la marca non si conosce."""
+        return self.store.one("SELECT COUNT(*) n FROM devices o JOIN devices d ON d.mac=? WHERE o.mac<>d.mac AND o.vendor=d.vendor AND d.vendor<>'' AND NOT d.random_mac AND NOT o.random_mac AND o.first_seen<?", (mac, before or time.time()))["n"]
+
     def alarms(self, q):
         def more(r):
             about = json.loads(r["about"] or "null")
             ok = self.rep and about and r["kind"] != "site"  # i siti visitati in casa non escono
-            return {"about": about, "checked": self.rep.known(about) if ok else [], "targets": len(reputation.targets(about)) if ok else 0}
+            return {"same": self.kin(r["mac"], r["ts"]) if r["kind"] == "new_device" else 0, "about": about, "checked": self.rep.known(about) if ok else [], "targets": len(reputation.targets(about)) if ok else 0}
         return [{**r, **more(r)} for r in self.store.rows("SELECT a.*, d.guess, d.ip, d.name, d.custom_name, d.vendor, d.random_mac, d.quarantine, d.safe, h.mode hold, i.state inquiry FROM alarms a"
                                " LEFT JOIN devices d USING(mac) LEFT JOIN holds h USING(mac) LEFT JOIN inquiries i ON i.alarm=a.id ORDER BY a.handled, a.id DESC LIMIT 100")]
 
@@ -588,7 +592,7 @@ class Service:
         allow = self.house.mode()[0] and self.house.settings()["modes"][self.house.mode()[0]]["newcomers"] == "allow"
         for d in new:
             q = self.store.one("SELECT quarantine q FROM devices WHERE mac=?", (d["mac"],))["q"]
-            self.alarm("new_device", d["mac"], f"Nuovo dispositivo: {d['name'] or d['vendor'] or d['ip']}" + (", in quarantena" if q else ""))
+            self.alarm("new_device", d["mac"], f"Nuovo dispositivo: {d['name'] or d['vendor'] or d['ip']}" + (", in quarantena" if q else "") + (f". Ne hai già {n} della stessa marca" if (n := self.kin(d["mac"])) else ""))
             if allow: self.store.write("UPDATE alarms SET handled=1 WHERE mac=? AND kind='new_device'", (d["mac"],))  # ospiti attesi
         if new and self.control and self.control.ready:
             with self.control.lock: self.control.push()

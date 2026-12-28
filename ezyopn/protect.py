@@ -111,7 +111,7 @@ class Protect(threading.Thread):
     def settings(self): return {"lists": False, "crowd": False, "behave": False, "pause": False, "ids": False, "signs": False, "vt": False, "free": [], "blocked": [], **self.svc.house.settings()["protect"]}
 
     # --- eventi
-    def record(self, cat, mac, other, text, detail="", n=1, about=None, mute=""):
+    def record(self, cat, mac, other, text, detail="", n=1, about=None, mute="", port=0):
         s = self.settings()
         if mac in s["free"]: return
         now = time.time()
@@ -121,13 +121,13 @@ class Protect(threading.Thread):
         if cat == "other" or not mac: return
         if self.store.one("SELECT 1 FROM alarms WHERE kind='threat' AND mac=? AND message LIKE ? ESCAPE '!' AND ts>?", (mac, text.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%", now - 86400)): return
         if self.store.one("SELECT COUNT(*) n FROM alarms WHERE kind='threat' AND ts>?", (now - 3600,))["n"] >= 10: return
-        self.svc.alarm("threat", mac, text + (f": {detail}" if detail else f", {other}" if other else ""), about=about, mute=mute)
+        self.svc.alarm("threat", mac, text + (f": {detail}" if detail else "") + (f", {other}" if other and other not in detail else "") + (f", porta {port}" if other and port else ""), about=about, mute=mute)
 
     def blocked(self, items):
         """Collegamenti fermati dagli elenchi: (mac, destinazione, elenco, porta)."""
         for mac, dst, feed, *port in items:
             soft = feed not in ("c2", "mine") and self.torrent(mac, port and port[0])
-            self.record("other" if soft else "list", mac, dst, "Ha cercato un indirizzo pericoloso", (self.redpill.about(dst) or NAMES[feed]) + (TORRENT if soft else ""))
+            self.record("other" if soft else "list", mac, dst, "Ha cercato un indirizzo pericoloso", (self.redpill.about(dst) or NAMES[feed]) + (TORRENT if soft else ""), port=port[0] if port else 0)
 
     def torrent(self, mac, port):
         """Vero se la persona ha detto «Bittorrent OK» per questo dispositivo e la porta e' da scambio: si annota senza allarme. I blocchi restano."""
@@ -212,7 +212,7 @@ class Protect(threading.Thread):
             if dev and self.svc.apps and cat != "other" and self.svc.apps.signs.twin(dev["mac"], other, True): continue  # gia' segnalato da ntopng
             ip = outside(other) if "53" not in (str(r.get("dest_port")), str(r.get("src_port"))) else None
             soft = cat == "list" and dev and self.torrent(dev["mac"], r.get("dest_port"))
-            self.record("other" if soft else cat, dev and dev["mac"], other, text, sig + (TORRENT if soft else "") + (f" ({x})" if (x := self.redpill.about(other)) else ""), about={"ip": ip} if ip else None)
+            self.record("other" if soft else cat, dev and dev["mac"], other, text, sig + (TORRENT if soft else "") + (f" ({x})" if (x := self.redpill.about(other)) else ""), about={"ip": ip} if ip else None, port=r.get("dest_port") if str(r.get("dest_port")).isdigit() else 0)
         if top > last: self.store.set_meta("ids_last", top)
 
     # --- lavoro in secondo piano: Suricata impiega minuti a scaricare le regole
