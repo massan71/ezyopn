@@ -116,7 +116,7 @@ const pages = {
         el("a", { class: "tile", href: "#stats/firewall" }, ico("stop"), el("strong", {}, num(tot)), "blocchi"),
         el("a", { class: "tile" + (h.alarms ? " warm" : ""), href: "#alarms" }, ico("alarms", h.alarms ? "bad" : ""), el("strong", {}, num(h.alarms)), "da vedere")),
       el("div", { class: "card list" },
-        fact("send", "SIEM", !s.enabled ? "Facoltativo" : s.queued || s.dropped ? `${num(s.queued)} in coda, ${num(s.dropped)} persi` : `${num(s.sent)} eventi inviati dall'avvio`, siem),
+        fact("send", s.plugin ? "Registro degli eventi" : "SIEM", !s.enabled ? "Facoltativo" : s.queued || s.dropped ? `${num(s.queued)} in coda, ${num(s.dropped)} persi` : `${num(s.sent)} eventi inviati dall'avvio`, siem),
         fact("memory", "Memoria del firewall", f.loadavg ? "Carico " + f.loadavg : "", f.mem_usage == null ? "n.d." : num(f.mem_usage) + "%", f.mem_usage == null ? null : el("progress", { max: 100, value: f.mem_usage, "aria-hidden": "true" })),
         fact("clock", "Acceso da", "", f.uptime || "n.d."))];
   },
@@ -150,6 +150,7 @@ const pages = {
       t ? el("h2", {}, `Traffico, 24 ore: ${size(t.down)} scaricati, ${size(t.up)} inviati`) : null,
       t?.top.length ? el("div", { class: "card list" }, ...t.top.map(x => info(site(x), x.name && x.dst, size(x.down + x.up)))) : null,
       t?.top.length ? el("a", { class: "card row1", href: "#where/" + encodeURIComponent(d.mac) }, el("div", {}, el("b", {}, "Dove va il traffico"), el("div", { class: "mute" }, "Tutte le destinazioni, anche solo quelle in uscita")), "›") : null,
+      caps.logs ? el("a", { class: "card row1", href: "#logs/" + encodeURIComponent(d.mac) }, el("div", {}, el("b", {}, "Registro"), el("div", { class: "mute" }, "Tutti i suoi blocchi e allarmi")), "›") : null,
       caps.apps ? el("a", { class: "card row1", href: "#apps/" + encodeURIComponent(d.mac) }, el("b", {}, "App usate"), "›") : null,
       el("a", { class: "card row1", href: "#scan/" + encodeURIComponent(d.mac) }, el("div", {}, el("b", {}, "Controllo di sicurezza"), el("div", { class: "mute" }, "Cerca falle note e password di fabbrica")), "›"),
       caps.control ? el("a", { class: "card row1", href: "#sites/" + encodeURIComponent(d.mac) }, el("b", {}, "Siti visitati"), "›") : null,
@@ -346,13 +347,13 @@ async function show(jump) {
     nav.hidden = false;
     if (!caps) await getCaps().catch(() => {});
     if (mine !== run) return;
-    for (const k of ["apps", "line", "phone", "omada"]) nav.querySelector(`[href="#${k}"]`).hidden = !caps?.[k];
+    for (const k of ["apps", "logs", "line", "phone", "omada"]) nav.querySelector(`[href="#${k}"]`).hidden = !caps?.[k];
     for (const a of nav.querySelectorAll("a")) a.hash === "#" + (UNDER[page] || page) ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
     if (jump || first) nav.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
     if (jump) scrollTo(0, 0);
   } catch (x) { if (mine === run) fail(x); }
 }
 addEventListener("hashchange", () => show(true));
-const refresh = () => { if (!document.hidden && !nav.hidden && !/^#(rule$|ettore|group|mode\/|vpn|countries|update|backup|address|census|doors|dns|ready|opnsense|protection|habits|list)/.test(location.hash) && !document.querySelector("dialog, button:disabled, details[open]") && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName)) show(); };
+const refresh = () => { if (!document.hidden && !nav.hidden && !/^#(rule$|ettore|group|mode\/|vpn|countries|update|backup|address|census|doors|dns|ready|opnsense|protection|habits|logs|list)/.test(location.hash) && !document.querySelector("dialog, button:disabled, details[open]") && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName)) show(); };
 setInterval(refresh, 30000);
 document.addEventListener("visibilitychange", refresh);

@@ -33,7 +33,7 @@ function bars(hours, key, show, label) {
 }
 const axis = hours => el("div", { class: "axis" }, ...[0, 6, 12, 18].map(i => el("span", {}, hour(hours[i].t))), el("span", {}, "ora"));
 
-let range = "hour", span = "day", flow = "up";
+let range = "hour", span = "day", flow = "up", seek = { text: "", kind: "", hours: 24, mac: "" };
 // Senza un nome proprio, due apparecchi della stessa marca si distinguono dalla fine dell'indirizzo.
 const distinct = x => name(x) + (x.custom_name || x.name || !x.vendor || !x.ip ? "" : " ." + x.ip.split(".").pop());
 const speed = b => b >= 1e9 ? dec(b / 1e9) + " Gbit/s" : b >= 1e6 ? dec(b / 1e6) + " Mbit/s" : dec(Math.round(b / 1e3)) + " kbit/s";
@@ -892,6 +892,35 @@ Object.assign(pages, {
       w.rows.length || w.pile ? el("div", { class: "card list" }, ...w.rows.map(x => row(site(x), [x.name && x.dst, x.port && (x.from_outside ? `aperto da Internet, porta ${x.port}` : `porta ${x.port}`)].filter(Boolean).join(", "), x, x.warn)),
         w.more.n ? row(w.more.n === 1 ? "Un'altra destinazione" : `Altre ${num(w.more.n)} destinazioni`, "Più piccole di queste", w.more) : null, w.pile ? row("Molte destinazioni piccole", "Non registrate una per una", w.pile) : null) : el("div", { class: "card" }, "Ancora nessun dato."),
       el("div", { class: "mute" }, "Per ogni ora EzyOpn registra le 200 destinazioni più grandi. Il nome è quello che dichiara il server: spesso è del servizio cloud, non dell'app.")];
+  },
+  async logs(mac) {
+    await getCaps();
+    const top = [el("h1", {}, "Registro")];
+    if (!caps.logs) return [...top, el("div", { class: "card" }, el("b", {}, "Plugin facoltativo"), el("div", {}, "Conserva blocchi, allarmi e modifiche per mesi e permette di cercarli. Usa un container da 512 MB di memoria. Si installa dalla shell di Proxmox:"),
+      el("pre", {}, 'bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins/logs.sh)"'))];
+    if (mac && mac !== seek.from) { seek = { text: "", kind: "", hours: 24, mac, from: mac }; }
+    if (!mac) seek.mac = seek.from = "";
+    const ask = more => api("/api/logs?" + new URLSearchParams({ text: seek.text, kind: seek.kind, mac: seek.mac, hours: seek.hours, ...more }));
+    const [d, i] = await Promise.all([ask({}), api("/api/logs?info=1")]), say = saying(), c = d.chart, kinds = { blocks: "Blocco", passes: "Consentito", alarms: "Allarme", changes: "Modifica" };
+    const day = t => new Date(t * 1000).toLocaleDateString("it-IT", { day: "numeric", month: "short" });
+    const row = r => el("div", { class: "row" }, el("div", {}, el("small", {}, when(r.ts) + ", " + (kinds[r.kind] || "Evento").toLowerCase()), r.text, r.mac && r.mac !== seek.mac ? el("small", {}, el("a", { href: "#device/" + encodeURIComponent(r.mac) }, r.name)) : null));
+    const list = el("div", { class: "card list" }, ...d.rows.map(row)); let skip = d.rows.length;
+    const next = act("Mostra i più vecchi", "", async () => { const m = await ask({ skip, end: d.end }); list.append(...m.rows.map(row)); skip += m.rows.length; next.hidden = !m.more; next.disabled = false; next.textContent = "Mostra i più vecchi"; }, say); next.hidden = !d.more;
+    const box = el("input", { type: "search", "aria-label": "Cerca nel registro", placeholder: "Nome, indirizzo, porta o parola", value: seek.text, autocapitalize: "none", autocomplete: "off", spellcheck: "false" });
+    const who = seek.mac && (d.rows.find(r => r.mac === seek.mac)?.name || "Dispositivo");
+    return [seek.mac ? back(who, "#device/" + encodeURIComponent(seek.mac)) : null, ...top, seek.mac ? el("div", { class: "mute" }, "Solo " + who) : null,
+      d.error ? el("div", { class: "warn" }, `Gli eventi nuovi non arrivano: ${d.error}. ${num(d.queued)} in coda.`) : null,
+      el("form", { class: "card", onsubmit: e => { e.preventDefault(); seek.text = box.value.trim(); show(); } }, box, el("button", { class: "main" }, "Cerca"),
+        opts([["", "Tutto"], ["blocks", "Blocchi"], ["alarms", "Allarmi"], ["changes", "Modifiche"]], seek.kind, v => { seek.text = box.value.trim(); seek.kind = v; }),
+        opts([[1, "1 ora"], [24, "24 ore"], [168, "7 giorni"], [720, "30 giorni"], [2160, "90 giorni"], ...(i.days > 90 ? [[8760, "1 anno"]] : [])], seek.hours, v => { seek.text = box.value.trim(); seek.hours = v; })),
+      c?.total ? el("div", { class: "card" }, plot({ kind: "stack", xs: c.times, step: c.step, stamp: c.step >= 86400 ? day : hour, total: "Totale del periodo", series: [{ name: "Firewall", cls: "c1", values: c.blocks }, { name: "Allarmi", cls: "c2", values: c.alarms }, { name: "Modifiche", cls: "c3", values: c.changes }].filter(s => s.values.some(Boolean)), show: num, label: "Eventi nel tempo" })) : null,
+      d.rows.length ? list : el("div", { class: "card" }, seek.text || seek.kind || seek.mac ? "Nessun evento con questa ricerca." : "Ancora nessun evento: il registro raccoglie da quando è installato."), next, say,
+      el("details", { class: "card" }, el("summary", {}, el("b", {}, "Conservazione e plugin")), el("div", {}, info("Spazio usato", "Al massimo 4 GB: oltre, si cancellano i giorni più vecchi", size(i.size)), info("Memoria usata", "", num(i.memory) + " MB"), info("VictoriaLogs", "", i.version || "n.d."),
+        el("b", {}, "Conserva per"),
+        el("div", { class: "opts" }, ...[[30, "30 giorni"], [90, "90 giorni"], [180, "6 mesi"], [365, "1 anno"]].map(([n, t]) => el("button", { type: "button", "aria-pressed": String(i.days === n), onclick: async () => { if (n < i.days && !confirm(`Conservare solo ${t}?\n\nGli eventi più vecchi si cancellano.`)) return; try { await api("/api/logs", { days: n }); await show(); } catch (x) { fail(x, say); } } }, t))),
+        act("Cancella tutto il registro", "stop", async () => { if (!confirm("Cancellare tutti gli eventi conservati?\n\nNon si può tornare indietro.")) return show(); await api("/api/logs", { wipe: true }); await show(); }, say),
+        el("div", { class: "mute" }, "Per aggiornarlo o toglierlo, nella shell di Proxmox, con in fondo update oppure remove:"), el("pre", {}, 'bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins/logs.sh)" -- update'))),
+      el("div", { class: "mute" }, "I siti visitati e gli avvisi sui siti non entrano nel registro.")];
   },
   async line() {
     await getCaps();

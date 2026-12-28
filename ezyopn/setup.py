@@ -87,8 +87,9 @@ def run(config):
             print(f"Collegamento riuscito: {len(Opnsense(url, key, sec, fingerprint=fp).arp())} dispositivi visibili.")
             break
         except (OpnError, ValueError) as e: print(f"Non funziona: {e}")
-    siem = {"enabled": False}
-    if h := ask("\nIndirizzo del SIEM (Invio per saltare)"):
+    with open(config, "rb") as f: plug = tomllib.load(f).get("logs", {}).get("enabled")
+    siem = {} if plug else {"enabled": False}  # con il plugin del registro non si tocca nulla
+    if h := "" if plug else ask("\nIndirizzo del SIEM (Invio per saltare)"):
         proto = choose("Protocollo", ("tls", "tcp", "udp"))
         while not (p := ask("Porta", "6514" if proto == "tls" else "514")).isdigit() or not 0 < int(p) < 65536: print("Porta non valida.")
         siem = {"enabled": True, "host": h, "port": int(p), "protocol": proto, "format": choose("Formato", ("ecs", "cef", "syslog"))}
@@ -120,6 +121,7 @@ EXTRA = {"control": '\n[control]\nenabled = false\nwan = "wan"\ntimezone = "Euro
          "ai": '\n[ai]\nenabled = false\nurl = ""\nmodel = ""\n',
          "notify": '\n[notify]\nenabled = false\nurl = "https://ntfy.sh"\ntopic = ""\nprivate = false\nwebhook = ""\napp_url = ""\n',
          "ha": '\n[ha]\nenabled = false\n', "mcp": '\n[mcp]\nenabled = false\n', "fingerbank": '\n[fingerbank]\nenabled = false\n', "claude": '\n[claude]\nenabled = false\nmodel = ""\nlimit = 5\n', "virustotal": '\n[virustotal]\nenabled = false\n', "phone": '\n[phone]\nenabled = false\nhost = ""\nuser = ""\n', "omada": '\n[omada]\nenabled = false\nhost = ""\nport = 8043\nfingerprint = ""\ncontroller = ""\nclient = ""\nsite = ""\n', "nuclei": '\n[nuclei]\nenabled = false\n', "ntopng": '\n[ntopng]\nenabled = false\nurl = ""\nfingerprint = ""\nmac = ""\n',
+         "logs": '\n[logs]\nenabled = false\nurl = ""\nfingerprint = ""\nmac = ""\n',
          "gluetun": '\n[gluetun]\nenabled = false\nurl = ""\nfingerprint = ""\nmac = ""\nnic = ""\n',
          "console": '\n[console]\nenabled = false\nuser = "root"\nport = 22\n',
          "access": '\n[access]\nenabled = false\nport = 8788\nteam = ""\naud = ""\nemails = []\n'}
@@ -704,6 +706,40 @@ def disable_ntopng(config):
     _store(config, text, "ntopng", {"enabled": False})
     Store(c["database"]).write("DELETE FROM apps")
     print("Plugin scollegato e dati sulle app cancellati.")
+
+
+def enable_logs(config):
+    """Collega il plugin del registro: gli eventi del SIEM vanno li'."""
+    from .apps import PluginError
+    from .logs import Logs
+    text, c = _load(config)
+    if sys.stdin.isatty():
+        return print("""
+Il registro degli eventi è facoltativo. Si installa dalla shell del nodo Proxmox, e si collega da solo:
+
+  bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins/logs.sh)"
+""")
+    if c["siem"].get("enabled") and c["siem"].get("protocol") != "plugin": raise SystemExit("EzyOpn invia già gli eventi a un SIEM: togli prima quello dalla configurazione.")
+    try:
+        x = json.load(sys.stdin)
+        set_secrets("", {"K": x["token"]})
+        p = Logs(x, x["token"])
+        for i in range(10):  # VictoriaLogs e' appena partito
+            if p.status().get("on"): break
+            time.sleep(2)
+        else: raise PluginError("VictoriaLogs non è partito")
+    except (PluginError, ValueError, KeyError) as e: raise SystemExit(f"Il plugin non è utilizzabile: {e}")
+    _store(config, set_values(text, {"siem": {"enabled": True, "protocol": "plugin"}}), "logs", {"enabled": True, "url": x["url"], "fingerprint": x["fingerprint"], "mac": x.get("mac", "")}, {"EZYOPN_LOGS_TOKEN": x["token"]})
+    print("Plugin collegato a EzyOpn.")
+
+
+def disable_logs(config):
+    from .store import Store
+    text, c = _load(config)
+    if not c.get("logs", {}).get("enabled"): return print("Il plugin non è collegato.")
+    _store(config, set_values(text, {"siem": {"enabled": False, "protocol": "tls"}}), "logs", {"enabled": False})
+    Store(c["database"]).write("DELETE FROM queue")
+    print("Registro scollegato.")
 
 
 def enable_gluetun(config):

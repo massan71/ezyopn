@@ -1,7 +1,7 @@
 import argparse, base64, getpass, hashlib, json, logging, os, queue, signal, socket, ssl, sys, threading, time, tomllib
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from . import address, api, apps, auth, backup, census, cipher, clock, console, control, detective, dns, doors, ettore, events, filterlog, fingerbank, fixed, habits, health, household, inventory, line, lookout, mcp, notify, nuclei, omada, phone, protect, remote, reputation, rules, shaper, sites, speed, stats, tail, traffic, tunnel, update, upgrade, watch, signs
+from . import address, api, apps, auth, backup, census, cipher, clock, console, control, detective, dns, doors, ettore, events, filterlog, fingerbank, fixed, habits, health, household, inventory, line, logs, lookout, mcp, notify, nuclei, omada, phone, protect, remote, reputation, rules, shaper, sites, speed, stats, tail, traffic, tunnel, update, upgrade, watch, signs
 from .opnsense import Opnsense, OpnError
 from .siem import Sender
 from .store import Store
@@ -34,7 +34,9 @@ class Service:
         self.system, self.blocked, self.lost = {}, 0, 0
         self.deciding = threading.Lock()
         self.siem_on = cfg["siem"].get("enabled", True)
-        self.sender = Sender(cfg["siem"], self.store, self.stop) if self.siem_on else None
+        x = cfg.get("logs", {})
+        self.logs = logs.Logs(x, secret("EZYOPN_LOGS_TOKEN"), lambda mac: (self.store.one("SELECT ip FROM devices WHERE mac=?", (mac,)) or {}).get("ip")) if x.get("enabled") else None
+        self.sender = Sender(cfg["siem"], self.store, self.stop, self.logs) if self.siem_on else None
         self.login = auth.Login(cfg.get("password_file", PASSWORD), self.store)
         self.tz = ZoneInfo(cfg.get("control", {}).get("timezone", "Europe/Rome"))
         self.house, self.v6, self.fw_fails = household.Household(self.store, self.tz), {}, 0
@@ -69,9 +71,9 @@ class Service:
                  "/api/device": self.device, "/api/alarms": self.alarms}
         writes = {"/api/alarm": self.handle_alarm, "/api/device": self.rename, "/api/omada/exclude": self.omada_exclude, **{f"/api/omada/{k}": (lambda b, k=k: self.omada_do(k, b)) for k in ("guest", "reconnect", "reboot", "firmware", "tune", "auto")}, "/api/rule/preview": self.preview, "/api/ask": self.ask}
         reads |= {"/api/caps": self.caps, "/api/phone": self.phone_page, "/api/omada": self.omada_page, "/api/rules": self.rules_page, "/api/people": self.people, "/api/settings": self.settings, "/api/filters": lambda q: self.filters.view() if self.filters else self.need(),
-                  "/api/traffic": lambda q: self.traffic.day(q.get("mac")) if self.traffic else None, "/api/where": lambda q: self.traffic.where(str(q["mac"]), q.get("by")) if self.traffic else None, "/api/line": lambda q: {**(self.line.view() if self.line else {"off": True}), "test": self.speed.view(self.metered())},
+                  "/api/traffic": lambda q: self.traffic.day(q.get("mac")) if self.traffic else None, "/api/logs": self.logs_view, "/api/where": lambda q: self.traffic.where(str(q["mac"]), q.get("by")) if self.traffic else None, "/api/line": lambda q: {**(self.line.view() if self.line else {"off": True}), "test": self.speed.view(self.metered())},
                   "/api/security": lambda q: self.watch.security(), "/api/vpn": self.vpn, "/api/vpn/providers": lambda q: self.module().providers(q), "/api/vpn/places": lambda q: self.module().places(q), "/api/health": lambda q: self.health.view(), "/api/address": lambda q: self.address.view(), "/api/census": lambda q: self.census.view(), "/api/cipher": lambda q: self.need() and self.cipher.view(), "/api/fluid": lambda q: self.need() and self.fluid.view(), "/api/clock": lambda q: self.clock.view(), "/api/ready": lambda q: self.need() and self.lookout.ready(), "/api/doors": lambda q: self.doors.view(), "/api/fixed": lambda q: self.need() and self.fixed.view(str(q["mac"])), "/api/opnsense": lambda q: self.need() and self.upgrade.view(), "/api/backup": lambda q: self.backup.view(), "/api/backup/file": self.backup.read, "/api/inquiry": lambda q: self.detective and self.detective.get(q), "/api/brain": lambda q: self.claude_ai.view() if self.claude_ai else {"off": True}, "/api/tailscale": lambda q: self.need() and self.tail.view(), "/api/countries": self.countries, "/api/habits": lambda q: self.habits.view(), "/api/sites": self.sites.view, "/api/watch": lambda q: self.need() and self.lookout.view(), "/api/scan": lambda q: self.scanner().view(q), "/api/apps": lambda q: self.ntopng().view(q), "/api/stats/dns": lambda q: self.stats.dns(), "/api/stats/blocks": self.stats.blocks, "/api/protection": lambda q: self.need() and self.protect.view(), "/api/update": lambda q: self.updates.view(q.get("now") == "1"), "/api/proposals": self.proposals}
-        guard = {"/api/trait": self.trait, "/api/hold": lambda b: self.need().hold(str(b["mac"]), b["mode"], int(b["minutes"]) if b.get("minutes") else None),
+        guard = {"/api/logs": self.logs_save, "/api/trait": self.trait, "/api/hold": lambda b: self.need().hold(str(b["mac"]), b["mode"], int(b["minutes"]) if b.get("minutes") else None),
                  "/api/rule/add": lambda b: self.need().add(b["spec"]), "/api/rule/confirm": lambda b: self.need().confirm(b["id"]),
                  "/api/rule/toggle": lambda b: self.need().toggle(b["id"], b["on"] is True), "/api/rule/delete": lambda b: self.need().delete(b["id"])}
         guard |= {"/api/group/save": self.group_save, "/api/group/delete": self.group_delete, "/api/group/pause": self.group_pause, "/api/group/extra": self.group_extra,
@@ -247,7 +249,7 @@ class Service:
         c = self.control
         return {"control": bool(c), "control_error": c.error if c and not c.ready else None, "ai": self.ettore.model if self.ettore else None,
                 "ai_cloud": bool(self.ettore and self.ettore.cloud), "ai_auto": bool(self.ettore and self.ettore.auto), "detective": self.detective.view() if self.detective else None, "nets": c.nets() if c and c.ready else {},
-                "proposals": self.store.one("SELECT COUNT(*) n FROM proposals WHERE state='in attesa' AND ts>?", (time.time() - 86400,))["n"], "update": self.updates.available(), "traffic": bool(self.traffic), "line": bool(self.line), "phone": bool(self.phone), "omada": bool(self.omada),
+                "proposals": self.store.one("SELECT COUNT(*) n FROM proposals WHERE state='in attesa' AND ts>?", (time.time() - 86400,))["n"], "update": self.updates.available(), "traffic": bool(self.traffic), "line": bool(self.line), "phone": bool(self.phone), "omada": bool(self.omada), "logs": bool(self.logs),
                 "notify": bool(self.notify.sinks), "nuclei": bool(self.nuclei), "virustotal": bool(self.rep), "apps": bool(self.apps), "console": bool(self.console), "ha": bool(self.cfg.get("ha", {}).get("enabled")), "mcp": bool(self.cfg.get("mcp", {}).get("enabled"))}
 
     def investigate(self, b):
@@ -483,7 +485,7 @@ class Service:
                             "loadavg": self.system.get("loadavg"), "mem_usage": self.system.get("mem_usage")},
                 "blocked_since_start": self.blocked,
                 "siem": {"enabled": False} if not self.siem_on else {
-                         "enabled": True, "connected": self.sender.error is None and self.sender.last_ok is not None,
+                         "enabled": True, "plugin": bool(self.logs), "connected": self.sender.error is None and self.sender.last_ok is not None,
                          "error": self.sender.error, "sent": self.sender.sent, "last_ok": self.sender.last_ok,
                          "queued": self.store.queued(), "dropped": self.store.dropped + self.lost}}
 
@@ -550,6 +552,27 @@ class Service:
         if w.my_net and d["interface"] != w.my_net: raise rules.RuleError(f"È nella rete {d['interface']}: da qui posso accendere solo i dispositivi della rete {w.my_net}.")
         clock.wake(mac)
         self.audit(f"Accensione da remoto: {w.name(mac)}", "app")
+        return {"ok": True}
+
+    def logs_view(self, q):
+        """Il registro degli eventi, nel plugin. Con «info» dice solo com'e' messo."""
+        if not self.logs: return None
+        if q.get("info"): return self.logs.read(self.logs.status)
+        num = lambda k, d: int(q[k]) if str(q.get(k, "")).isdigit() else d
+        hours, end = num("hours", 24), num("end", int(time.time()) + 1)
+        d = self.logs.read(self.logs.search, q.get("text"), q.get("kind") or None, q.get("mac") or None, hours, num("skip", 0), end=end, count=not num("skip", 0))
+        w = self.world()
+        out = {"rows": logs.rows(d["rows"], {m: w.name(m) for m in w.devices}), "end": end}
+        return {**out, "more": len(out["rows"]) == logs.PAGE, "chart": logs.chart(d["hits"], hours, end, self.tz) if "hits" in d else None, "error": self.sender and self.sender.error, "queued": self.store.queued()}
+
+    def logs_save(self, b):
+        if not self.logs: return None
+        if b.get("wipe") is True:
+            self.logs.read(self.logs.wipe)
+            self.audit("Registro degli eventi cancellato", "app")
+        else:
+            self.logs.read(self.logs.keep, b["days"])
+            self.audit(f"Registro degli eventi: conservato {int(b['days'])} giorni", "app")
         return {"ok": True}
 
     def trait(self, b):
@@ -713,6 +736,7 @@ def main():
              "enable_nuclei": "controllo dei dispositivi con Nuclei", "disable_nuclei": "toglie Nuclei",
              "enable_gluetun": "collega il plugin della VPN (lo fa il suo script di installazione)", "disable_gluetun": "scollega il plugin della VPN e libera la sua scheda in OPNsense",
              "enable_console": "console SSH di OPNsense nell'app, solo dalla rete di casa", "disable_console": "toglie la console",
+             "enable_logs": "collega il plugin del registro degli eventi (lo fa il suo script di installazione)", "disable_logs": "scollega il registro degli eventi",
              "enable_ntopng": "collega il plugin delle app usate (lo fa il suo script di installazione)", "disable_ntopng": "scollega il plugin delle app usate"}
     for k, v in extra.items(): ap.add_argument("--" + k.replace("_", "-"), action="store_true", help=v)
     ap.add_argument("--restore", metavar="FILE", help="rimette una copia di sicurezza")

@@ -88,7 +88,9 @@ class Health(threading.Thread):
             if not on: add(k, name, "off", "", "", page)
             elif not x: add(k, name, "wait", "Lo controllo tra poco", "", page)
             else: add(k, name, *x, page)
-        if s.siem_on: part("siem", "Invio al SIEM", True, s.sender.error, "", fix="Gli eventi restano in coda e partono appena torna")
+        if s.logs: part("siem", "Registro degli eventi", True, s.sender and s.sender.error, "logs", fix="Sul nodo Proxmox controlla che il container ezyopn-logs sia acceso. Intanto gli eventi restano in coda")
+        elif s.siem_on: part("siem", "Invio al SIEM", True, s.sender.error, "", fix="Gli eventi restano in coda e partono appena torna")
+        else: add("siem", "Registro degli eventi", "off", "Facoltativo, non installato", "", "logs")
         # se stesso
         if not s.login.ready(): add("password", "Password dell'app", "bad", "Non è impostata", "Nel container: ezyopn --set-password")
         b = s.backup.view()

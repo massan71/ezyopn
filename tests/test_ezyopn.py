@@ -2,7 +2,7 @@ import base64, hashlib, http.client, io, json, os, re, shutil, socket, sqlite3, 
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from datetime import datetime
-from ezyopn import apps, auth, backup, census, cipher, clock, console, control, detective, dhcp, dns, fingerbank, fixed, doctor, ettore, habits, household, line, lookout, mcp, notify, omada, phone, protect, ready, reputation, rules, shaper, scanner, setup, signs, sites, speed, tunnel, update, events, filterlog, inventory, traffic, watch, upgrade, wifi
+from ezyopn import apps, auth, backup, census, cipher, clock, console, control, detective, dhcp, dns, fingerbank, fixed, doctor, ettore, habits, household, line, lookout, mcp, notify, omada, phone, protect, ready, reputation, rules, shaper, scanner, setup, signs, sites, speed, tunnel, update, events, filterlog, inventory, traffic, watch, upgrade, wifi, logs
 from ezyopn.__main__ import Service
 from ezyopn.store import Store
 from ezyopn.opnsense import Opnsense, OpnError
@@ -455,7 +455,7 @@ class EndToEnd(unittest.TestCase):
 
     def controlled(self, **extra):
         self.arp.append(arp("192.168.1.42", self.TV, "TV", "IoT"))
-        s, th = self.service(control={"enabled": True}, siem={"enabled": False}, **extra)
+        s, th = self.service(control={"enabled": True}, **{"siem": {"enabled": False}, **extra})
         self.assertTrue(wait(lambda: s.last_sync and s.control.ready, 20))
         return s, th
 
@@ -878,6 +878,53 @@ class EndToEnd(unittest.TestCase):
             self.forbid = ("d_nat",); self.assertTrue(any("permesso" in x["detail"] and x["level"] == "info" for x in s.watch.security()))
         finally:
             s.stop.set(); th.join(20)
+
+    def test_logs(self):
+        # l'agente vero davanti a un VictoriaLogs simulato, o a quello vero se EZYOPN_TEST_VL ne indica la porta
+        from http.server import ThreadingHTTPServer
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("logs_agent", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "plugins", "logs-agent.py")); G = importlib.util.module_from_spec(spec); spec.loader.exec_module(G)
+        real, asked, kept, d, cmds = os.environ.get("EZYOPN_TEST_VL"), [], [], self.d + "/logs", []; os.makedirs(d); G.HERE, G.DATA = d, d + "/data"; os.makedirs(G.DATA + "/x")
+        def flat(x, p=""): return {k: v for a, b in x.items() for k, v in (flat(b, p + a + ".") if isinstance(b, dict) else {p + a: b if isinstance(b, str) else json.dumps(b)}).items()}
+        class V(BaseHTTPRequestHandler):
+            def do_POST(s):
+                b = s.rfile.read(int(s.headers["Content-Length"])).decode(); out = ""
+                if s.path.startswith("/insert"): kept.extend(flat(json.loads(l)) for l in b.splitlines())
+                else:
+                    from urllib.parse import parse_qs
+                    q = {k: v[0] for k, v in parse_qs(b).items()}; asked.append(q); rows = [{**{k: v for k, v in e.items() if k not in ("@timestamp", "message")}, "_time": e["@timestamp"], "_msg": e["message"]} for e in reversed(kept) if "ezyopn.alarm" not in q["query"] or e["event.dataset"] == "ezyopn.alarm"]
+                    out = "\n".join(map(json.dumps, rows[:100])) if s.path.endswith("query") else json.dumps({"hits": [{"fields": {"event.dataset": n}, "timestamps": [r["_time"][:13] + ":00:00Z" for r in rows if r["event.dataset"] == n][:1], "values": [sum(r["event.dataset"] == n for r in rows)]} for n in {r["event.dataset"] for r in rows}]})
+                s.send_response(200); s.send_header("Content-Length", str(len(out.encode()))); s.end_headers(); s.wfile.write(out.encode())
+            def do_GET(s): b = b'vl_data_size_bytes{type="storage"} 1000\nvl_data_size_bytes{type="indexdb"} 500\nprocess_resident_memory_bytes 23416832\n'; s.send_response(200); s.send_header("Content-Length", str(len(b))); s.end_headers(); s.wfile.write(b)
+            def log_message(s, *a): pass
+        vl = ThreadingHTTPServer(("127.0.0.1", 0), V); threading.Thread(target=vl.serve_forever, daemon=True).start(); G.VL = ("127.0.0.1", int(real) if real else vl.server_port)
+        G.sh = lambda *a, wait=0: cmds.append(" ".join(a)) or subprocess.CompletedProcess(a, 0, "active", "")
+        for a, b in ((self.cert, "cert.pem"), (self.pk, "key.pem")): shutil.copy(a, d + "/" + b)
+        with open(d + "/token", "w") as f: f.write("n" * 32)
+        srv = G.server(("127.0.0.1", 0), d); threading.Thread(target=srv.serve_forever, daemon=True).start(); cfg = {"url": f"https://127.0.0.1:{srv.server_port}", "fingerprint": self.fp}
+        L = logs.Logs(cfg, "n" * 32); self.assertRaises(apps.PluginError, logs.Logs(cfg, "x" * 32).status)
+        # cio' che si scrive nella ricerca resta testo, e un indirizzo non trova i suoi vicini
+        self.assertEqual(G.query({"text": 'a" or * 192.168.1.5'}).count("_msg:"), 4); self.assertIn('_msg:i("a\\""*)', G.query({"text": 'a"'})); self.assertIn('_msg:i("192.168.1.5")', G.query({"text": "192.168.1.5"})); self.assertEqual(G.query({}), "*"); self.assertRaises(ValueError, G.query, {"mac": '" or *'}); self.assertRaises(KeyError, G.query, {"kind": "x"})
+        for bad in ({"start": 0, "end": 10**9}, {"start": 5, "end": 6, "step": 1}): self.assertRaises(ValueError, G.search, bad)
+        with unittest.mock.patch.dict(os.environ, {"EZYOPN_LOGS_TOKEN": "n" * 32}): s, th = self.controlled(siem={"enabled": True, "protocol": "plugin"}, logs={"enabled": True, **cfg})
+        try:
+            self.assertTrue(s.caps(None)["logs"]); tv = s.by_ip["192.168.1.42"]; F = lambda dst: events.firewall({"src": "192.168.1.42", "dst": dst, "action": "block", "proto": "tcp", "dport": 443, "direction": "in", "interface": "igb1", "tracker": "t", "rule": "1", "ipver": 4}, {"192.168.1.42": {**tv, "name": tv.get("name") or "TV"}}, "Casa")
+            s.store.push([F("203.0.113.5"), F("203.0.113.50")]); s.protect.record("malware", self.TV, "93.184.216.70", "Contatta un indirizzo segnalato come malevolo", port=4444); s.alarm("site", self.TV, "Adulti: ha chiesto segreto.example"); s.audit("Consentito il sito nascosto.example", "app")
+            self.assertTrue(wait(lambda: s.sender.sent >= 4 and not s.store.queued(), 25)); time.sleep(2 if real else 0)
+            v = s.logs_view({}); texts = [r["text"] for r in v["rows"]]; self.assertTrue(any("malevolo" in t for t in texts)); self.assertNotIn("segreto", json.dumps(v)); r = next(r for r in v["rows"] if "203.0.113.50" in r["text"]); self.assertEqual((r["kind"], r["mac"]), ("blocks", self.TV)); self.assertIn(": bloccato tcp verso", r["text"]); self.assertLess(abs(r["ts"] - time.time()), 60)
+            self.assertEqual((v["chart"]["step"], len(v["chart"]["times"]) in (24, 25), sum(v["chart"]["alarms"]), sum(v["chart"]["blocks"])), (3600, True, 1, 2)); self.assertEqual({r["kind"] for r in s.logs_view({"kind": "alarms", "hours": "168"})["rows"]}, {"alarms"})
+            if real: self.assertEqual([len(s.logs_view({"text": x})["rows"]) for x in ("203.0.113.5", "203.0.113", "MALEVOLO", "malevolo 93.184.216.70", "niente")], [1, 2, 1, 1, 0]); self.assertEqual(len(s.logs_view({"mac": self.CAM})["rows"]), 0); self.assertEqual(len(s.logs_view({"mac": self.TV, "kind": "blocks", "skip": "1"})["rows"]), 1)
+            # Claude cerca, ma non vede le modifiche
+            m = mcp.Server(s); self.assertIn("leggi_registro", m.tools); text, bad = m._run("leggi_registro", {}); self.assertFalse(bad, text); self.assertIn("malevolo", text); self.assertNotIn("nascosto.example", text); self.assertTrue(m._run("leggi_registro", {"dispositivo": 999})[1])
+            self.assertEqual(L.status()["days"], 90); s.logs_save({"days": 30}); self.assertEqual(L.status()["days"], 30); self.assertRaises(rules.RuleError, s.logs_save, {"days": 7}); s.logs_save({"wipe": True}); self.assertEqual(os.listdir(G.DATA), []); self.assertIn("systemctl restart victoria-logs", cmds)
+            # plugin fermo: gli eventi aspettano, e l'app lo dice
+            srv.shutdown(); srv.server_close(); s.store.push([F("203.0.113.7")]); self.assertTrue(wait(lambda: s.sender.error, 25)); self.assertGreaterEqual(s.store.queued(), 1); self.assertRaisesRegex(rules.RuleError, "non risponde", s.logs_view, {}); self.assertEqual(next(x for x in s.health.view()["parts"] if x["key"] == "siem")["state"], "bad")
+        finally:
+            s.stop.set(); th.join(20); vl.shutdown(); vl.server_close()
+        # grafico: giorni e settimane di casa, anche col cambio dell'ora
+        from zoneinfo import ZoneInfo
+        rome = ZoneInfo("Europe/Rome"); end = datetime(2026, 10, 27, 12, tzinfo=rome).timestamp(); c = logs.chart({"ezyopn.alarm": [["2026-10-24T22:30:00Z", 3], ["2026-10-25T23:30:00.123456789Z", 4]]}, 168, end, rome); at = lambda t: datetime.fromtimestamp(t, rome).strftime("%d/%H")
+        self.assertEqual([at(t) for t in c["times"]], [f"{x}/00" for x in range(20, 28)]); self.assertEqual({at(t): n for t, n in zip(c["times"], c["alarms"]) if n}, {"25/00": 3, "26/00": 4}); c = logs.chart({}, 8760, end, rome); self.assertTrue(52 <= len(c["times"]) <= 54); self.assertEqual({datetime.fromtimestamp(t, rome).weekday() for t in c["times"]}, {0})
 
     def test_where(self):
         s, th = self.controlled(); T, tv = s.traffic, "192.168.1.42"; ip = lambda i: f"151.101.{i // 250}.{i % 250 + 1}"
@@ -2094,6 +2141,8 @@ class EndToEnd(unittest.TestCase):
             G.public = lambda: {"public_ip": ips[0], "country": "Italy", "city": ""}
             for b in ({"every": 4}, {"every": "60"}, {"every": True}, {"every": 20000}, {"every": 60, "places": ["Italy"]}, {"every": 60, "places": ["Italy", "Marte"]}):
                 with self.assertRaises(rules.RuleError): T.rotation(b)
+            # da qui l'orologio e' finto: il ciclo in sottofondo, che usa quello vero, sta fermo
+            me = threading.current_thread(); mine = lambda f: lambda *a: f(*a) if threading.current_thread() is me else None; T.poll, T.rotate = mine(T.poll), mine(T.rotate); time.sleep(.3)
             had = dict(self.rules); T.rotation({"every": 5}); T.poll(); t0 = time.time(); self.assertAlmostEqual(T.view()["next"], t0 + 300, delta=3)
             def step(at): T.poll(at); T.rotate(at); wait(lambda: not G.work.locked()); T.poll(at)
             step(t0 + 200); self.assertIsNone(T.turn); self.assertEqual(T.view()["turns"], [])

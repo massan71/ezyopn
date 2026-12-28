@@ -21,7 +21,7 @@ include_pass = false           # true = anche i collegamenti permessi (molti eve
 enabled = false                # true per inviare gli eventi
 host = "siem.esempio.lan"
 port = 6514
-protocol = "tls"               # tls, tcp, udp
+protocol = "tls"               # tls, tcp, udp; plugin lo mette plugins/logs.sh
 format = "ecs"                 # ecs (JSON per riga), cef, syslog
 framing = "newline"            # newline oppure octet (RFC 5425)
 ca_file = ""                   # CA del SIEM, se privata

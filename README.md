@@ -68,6 +68,7 @@ Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsen
 - **Linea fluida** anche durante i download, **linea lenta** al posto della pausa, **accesso d'emergenza** e **ricerca sicura**.
 - **Scansione della rete:** porte aperte e servizi di tutti i dispositivi, con un avviso quando ne compare una nuova.
 - **Controllo di sicurezza** di un dispositivo con Nuclei: falle note e password di fabbrica, facoltativo.
+- **Plugin facoltativo: registro degli eventi**, con ricerca: blocchi, allarmi e modifiche degli ultimi mesi.
 - **Plugin facoltativo: app usate** da ogni dispositivo e persona ([schermata](docs/app.png)).
 - **Notifiche** sul telefono con ntfy, **Home Assistant e Alexa**, **Claude** tramite MCP, **SIEM** in ECS, CEF o syslog.
 
@@ -339,6 +340,16 @@ Crea un container di servizio (2 core, 512 MB di memoria, 4 GB di disco) e aggiu
 
 Per togliere tutto aggiungi in fondo al comando ` -- remove`: prima libera OPNsense, poi elimina il container.
 
+### Plugin: registro degli eventi
+
+Facoltativo: conserva per mesi blocchi del firewall, allarmi e modifiche, e li fa cercare dall'app per parola, nome, indirizzo e periodo. È la scelta più semplice se non hai già un SIEM. Nella shell del nodo Proxmox su cui gira EzyOpn:
+
+```bash
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins/logs.sh)"
+```
+
+Usa [VictoriaLogs](https://github.com/VictoriaMetrics/VictoriaLogs) (Apache 2.0), chiuso in un container di servizio (1 core, 512 MB di memoria, 8 GB di disco) senza un suo sito: risponde solo a EzyOpn, con certificato e token propri. Conserva 90 giorni e al massimo 4 GB; dall'app scegli da 30 giorni a un anno, oppure cancelli tutto. Se il container si ferma, gli eventi aspettano in EzyOpn. I siti visitati e gli avvisi sui siti non ci entrano; il testo di una modifica può però citare un sito che hai bloccato tu. Se Claude è collegato, può cercare tra blocchi e allarmi, non tra le modifiche. EzyOpn invia a un posto solo: il plugin oppure un SIEM tuo. Per aggiornarlo o toglierlo aggiungi in fondo al comando ` -- update` oppure ` -- remove`.
+
 ### Plugin: app usate
 
 Facoltativo, per chi vuole un'analisi più approfondita: EzyOpn funziona anche senza. Mostra quali app usa ogni dispositivo o gruppo, e per quanto, riconoscendole con [ntopng](https://www.ntop.org). Nella shell del nodo Proxmox su cui girano EzyOpn e OPNsense:
@@ -426,6 +437,8 @@ git clone https://github.com/massan71/ezyopn && cd ezyopn && ./install.sh && ezy
 I nomi arrivano dal DNS di OPNsense, oppure li scegli tu nell'app. Se ne mancano molti, imposta `dhcp` a `kea` o `dnsmasq` e aggiungi all'utente `Services: DHCP: Kea(v4)` oppure `Services: Dnsmasq DNS/DHCP: Settings`. OPNsense non ha un permesso separato per leggere i lease: quella chiave potrebbe anche riavviare il servizio DHCP.
 
 ## SIEM
+
+Se non ne hai uno, c'è il [plugin del registro](#plugin-registro-degli-eventi). Per inviare a un SIEM tuo, nella sezione `[siem]` della configurazione:
 
 - `ecs`: un JSON per riga, per Elastic, Graylog, Logstash o simili.
 - `cef` e `syslog`: intestazione RFC 5424.

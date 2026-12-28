@@ -38,6 +38,8 @@ class Server:
             "leggi_linea": (lambda a: self.svc.line.view() if self.svc.line else "Misura della linea spenta", "Ritardo, perdite e interruzioni della linea Internet", obj()),
             "leggi_omada": (self.omada, "Access point e switch Omada: se sono collegati, quanti dispositivi hanno, canali occupati e dispositivi con segnale debole", obj()),
             "leggi_telefono": (self.phone, "Linea telefonica: se ogni numero è operativo, e le ultime interruzioni. Dei numeri mostra solo le ultime cifre", obj()),
+            **({"leggi_registro": (self.logs, "Cerca nel registro degli eventi (blocchi del firewall e allarmi), dal più recente. Tutte le parole devono comparire nel testo, nel nome o nell'indirizzo", obj(testo=S("parole, nomi o indirizzi; vuoto per tutto"),
+                               tipo={"type": "string", "enum": ["blocchi", "consentiti", "allarmi"]}, dispositivo=I("id da leggi_dispositivi"), ore={"type": "integer", "enum": [1, 24, 168, 720, 2160], "description": "quante ore indietro, di base 24"}, salta=I("quanti eventi saltare, per vedere i più vecchi")))} if svc.logs else {}),
             "leggi_proposte": (self.proposals, "Proposte già fatte e il loro esito", obj()),
             "scrivi_nomi": (self.names, "Dà un nome a uno o più dispositivi, oppure lo toglie. Se la persona l'ha permesso li scrive subito, altrimenti diventano una proposta. Non cambia nulla nella rete", obj(["nomi", "motivo"],
                             nomi={"type": "array", "minItems": 1, "maxItems": 60, "items": obj(["dispositivo", "nome"], dispositivo=I("id da leggi_dispositivi"), nome=S("al massimo 40 caratteri; vuoto per tornare al nome automatico"))}, motivo=S("perché, in una frase per la persona"))),
@@ -179,6 +181,18 @@ class Server:
         hidden = 0 if sites else sum(x["kind"] == "site" and not x["handled"] for x in rows)
         if hidden: out.append({"non_mostrati": hidden, "motivo": "Allarmi sui siti ancora da vedere. Li leggi solo se la persona accende «Può leggere gli allarmi sui siti» in EzyOpn, pagina Claude."})
         return out
+
+    def logs(self, a):
+        from . import logs
+        by, w = self._ids(), self.svc.world()
+        if (i := a.get("dispositivo")) is not None and i not in by: raise Fail("Dispositivo sconosciuto.")
+        kind = {"blocchi": "blocks", "consentiti": "passes", "allarmi": "alarms", None: None}[a.get("tipo")]
+        back = {m: i for i, m in by.items()}
+        try: d = self.svc.logs.search(a.get("testo"), kind, by.get(i), a.get("ore", 24), max(0, int(a.get("salta") or 0)), limit=50)
+        except (logs.PluginError, logs.RuleError) as e: raise Fail(f"Il registro non risponde: {e}")
+        # le modifiche fatte nell'app possono contenere nomi di siti: restano nell'app
+        rows = [r for r in logs.rows(d["rows"], {m: w.name(m) for m in w.devices}) if r["kind"] != "changes"]
+        return {"eventi_nel_periodo": sum(n for k, h in d.get("hits", {}).items() if k != "ezyopn.audit" for _, n in h), "dal_piu_recente": [{"quando": self._when(r["ts"]), "testo": r["text"], **({"dispositivo": back[r["mac"]]} if r["mac"] in back else {})} for r in rows]}
 
     def rules(self, a):
         p = self.svc.rules_page(None)

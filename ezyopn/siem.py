@@ -6,12 +6,12 @@ log = logging.getLogger("siem")
 
 
 class Sender(threading.Thread):
-    def __init__(self, cfg, store, stop):
+    def __init__(self, cfg, store, stop, plugin=None):
         super().__init__(daemon=True, name="siem")
-        self.c, self.store, self.stop = cfg, store, stop
+        self.c, self.store, self.stop, self.plugin = cfg, store, stop, plugin
         self.sock, self.sent, self.last_ok, self.error = None, 0, None, None
         self.fmt, self.proto = cfg.get("format", "ecs"), cfg.get("protocol", "tls")
-        if self.fmt not in ("ecs", "cef", "syslog") or self.proto not in ("udp", "tcp", "tls"):
+        if self.fmt not in ("ecs", "cef", "syslog") or self.proto not in ("udp", "tcp", "tls") and not (self.proto == "plugin" and plugin):
             raise ValueError("siem.format o siem.protocol non valido")
         self.octet = cfg.get("framing", "newline") == "octet"
         self.ctx = ssl.create_default_context(cafile=cfg.get("ca_file") or None) if self.proto == "tls" else None
@@ -52,6 +52,9 @@ class Sender(threading.Thread):
         batch = self.store.peek()
         if not batch:
             return 0
+        if self.plugin:
+            self.plugin.insert([e for _, e in batch])
+            return self._done(batch)
         if self.sock and not self._alive():
             self.close()
         if not self.sock:
@@ -61,6 +64,9 @@ class Sender(threading.Thread):
             for m in msgs: self.sock.send(m)
         else:
             self.sock.sendall(b"".join(b"%d %s" % (len(m), m) if self.octet else m + b"\n" for m in msgs))
+        return self._done(batch)
+
+    def _done(self, batch):
         self.store.ack([i for i, _ in batch])
         self.sent += len(batch)
         self.last_ok, self.error = time.time(), None
@@ -72,7 +78,8 @@ class Sender(threading.Thread):
             try:
                 n = self.flush()
                 wait = 1
-                if not n: self.stop.wait(1)
+                if self.plugin and n < 200: self.stop.wait(8)  # con il plugin ogni invio e' un collegamento nuovo: meglio pochi e pieni
+                elif not n: self.stop.wait(1)
             except Exception as e:
                 self.close()
                 if str(e) != self.error: log.warning("SIEM non raggiungibile, eventi in coda: %s", e)
