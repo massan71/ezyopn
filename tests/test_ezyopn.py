@@ -968,7 +968,7 @@ class EndToEnd(unittest.TestCase):
             with unittest.mock.patch.object(trap.lookout, "fetch", lambda u: iter(f.getvalue().splitlines(True))), unittest.mock.patch.dict(os.environ, {"EZYOPN_TRAP_TOKEN": "t" * 32}), unittest.mock.patch.object(trap, "EVERY", .2):
                 s, th = self.controlled(trap=url)
                 try:
-                    K = s.trap; self.assertTrue(wait(lambda: K.info and K.view()["signs"]["n"] == len(items) + 1)); B.refresh(); self.assertEqual(len(B.signs), len(items)); req("http", "GET", "/", src="127.0.0.9", User_Agent="artex-pentest/1.0"); self.assertEqual(see("127.0.0.9")["names"], {"ARTEX": 5})
+                    K = s.trap; self.assertTrue(wait(lambda: K.info and K.view()["signs"]["n"] == len(items) + 1)); self.assertTrue(wait(lambda: (B.refresh(), len(B.signs) == len(items))[1])); req("http", "GET", "/", src="127.0.0.9", User_Agent="artex-pentest/1.0"); self.assertEqual(see("127.0.0.9")["names"], {"ARTEX": 5})
                     self.assertTrue(s.caps(None)["trap"]); s.sync(); self.assertEqual(s.world().name(self.CAM), "Trappola"); n = len(s.alarms(None)); s.alarm("threat", self.CAM, "attacco"); self.assertEqual(len(s.alarms(None)), n)
                     # un dispositivo di casa che la tocca, un agente da Internet, e chi da Internet bussa soltanto
                     tv = s.store.one("SELECT ip FROM devices WHERE mac=?", (self.TV,))["ip"]; far = T.Visit("93.184.216.34"); home_ = T.Visit(tv); far2 = T.Visit("8.8.4.4")
