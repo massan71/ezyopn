@@ -205,8 +205,8 @@ class Server:
 
     def face(self, f):
         """Solo i numeri di VirusTotal: il nome lo scrive chi possiede l'indirizzo, e un attaccante potrebbe metterci un messaggio."""
-        x = (f or {}).get("vt")
-        return {"virustotal": {"esito": {"bad": "pericoloso", "doubt": "dubbio", "clean": "nessuna segnalazione", "unknown": "mai visto"}[x["verdict"]], "motori": x["bad"], "segnalato_da_te": bool(f["sent"])}} if x else {}
+        x, k = (f or {}).get("vt"), (f or {}).get("known")
+        return ({"chi_e": {"service": "servizio usato da molti: ", "study": "scanner di ricerca: ", "shared": "uscita condivisa da molte persone: "}[k["kind"]] + k["name"]} if k else {}) | ({"virustotal": {"esito": {"bad": "pericoloso", "doubt": "dubbio", "clean": "nessuna segnalazione", "unknown": "mai visto"}[x["verdict"]], "motori": x["bad"], "segnalato_da_te": bool(f["sent"])}} if x else {})
 
     def shield(self, z):
         if not z: return None

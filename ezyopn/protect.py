@@ -312,6 +312,7 @@ class Protect(threading.Thread):
         have = [x for x in s["blocked"] if x["ip"] != ip]
         if b.get("on") is True:
             if outside(ip) != ip: raise RuleError("Si possono bloccare solo indirizzi di Internet, esclusi i DNS pubblici più usati.")
+            if b.get("sure") is not True and (name := self.svc.known.service(ip)): return {"ask": name}
             if len(have) >= 500: raise RuleError("Al massimo 500 indirizzi: togline qualcuno.")
             have.append({"ip": ip, "ts": time.time()})
         elif len(have) == len(s["blocked"]): return {"ok": True}

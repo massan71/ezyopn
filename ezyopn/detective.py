@@ -247,7 +247,7 @@ class Detective:
                 target = ""
             elif not target or not re.search(rf"(?<![\w-]){re.escape(target)}(?![\w-])", known): continue
             elif kind == "block_address":
-                if outside(target) != target: continue
+                if outside(target) != target or self.svc.known.service(target): continue
             elif kind == "block_site":
                 try: target = domain(target)
                 except RuleError: continue

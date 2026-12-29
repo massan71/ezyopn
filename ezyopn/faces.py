@@ -78,7 +78,7 @@ class Faces(threading.Thread):
                 k, f = known.get(ip), face.get(ip) or {}
                 step = f.get("step") or 0
                 if not f or step >= len(STEPS) or not k: continue
-                if not step and (k["bad"] or t - last < QUIET or begun >= DAILY or f["sure"] and STUDY.search(f["host"])): continue
+                if not step and (k["bad"] or t - last < QUIET or begun >= DAILY or f["sure"] and STUDY.search(f["host"]) or self.svc.known.find(ip)): continue
                 if not self.ready(t): return
                 R._today(1)
                 try: R.engine.send(ip, STEPS[step], self.text(last, ks, cves))
@@ -115,7 +115,7 @@ class Faces(threading.Thread):
         rep, out = self.svc.rep, {}
         for ip in set(ips):
             f, r = self.store.one("SELECT * FROM faces WHERE ip=?", (ip,)) or {}, self.store.one("SELECT * FROM reputation WHERE target=?", (ip,)) if rep else None
-            out[ip] = {"host": f.get("host") or "", "sure": bool(f.get("sure")), "study": bool(f.get("sure") and STUDY.search(f["host"])), "sent": f.get("sent") if (f.get("step") or 0) >= len(STEPS) else None, "vt": rep.show(r) if r else None}
+            out[ip] = {"known": self.svc.known.find(ip), "host": f.get("host") or "", "sure": bool(f.get("sure")), "study": bool(f.get("sure") and STUDY.search(f["host"])), "sent": f.get("sent") if (f.get("step") or 0) >= len(STEPS) else None, "vt": rep.show(r) if r else None}
         return out
 
     def view(self):

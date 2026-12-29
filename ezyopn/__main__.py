@@ -1,7 +1,7 @@
 import argparse, base64, getpass, hashlib, json, logging, os, queue, signal, socket, ssl, sys, threading, time, tomllib
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from . import address, api, apps, auth, backup, census, cipher, clock, console, control, detective, dns, doors, ettore, events, faces, filterlog, fingerbank, fixed, globe, habits, health, household, inventory, knocks, line, logs, lookout, mcp, naming, notify, nuclei, omada, phone, protect, remote, reputation, rules, share, shaper, shield, sites, speed, stats, tail, traffic, trap, tunnel, update, upgrade, watch, signs
+from . import address, api, apps, auth, backup, census, cipher, clock, console, control, detective, dns, doors, ettore, events, faces, filterlog, fingerbank, fixed, globe, habits, health, household, inventory, knocks, known, line, logs, lookout, mcp, naming, notify, nuclei, omada, phone, protect, remote, reputation, rules, share, shaper, shield, sites, speed, stats, tail, traffic, trap, tunnel, update, upgrade, watch, signs
 from .opnsense import Opnsense, OpnError
 from .siem import Sender
 from .store import Store
@@ -59,6 +59,7 @@ class Service:
         self.nuclei = nuclei.Nuclei(self, cfg["nuclei"].get("socket") or nuclei.SOCK) if cfg.get("nuclei", {}).get("enabled") else None
         self.knocks = knocks.Knocks(self)
         self.globe = globe.World(self, os.path.dirname(os.path.abspath(cfg.get("database", "/var/lib/ezyopn/ezyopn.db"))))
+        self.known = known.Known(self, os.path.dirname(os.path.abspath(cfg.get("database", "/var/lib/ezyopn/ezyopn.db"))))
         self.names = naming.Names(self, os.path.dirname(os.path.abspath(cfg.get("database", "/var/lib/ezyopn/ezyopn.db"))))
         self.finger = fingerbank.Fingerbank(self, secret("EZYOPN_FINGERBANK_KEY"), cfg["fingerbank"].get("url") or fingerbank.URL) if cfg.get("fingerbank", {}).get("enabled") else None
         self.rep = reputation.Reputation(self, reputation.VirusTotal(secret("EZYOPN_VIRUSTOTAL_KEY"))) if cfg.get("virustotal", {}).get("enabled") else None
@@ -727,7 +728,7 @@ class Service:
         for t in work: t.start()
         if self.sender: self.sender.start()
         if self.control: threading.Thread(target=self.control.loop, args=(self.stop,), daemon=True).start()
-        for t in (self.traffic, self.line, self.phone, self.omada, self.watch, self.filters, self.notify, self.protect, self.sites if self.control else None, self.lookout if self.control else None, self.tail if self.control else None, self.names, self.globe, self.trap, self.finger, self.apps, self.tunnel, self.backup, self.health, self.address, self.rep, self.census, self.cipher if self.control else None, self.upgrade if self.control else None, self.doors if self.control else None, self.shield if self.control else None, self.share, self.faces if self.trap else None):
+        for t in (self.traffic, self.line, self.phone, self.omada, self.watch, self.filters, self.notify, self.protect, self.sites if self.control else None, self.lookout if self.control else None, self.tail if self.control else None, self.names, self.globe, self.known, self.trap, self.finger, self.apps, self.tunnel, self.backup, self.health, self.address, self.rep, self.census, self.cipher if self.control else None, self.upgrade if self.control else None, self.doors if self.control else None, self.shield if self.control else None, self.share, self.faces if self.trap else None):
             if t:
                 t.start()
                 if isinstance(t, threading.Thread): self.parts[t.name] = t

@@ -65,7 +65,7 @@ class Share(threading.Thread):
         day = lambda x: datetime.fromtimestamp(x, timezone.utc).strftime("%Y-%m-%d")
         have, free = self.store.meta("share_ips") or {}, set(self.svc.shield.settings()["free"])
         for r in self.store.rows("SELECT ip, first, last, verdict, data FROM trap WHERE inside=0 AND last>? AND last<?", (t - KEEP * DAY, t - QUIET)):
-            if outside(r["ip"]) != r["ip"]: continue
+            if outside(r["ip"]) != r["ip"] or self.svc.known.find(r["ip"]): continue
             x = json.loads(r["data"])
             if not (k := kinds(r["verdict"], x)): continue
             e = have.setdefault(r["ip"], {"first": day(r["first"]), "last": day(r["last"]), "seen": [], "cve": []})
@@ -73,7 +73,7 @@ class Share(threading.Thread):
             e["seen"] = sorted({*e["seen"], *k})
             e["cve"] = sorted({*e["cve"], *(f["cve"] for f in x.get("flaws") or [] if CVE.fullmatch(str(f.get("cve"))))})[:10]
         edge = day(t - KEEP * DAY)
-        have = {ip: e for ip, e in have.items() if e["last"] >= edge and ip not in free}
+        have = {ip: e for ip, e in have.items() if e["last"] >= edge and ip not in free and not self.svc.known.find(ip)}
         have = dict(sorted(sorted(have.items(), key=lambda x: x[1]["last"], reverse=True)[:MOST]))  # in ordine di indirizzo: l'ordine di arrivo non si vede
         self.store.set_meta("share_ips", have)
         return have

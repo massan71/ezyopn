@@ -85,6 +85,7 @@ class Health(threading.Thread):
             z = s.shield.view() if s.control else {"on": False, "error": None}
             if s.share: part("share", "Lista nera per Red Pill", s.share.on(), s.share.error, "trap")
             part("shield", "Scudo della trappola", z["on"], z["error"], "trap")
+            part("known", "Elenchi degli indirizzi noti", True, s.known.error, "trap")
         else: add("trap", "Trappola", "off", "Facoltativa, non installata", "", "trap")
         there = s.nuclei and os.path.exists(s.nuclei.path)
         add("nuclei", "Controllo dei dispositivi", "off" if not s.nuclei else "ok" if there else "bad", "" if there or not s.nuclei else "Il suo servizio non risponde", "" if there else "Nel container: " + ("systemctl restart ezyopn-scan" if s.nuclei else "ezyopn --enable-nuclei"), "")

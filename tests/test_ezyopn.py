@@ -111,6 +111,10 @@ class Unit(unittest.TestCase):
         with self.assertRaises(ValueError): Opnsense("http://x", KEY, SECRET)
 
 
+from ezyopn import known
+known.Known.run = lambda self: None  # nelle prove niente elenchi da Internet
+
+
 class EndToEnd(unittest.TestCase):
     def setUp(self):
         self.t = tempfile.TemporaryDirectory(); d = self.d = self.t.name
@@ -1023,6 +1027,32 @@ class EndToEnd(unittest.TestCase):
                 finally: s.stop.set(); s.trap.wake.set(); th.join(20)
         finally:
             srv.shutdown(); srv.server_close(); [(x.shutdown(), x.server_close()) for x in S.values()]
+
+    def test_known(self):
+        from ezyopn import known as K
+        self.assertEqual(K.read('{"list": ["198.51.100.0/25", "198.51.100.128/25", "x", "203.0.113.9"]}'), ["198.51.100.0/24", "203.0.113.9/32"])
+        for bad in ('{"list": []}', '{"list": ["0.0.0.0/1"]}', '{"list": ["2000::/3"]}', "{}", "x"): self.assertRaises(Exception, K.read, bad)
+        s, th = self.controlled(); k, t = s.known, time.time()
+        try:
+            lists, down = {"cloudflare": ["104.16.0.0/13"], "akamai": ["93.184.0.0/16"], "linode": ["93.184.216.0/24"], "shodan-scanning": ["93.184.216.70/32", "8.0.0.0/9"], "tor-exit-nodes": ["93.184.216.71"], "apple": ["17.0.0.0/8", "17.1.0.0/16"]}, set()
+            def fetch(u):
+                n = u.split("/")[-2]
+                if n in down: raise OSError("giu'")
+                return [json.dumps({"list": lists.get(n, ["45.45.45.45"] if n in K.STUDY else ["45.45.46.46"])})]
+            k.fetch = fetch; k.download(); self.assertIsNone(k.error)
+            what = lambda ip: (x := k.find(ip)) and (x["kind"], x["name"])
+            self.assertEqual([what(x) for x in ("104.17.1.1", "93.184.1.1", "93.184.216.34", "93.184.216.70", "93.184.216.71", "17.200.0.1", "17.1.0.5", "9.9.9.9", "x", "2606::1")], [("service", "Cloudflare"), ("service", "Akamai"), None, ("study", "Shodan"), ("shared", "rete Tor"), ("service", "Apple"), ("service", "Apple"), None, None, None])
+            down.add("cloudflare"); k.download(); self.assertIsNone(k.error); self.assertEqual(k.service("104.17.1.1"), "Cloudflare")  # resta la copia di prima
+            os.remove(k.path); down.add("linode"); k.index = {}; k.download(); self.assertIn("non scaricati", k.error); self.assertIsNone(k.service("93.184.1.1")); down.clear(); k.download(); self.assertIsNone(k.error)
+            # a mano si puo', ma prima si avvisa
+            self.assertEqual(s.protect.block({"ip": "104.17.1.1", "on": True}), {"ask": "Cloudflare"}); self.assertEqual(s.protect.settings()["blocked"], [])
+            s.protect.block({"ip": "104.17.1.1", "on": True, "sure": True}); self.assertEqual([x["ip"] for x in s.protect.settings()["blocked"]], ["104.17.1.1"])
+            s.trap = object(); s.store.set_meta("shield", {"on": True})
+            for ip in ("104.17.1.1", "93.184.216.34", "93.184.216.70"): s.store.write("INSERT INTO trap VALUES(?,?,?,?,?,?,?,?,?,?,?)", (ip, t - 40000, t - 30000, ip, "", 0, "", "bot", 1, json.dumps({"flaws": [{"cve": "CVE-2026-142748", "name": "NemesIIS"}]}), 0))
+            self.assertEqual(set(s.shield.wanted(t)), {"93.184.216.34", "93.184.216.70"})  # chi studia si ferma lo stesso, un servizio no
+            from ezyopn import share
+            self.assertEqual(list(share.Share(s, None).gather(t)), ["93.184.216.34"])
+        finally: s.trap = None; s.stop.set(); th.join(20)
 
     def test_faces(self):
         from ezyopn import faces

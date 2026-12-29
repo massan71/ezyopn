@@ -30,11 +30,11 @@ class Shield(threading.Thread):
         """L'elenco come dovrebbe essere adesso: via gli scaduti, dentro chi ha finito di giocare."""
         s = self.settings()
         if not s["on"] or not self.svc.trap: return {}
-        out = {ip: x for ip, x in self.now().items() if x["until"] > t}
+        out = {ip: x for ip, x in self.now().items() if x["until"] > t and not self.svc.known.service(ip)}
         # chi torna sulla trappola dopo un blocco gia' scaduto si blocca di nuovo; chi e' stato liberato a mano no
         for r in self.store.rows("SELECT id, ip, first, last, verdict, data FROM trap WHERE inside=0 AND last>? ORDER BY last", (t - DAY,)):
             ip = r["ip"]
-            if ip in out or ip in s["free"] or outside(ip) != ip or r["last"] <= (self.store.meta("shield_done") or {}).get(ip, 0): continue
+            if ip in out or ip in s["free"] or outside(ip) != ip or self.svc.known.service(ip) or r["last"] <= (self.store.meta("shield_done") or {}).get(ip, 0): continue
             if t - r["last"] < QUIET and t - r["first"] < LONG: continue  # sta ancora giocando: si impara piu' guardandolo
             if w := why(r["verdict"], json.loads(r["data"])): out[ip] = {"ts": t, "until": t + s["days"] * DAY, "why": w, "id": r["id"], "last": r["last"]}
         return dict(sorted(out.items(), key=lambda x: -x[1]["ts"])[:MOST])
