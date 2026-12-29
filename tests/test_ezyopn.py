@@ -1024,6 +1024,39 @@ class EndToEnd(unittest.TestCase):
         finally:
             srv.shutdown(); srv.server_close(); [(x.shutdown(), x.server_close()) for x in S.values()]
 
+    def test_faces(self):
+        from ezyopn import faces
+        with unittest.mock.patch.object(faces.socket, "gethostbyaddr", side_effect=lambda ip: {"1.1.1.1": ("Bravo.Example.", [], []), "2.2.2.2": ("<b>x", [], []), "3.3.3.3": ("finto.shodan.io", [], [])}[ip]), unittest.mock.patch.object(faces.socket, "getaddrinfo", side_effect=lambda n, p: [(0, 0, 0, "", ("1.1.1.1", 0))]):
+            self.assertEqual([faces.lookup(x) for x in ("1.1.1.1", "2.2.2.2", "3.3.3.3")], [("bravo.example", True), ("", False), ("finto.shodan.io", False)])
+        asked, sent, bad, code = [], [], {"93.184.216.60": 5, "93.184.216.62": 1}, {"post": 200}
+        class V(BaseHTTPRequestHandler):
+            def reply(h, c, x): raw = json.dumps(x).encode(); h.send_response(c); h.send_header("Content-Length", str(len(raw))); h.end_headers(); h.wfile.write(raw)
+            def do_GET(h):
+                ip = h.path.rsplit("/", 1)[1]; asked.append(ip); n = bad.get(ip, 0)
+                h.reply(404, {}) if ip == "93.184.216.63" else h.reply(200, {"data": {"attributes": {"last_analysis_stats": {"malicious": n, "harmless": 90 - n}, "last_analysis_results": {}}}})
+            def do_POST(h): sent.append((h.path, h.rfile.read(int(h.headers["Content-Length"] or 0)).decode())); h.reply(code["post"], {})
+            def log_message(h, *a): pass
+        srv = HTTPServer(("127.0.0.1", 0), V); threading.Thread(target=srv.serve_forever, daemon=True).start(); K = "a" * 64
+        with unittest.mock.patch.dict(os.environ, {"EZYOPN_VIRUSTOTAL_KEY": K}): s, th = self.controlled(virustotal={"enabled": True})
+        F, t = s.faces, time.time(); s.rep.engine = reputation.VirusTotal(K, "127.0.0.1", srv.server_port, False); s.rep._slot = lambda n: 0
+        F.lookup = lambda ip: {"93.184.216.61": ("casa.example", False), "93.184.216.64": ("scan.shodan.io", True)}.get(ip, ("", False))
+        try:
+            row = lambda ip, verdict, ago, inside=0, **x: s.store.write("INSERT INTO trap VALUES(?,?,?,?,?,?,?,?,?,?,?)", (f"{ip}-{ago}", t - ago * 3600 - 60, t - ago * 3600, ip, "", inside, "", verdict, 1, json.dumps({"names": ["testo-di-chi-attacca"], **x}), 0))
+            for i in (60, 61, 62, 63, 64): row(f"93.184.216.{i}", "bot", 10 + i, flaws=[{"cve": "CVE-2026-142748", "name": "NemesIIS"}])
+            row("93.184.216.65", "touch", 9); row("93.184.216.66", "bot", 9, logins=1); row("192.168.1.42", "ai", 9, 1); row("93.184.216.67", "ai", 1)
+            F.resolve(t); self.assertEqual(s.store.one("SELECT COUNT(*) n FROM faces")["n"], 7)
+            for _ in range(12): F.verify(t)
+            self.assertEqual(sorted(asked), [f"93.184.216.{i}" for i in (60, 61, 62, 63, 64, 67)]); self.assertEqual(sent, []); v = F.view(); self.assertEqual((v["n"], v["bad"], v["doubt"], v["new"], v["wait"], v["sent"], v["report"]), (6, 1, 1, 4, 0, 0, False))
+            # le segnalazioni: solo chi nessuno riconosce, non chi fa ricerca ne' chi sta ancora giocando
+            F.save({"report": True}); code["post"] = 403; F.verify(t); self.assertIn("non permette", F.view()["error"]); n = len(sent); F.verify(t + 60); self.assertEqual(len(sent), n); sent.clear(); code["post"] = 200
+            for _ in range(12): F.verify(t + 1000)
+            self.assertEqual(sorted(p for p, _ in sent), sorted(f"/api/v3/ip_addresses/93.184.216.{i}/{w}" for i in (61, 63) for w in ("votes", "comments", "analyse"))); self.assertIsNone(F.view()["error"]); self.assertEqual(F.view()["sent"], 2)
+            say = json.loads(next(b for p, b in sent if p.endswith("61/comments")))["data"]["attributes"]["text"]; self.assertIn("exploit attempts (CVE-2026-142748)", say)
+            for x in ("casa.example", "testo-di", "192.168", s.fw_ip): self.assertNotIn(x, json.dumps(sent))
+            asked.clear(); F.verify(t + 5000); self.assertEqual(len(asked), 1); F.save({"report": False, "vt": False}); asked.clear(); F.verify(t + 9 * 86400); self.assertEqual(asked, [])
+            f = F.of(["93.184.216.64", "93.184.216.61", "9.9.9.9"]); self.assertEqual((f["93.184.216.64"]["study"], f["93.184.216.61"]["sure"], f["9.9.9.9"]["vt"]), (True, False, None))
+        finally: s.stop.set(); th.join(20); srv.shutdown()
+
     def test_share(self):
         from ezyopn import share
         from http.server import ThreadingHTTPServer

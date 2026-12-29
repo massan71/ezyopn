@@ -218,17 +218,19 @@ class Trap(threading.Thread):
         w, now = self.svc.world(), time.time()
         if q and q.get("id"):
             r = self.store.one("SELECT * FROM trap WHERE id=?", (str(q["id"])[:24],))
-            return r and {**json.loads(r["data"]), **self.row(r, w)}
+            return r and {**json.loads(r["data"]), **self.row(r, w), "face": None if r["inside"] else self.svc.faces.of([r["ip"]])[r["ip"]]}
         s, i = self.store.meta("trap_signs") or {}, self.info or {}
         since, kind = now - 7 * DAY, "" if q and q.get("all") else " AND (inside=1 OR verdict<>'touch')"
         count = lambda extra: self.store.one(f"SELECT COUNT(*) n FROM trap WHERE last>? AND {extra}", (since,))["n"]
         names = {}
         for r in self.store.rows("SELECT data FROM trap WHERE last>? AND verdict IN ('ai','maybe')", (since,)):
             for n in json.loads(r["data"])["names"]: names[n] = names.get(n, 0) + 1
-        return {"error": self.error, "on": i.get("on"), "sealed": i.get("sealed"), "signs": {"n": len(s.get("items") or []) + len(s.get("ips") or {}), "names": s.get("names", 0), "ts": s.get("ts"), "error": self.signs_error}, "mac": self.mac, "ip": (self.store.one("SELECT ip FROM devices WHERE mac=?", (self.mac,)) or {}).get("ip"),
+        rows = self.store.rows(f"SELECT * FROM trap WHERE 1=1{kind} ORDER BY last DESC LIMIT 80")
+        face = self.svc.faces.of(r["ip"] for r in rows if not r["inside"])
+        return {"faces": self.svc.faces.view(), "error": self.error, "on": i.get("on"), "sealed": i.get("sealed"), "signs": {"n": len(s.get("items") or []) + len(s.get("ips") or {}), "names": s.get("names", 0), "ts": s.get("ts"), "error": self.signs_error}, "mac": self.mac, "ip": (self.store.one("SELECT ip FROM devices WHERE mac=?", (self.mac,)) or {}).get("ip"),
                 "week": {"inside": count("inside=1"), "outside": count("inside=0"), "ai": count("verdict='ai'"), "maybe": count("verdict='maybe'"), "hunt": count("data LIKE '%servizi-ai%'")}, "names": sorted(names.items(), key=lambda x: -x[1])[:10],
                 "shield": self.svc.shield.view() if self.svc.control else None, "baits": self.hooked(), "flaws": self.shelf(since), "teams": self.teams(since, w), "countries": self.store.rows("SELECT cc, COUNT(*) n, SUM(verdict='ai') ai FROM trap WHERE last>? AND inside=0 AND cc<>'' GROUP BY cc ORDER BY n DESC LIMIT 10", (since,)), "offer": [{"port": p, "name": n, "first": f} for p, (n, f) in OFFER.items()], "open": [{"port": x["out"], "until": x["until"]} for x in self.doors().values()] if self.svc.control else [],
-                "visits": [self.row(r, w) for r in self.store.rows(f"SELECT * FROM trap WHERE 1=1{kind} ORDER BY last DESC LIMIT 80")]}
+                "visits": [{**self.row(r, w), "face": face.get(r["ip"]) if not r["inside"] else None} for r in rows]}
 
     def shelf(self, since):
         """La vetrina: le falle del momento, e quanti visitatori le hanno provate."""

@@ -32,7 +32,7 @@ def is_ip(t): return ":" in t or re.fullmatch(r"[0-9.]+", t) is not None
 
 
 class VirusTotal:
-    """Una lettura alla volta, senza mai mandare file ne' chiedere nuove analisi."""
+    """Una richiesta alla volta, senza mai mandare file. Segnala solo gli indirizzi che hanno attaccato la trappola, se la persona lo ha acceso."""
     def __init__(self, key, host=API, port=443, tls=True): self.key, self.host, self.port, self.tls = key, host, port, tls
 
     def ask(self, t):
@@ -53,6 +53,21 @@ class VirusTotal:
         except (OSError, http.client.HTTPException) as e: raise RepError(f"VirusTotal non è raggiungibile: {e}") from None
         except (ValueError, KeyError, TypeError, AttributeError): raise RepError("Risposta di VirusTotal non riconosciuta") from None
         finally: c.close()
+
+
+    def send(self, ip, what, text=""):
+        """Una segnalazione pubblica, a nome di chi possiede la chiave: un voto, un commento o la richiesta di una nuova analisi."""
+        if not is_ip(ip) or what not in ("vote", "comment", "analyse"): raise ValueError(what)
+        body = {"vote": {"data": {"type": "vote", "attributes": {"verdict": "malicious"}}}, "comment": {"data": {"type": "comment", "attributes": {"text": text}}}, "analyse": None}[what]
+        c = http.client.HTTPSConnection(self.host, self.port, timeout=15, context=ssl.create_default_context()) if self.tls else http.client.HTTPConnection(self.host, self.port, timeout=15)
+        try:
+            c.request("POST", f"/api/v3/ip_addresses/{ip}/{ {'vote': 'votes', 'comment': 'comments', 'analyse': 'analyse'}[what]}", body=json.dumps(body) if body else "", headers={"x-apikey": self.key, "Accept": "application/json", "Content-Type": "application/json", "User-Agent": "EzyOpn"})
+            r = c.getresponse()
+            r.read(1_000_000)
+        except (OSError, http.client.HTTPException) as e: raise RepError(f"VirusTotal non è raggiungibile: {e}") from None
+        finally: c.close()
+        if r.status in (200, 201, 400, 409): return  # 409: gia' fatto; 400: non lo vuole, insistere non serve
+        raise RepError({401: "VirusTotal rifiuta la chiave", 403: "VirusTotal non permette le segnalazioni con questa chiave", 429: "Finite le richieste concesse da VirusTotal, riprova più tardi"}.get(r.status, f"VirusTotal ha risposto {r.status} alla segnalazione"))
 
 
 class Reputation(threading.Thread):
