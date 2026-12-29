@@ -116,12 +116,15 @@ class Protect(threading.Thread):
         if mac in s["free"]: return
         now = time.time()
         with self.store.lock:
-            if self.store.one("SELECT COUNT(*) n FROM threats WHERE hour=?", (int(now // 3600),))["n"] > 500: other, detail = "", ""  # un'ondata non deve riempire il disco
+            # un'ondata non deve riempire il disco. La trappola ha un conto suo: chi la attacca non deve far perdere i dettagli di casa
+            if self.store.one("SELECT COUNT(*) n FROM threats WHERE hour=? AND (mac=?)=?", (int(now // 3600), self.bait(), int((mac or "") == self.bait())))["n"] > 500: other, detail = "", ""
             self.store.write("INSERT INTO threats VALUES(?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET n=n+excluded.n, ts=excluded.ts", (int(now // 3600), cat, mac or "", text, other or "", detail, n, now))
         if cat == "other" or not mac: return
         if self.store.one("SELECT 1 FROM alarms WHERE kind='threat' AND mac=? AND message LIKE ? ESCAPE '!' AND ts>?", (mac, text.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%", now - 86400)): return
         if self.store.one("SELECT COUNT(*) n FROM alarms WHERE kind='threat' AND ts>?", (now - 3600,))["n"] >= 10: return
         self.svc.alarm("threat", mac, text + (f": {detail}" if detail else "") + (f", {other}" if other and other not in detail else "") + (f", porta {port}" if other and port else ""), about=about, mute=mute)
+
+    def bait(self): return self.svc.trap.mac if self.svc.trap else "-"  # il MAC della trappola: i suoi eventi stanno nella sua pagina
 
     def blocked(self, items):
         """Collegamenti fermati dagli elenchi: (mac, destinazione, elenco, porta)."""
@@ -322,7 +325,7 @@ class Protect(threading.Thread):
         step, n = 6, 28
         last = int(time.time() // 3600) // step
         by, start = {}, (last - n + 1) * step
-        for r in self.store.rows("SELECT hour, cat, SUM(n) n FROM threats WHERE hour>=? GROUP BY hour, cat", (start,)):
+        for r in self.store.rows("SELECT hour, cat, SUM(n) n FROM threats WHERE hour>=? AND mac<>? GROUP BY hour, cat", (start, self.bait())):
             if 0 <= (i := r["hour"] // step - last + n - 1) < n: by.setdefault(r["cat"], [0] * n)[i] += r["n"]
         made, feeds = self.store.meta("ids_made") or {}, []
         if self.store.meta("feeds_made"):
@@ -336,4 +339,5 @@ class Protect(threading.Thread):
         return {**self.settings(), "virustotal": self.svc.rep and self.svc.rep.view(), "plugin": bool(self.svc.apps), "signs_error": self.svc.apps and (self.svc.apps.signs_error or self.svc.apps.error), "crowdsec": crowd, "busy": self.busy, "errors": self.errors, "cats": CATS, "times": [(start // step + i) * step * 3600 for i in range(n)], "step": step * 3600, "by_cat": by, "feeds": feeds,
                 "ids_ready": bool(self.store.meta("ids_ready")), "ids_own": bool(made.get("own")), "redpill": {"count": len(self.redpill.ips), "date": self.redpill.date, "error": self.redpill.error},
                 "events": self.store.rows("SELECT t.cat, t.mac, t.text, t.detail, MAX(t.other) other, SUM(t.n) n, MAX(t.ts) ts, d.name, d.custom_name, d.vendor, d.ip FROM threats t LEFT JOIN devices d USING(mac)"
-                                          " WHERE t.hour>=? GROUP BY t.cat, t.mac, t.text, t.detail ORDER BY MAX(t.ts) DESC LIMIT 40", (start,))}
+                                          " WHERE t.hour>=? AND t.mac<>? GROUP BY t.cat, t.mac, t.text, t.detail ORDER BY MAX(t.ts) DESC LIMIT 40", (start, self.bait())),
+                "trap": self.store.one("SELECT COALESCE(SUM(n),0) n FROM threats WHERE hour>=? AND mac=?", (start, self.bait()))["n"] if self.svc.trap else None}

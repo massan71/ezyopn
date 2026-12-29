@@ -33,6 +33,8 @@ class Signs:
         now, by, me = now or time.time(), self.svc.by_ip, self.svc.fw_ip
         for r in rows:
             cli, srv, port, name, keys = str(r["cli"]), str(r["srv"]), int(r["port"]), str(r.get("name") or "").lower().rstrip("."), set(r["keys"])
+            # la trappola non apre mai collegamenti: se ntopng la indica come chi chiama, ha letto il verso al contrario
+            if cli in by and srv not in by and by[cli]["mac"] == self.svc.protect.bait(): cli, srv = srv, cli
             out = cli in by and cli != me
             if not out and (srv not in by or srv == me): continue
             mac, other, dns = by[cli if out else srv]["mac"], srv if out else cli, port in (53, 853, 5353)
@@ -40,6 +42,7 @@ class Signs:
             site = name if out and HOST.fullmatch(name) and base(name) not in SHARED and not name.endswith(LOCAL) else None
             kind = "attack" if keys & ATTACK else "known" if keys & KNOWN else "mining" if "web_mining" in keys else "bad" if keys & MALICIOUS else "maybe" if "ndpi_possible_exploit" in keys else "looks" if "ndpi_malicious_fingerprint" in keys else "hidden" if "ndpi_obfuscated_traffic" in keys else "clear" if "ndpi_clear_text_credentials" in keys and outside(other) else None
             if not kind: continue
+            if not out and kind == "looks": continue  # parla di chi chiama, che qui sta su Internet
             if not out: kind = {"attack": "hit", "bad": "seen"}.get(kind, kind)
             cat = {"attack": "exploit", "hit": "exploit", "maybe": "exploit", "seen": "scan", "hidden": "behave", "clear": "other"}.get(kind, "malware")
             detail = name if site else f"verso {other}, porta {port}" if dns else ""

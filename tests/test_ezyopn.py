@@ -996,6 +996,12 @@ class EndToEnd(unittest.TestCase):
                     Z.tick(now_ + 700); self.assertIn("93.184.216.52", on_()); Z.save({"free": "93.184.216.50"}); Z.tick(now_ + 800); self.assertEqual(on_(), {"93.184.216.52", "93.184.216.53"}); self.assertRaises(KeyError, Z.save, {"free": "1.1.1.1"})
                     real = s.fw.arp; row_("93.184.216.55", "maybe", 900); s.fw.arp = unittest.mock.Mock(side_effect=OpnError("muto")); self.assertRaises(OpnError, Z.tick, now_ + 900); s.fw.arp = real; self.assertNotIn("93.184.216.55", Z.now()); self.assertEqual(on_(), {"93.184.216.52", "93.184.216.53"}); Z.after = 0
                     s.store.write("DELETE FROM trap WHERE ip='93.184.216.55'"); Z.tick(now_ + 8 * 86400); self.assertIsNone(self.by_name("_bad_shield")); Z.save({"on": False}); self.assertEqual(Z.view()["n"], 0); self.assertEqual([r for r in self.rules.values() if r["sequence"] in ("70062", "70063")], []); s.store.write("DELETE FROM trap")
+                    # la 0.60: gli eventi della trappola stanno a parte, e non consumano il conto di quelli di casa
+                    P6 = s.protect; s.store.write("DELETE FROM threats"); h6 = int(time.time() // 3600); s.store.db.executemany("INSERT INTO threats VALUES(?,'scan',?,'x',?,'',1,?)", [(h6, K.mac, f"o{i}", time.time()) for i in range(502)]); s.store.db.commit()
+                    P6.record("scan", self.TV, "93.184.216.70", "Prova", "dettaglio"); P6.record("scan", K.mac, "93.184.216.71", "Prova", "perso"); v6 = P6.view(); self.assertEqual([(e["mac"], e["other"], e["detail"]) for e in v6["events"]], [(self.TV, "93.184.216.70", "dettaglio")]); self.assertEqual((v6["trap"], sum(v6["by_cat"]["scan"])), (503, 1)); self.assertFalse(s.store.rows("SELECT 1 FROM threats WHERE detail='perso'"))
+                    s.store.write("DELETE FROM threats"); signs.Signs(s).read([{"cli": trap_ip, "srv": "93.184.216.72", "port": 80, "keys": [k]} for k in (next(iter(signs.MALICIOUS)), "ndpi_malicious_fingerprint")]); self.assertEqual([r["text"] for r in s.store.rows("SELECT text FROM threats")], ["Raggiunto da un indirizzo segnalato come malevolo"])
+                    tr = events.firewall({"src": "93.184.216.73", "dst": trap_ip, "action": "block", "proto": "tcp", "dport": 80, "direction": "in", "interface": "igb1", "tracker": "t", "rule": "1", "ipver": 4}, s.by_ip, "Casa")["message"]; self.assertTrue(tr.startswith("93.184.216.73: block tcp verso ") and tr.endswith(f"{trap_ip}:80"), tr)
+                    text, bad = m._run("leggi_trappola", {}); r6 = json.loads(text); self.assertEqual((bad, r6["scudo"]["acceso"], [e["nome"] for e in r6["esche"]]), (False, False, ["NAS<b>", "Server"])); self.assertNotIn(pw, text)
                     # verso Internet: solo servizi previsti, solo se il recinto tiene, e se cede si richiude tutto
                     for bad in ([], [445], [80, 9999]): self.assertRaises(rules.RuleError, K.save, {"ports": bad, "minutes": 1440})
                     walls[0] = False; self.assertRaisesRegex(rules.RuleError, "recinto", K.save, {"ports": [80], "minutes": 1440}); walls[0] = True; K.save({"ports": [80, 443, 8000, 11434], "minutes": 1440}); self.assertEqual(sorted(x["port"] for x in K.view()["open"]), [80, 443, 8000, 11434]); self.assertTrue(all(x["mac"] == self.CAM for x in s.doors.open_now().values()))
@@ -1017,6 +1023,37 @@ class EndToEnd(unittest.TestCase):
                 finally: s.stop.set(); s.trap.wake.set(); th.join(20)
         finally:
             srv.shutdown(); srv.server_close(); [(x.shutdown(), x.server_close()) for x in S.values()]
+
+    def test_share(self):
+        from ezyopn import share
+        from http.server import ThreadingHTTPServer
+        files, calls, mode = {}, [], {"code": 200}
+        class H(BaseHTTPRequestHandler):
+            def reply(h, code, d): b = json.dumps(d).encode(); h.send_response(code); h.send_header("Content-Length", str(len(b))); h.send_header("Location", "https://altrove.example/"); h.end_headers(); h.wfile.write(b)
+            def do_GET(h):
+                calls.append(h.headers["Authorization"])
+                if mode["code"] != 200: return h.reply(mode["code"], {})
+                if h.path == "/repos/me/lista": return h.reply(200, {"private": mode.get("private", False), "permissions": {"push": True}})
+                h.reply(200, {"sha": "s1"}) if h.path == "/repos/me/lista/contents/trap.json" and files else h.reply(404, {})
+            def do_PUT(h): b = json.loads(h.rfile.read(int(h.headers["Content-Length"]))); calls.append(b.get("sha")); files["x"] = json.loads(base64.b64decode(b["content"])); h.reply(200, {})
+            def log_message(h, *a): pass
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), H); threading.Thread(target=srv.serve_forever, daemon=True).start(); hub = share.GitHub("me/lista", "k", f"http://127.0.0.1:{srv.server_port}"); hub.check()
+        for bad in ("lista", "a/b/c", "../x", ""): self.assertRaises(share.ShareError, share.GitHub, bad, "k")
+        mode["private"] = True; self.assertRaisesRegex(share.ShareError, "privato", hub.check); mode["private"] = False
+        for code, text in ((401, "scaduta"), (403, "permesso"), (301, "cambiato nome"), (500, "500")): mode["code"] = code; self.assertRaisesRegex(share.ShareError, text, hub.check)
+        mode["code"] = 200; s, th = self.controlled()
+        try:
+            X, t = share.Share(s, hub), time.time(); s.share = X; H_ = 3600; s.trap = unittest.mock.Mock(mac="")
+            row = lambda ip, verdict, ago, inside=0, **x: s.store.write("INSERT INTO trap VALUES(?,?,?,?,?,?,?,?,?,?,?)", (f"{ip}-{ago}", t - ago * H_ - 60, t - ago * H_, ip, "", inside, "", verdict, 1, json.dumps({"names": ["segreto-di-chi-attacca"], **x}), 0))
+            row("93.184.216.50", "ai", 10); row("93.184.216.9", "bot", 40, flaws=[{"cve": "CVE-2026-142748", "name": "NemesIIS"}]); row("93.184.216.9", "bot", 8, logins=5); row("93.184.216.51", "bot", 1, holes=["x"]); row("93.184.216.52", "touch", 10); row("93.184.216.53", "bot", 10, logins=2)
+            row("192.168.1.42", "ai", 10, 1); row("93.184.216.54", "bot", 10, baits=["b"], logins=9); row("8.8.8.8", "ai", 10); row("93.184.216.55", "ai", 10); row("93.184.216.56", "ai", 24 * 40); s.store.set_meta("shield", {"free": ["93.184.216.55"]})
+            X.tick(t); d = files["x"]; self.assertEqual([(e["ip"], e["seen"], e["cve"]) for e in d["entries"]], [("93.184.216.50", ["ai-agent"], []), ("93.184.216.9", ["exploit", "password-guessing"], ["CVE-2026-142748"])]); self.assertEqual({k for e in d["entries"] for k in e}, {"ip", "first", "last", "seen", "cve"})
+            for x in ("segreto", "192.168", s.fw_ip): self.assertNotIn(x, json.dumps(d))
+            n = len(calls); X.tick(t + 19 * H_); self.assertEqual(len(calls), n); s.store.write("DELETE FROM trap"); X.tick(t + 29 * H_); self.assertEqual((files["x"]["count"], calls[-1]), (2, "s1")); X.publish(t + 32 * 86400); self.assertEqual(files["x"]["entries"], [])
+            row("93.184.216.60", "ai", 10); mode["code"] = 403; self.assertRaisesRegex(rules.RuleError, "permesso", X.save, {"on": False}); self.assertTrue(X.on()); mode["code"] = 200
+            self.assertEqual(X.save({"now": True})["n"], 1); v = X.save({"on": False}); self.assertEqual((files["x"]["entries"], v["on"], v["top"]), ([], False, [])); self.assertRaises(KeyError, X.save, {"now": True}); X.tick(t + 90 * 86400); self.assertEqual(files["x"]["entries"], [])
+            self.assertNotIn("Bearer", json.dumps(X.view()))
+        finally: s.trap = None; s.stop.set(); th.join(20); srv.shutdown()
 
     def test_knocks(self):
         from ezyopn import knocks
@@ -1508,6 +1545,8 @@ class EndToEnd(unittest.TestCase):
             self.queries = [row(9, tv, "video-hot.example")]; S.poll(); self.assertEqual(len(al()), 2)  # una volta al giorno
             # dispositivo che non si conosce: si dice almeno l'indirizzo, uno per uno
             k = len(al()); self.queries = [row(10, "192.168.1.250", "video-hot.example"), row(10, "192.168.1.251", "video-hot.example")]; S.poll(); self.assertEqual({(m, t) for m, t, _ in al()[k:]}, {("", f"Adulti: ha chiesto video-hot.example. Dispositivo non riconosciuto: 192.168.1.{i}") for i in (250, 251)}); s.store.write("DELETE FROM alarms WHERE mac=''")
+            # appena acceso, ancora fuori dall'elenco di OPNsense: vale l'ultimo visto a quell'indirizzo
+            gone = s.by_ip.pop("192.168.1.42"); self.assertEqual(S._who({"192.168.1.42", "192.168.1.250"}), {"192.168.1.42": self.TV, "192.168.1.250": ""}); s.by_ip["192.168.1.42"] = gone
             # servizi noti: con il loro nome, e senza ripetersi finche' continuano
             self.assertEqual([lookout.service(x) for x in ("mask.icloud.com", "a.napps-1.com", "icloud.com", "xnordvpn.com")], ["Private Relay di Apple", "NordVPN", None, None]); L.save({"on": ["adult", "relay"]}); k = len(al()); L.look([(self.TV, "mask.icloud.com", 0)]); L.look([(self.TV, "mask-h2.icloud.com", 0)]); self.assertEqual(len(al()), k + 1); self.assertIn("Cerca Private Relay di Apple. Se è acceso", al()[-1][1])
             key = f"service-Private Relay di Apple:{self.TV}"; s.store.set_meta("told", {**s.store.meta("told"), key: time.time() - 3 * 86400}); L.look([(self.TV, "mask.icloud.com", 0)]); self.assertEqual(len(al()), k + 1); self.assertGreater(s.store.meta("told")[key], time.time() - 9)

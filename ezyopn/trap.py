@@ -233,8 +233,9 @@ class Trap(threading.Thread):
     def shelf(self, since):
         """La vetrina: le falle del momento, e quanti visitatori le hanno provate."""
         s, tried = self.store.meta("trap_flaws") or {}, {}
-        for r in self.store.rows("SELECT data FROM trap WHERE last>? AND data LIKE '%\"cve\"%'", (since,)):
-            for x in json.loads(r["data"]).get("flaws") or []: tried[x["cve"]] = tried.get(x["cve"], 0) + 1
+        for r in self.store.rows("SELECT ip, data FROM trap WHERE last>? AND data LIKE '%\"cve\"%'", (since,)):
+            for x in json.loads(r["data"]).get("flaws") or []: tried.setdefault(x["cve"], set()).add(r["ip"])  # chi torna conta una volta
+        tried = {k: len(x) for k, x in tried.items()}
         return {"ts": s.get("ts"), "error": self.flaws.error, "old": bool(self.info) and "flaws" not in self.info, "items": [{**{k: x[k] for k in ("cve", "name", "what", "top", "sources", "ransom", "state")}, "tried": tried.pop(x["cve"], 0)} for x in s.get("items") or []], "more": tried}
 
     def teams(self, since, w):

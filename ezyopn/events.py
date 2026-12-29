@@ -2,7 +2,7 @@
 import json
 from datetime import datetime, timezone
 
-VERSION = "0.59"
+VERSION = "0.60"
 SEV = {"new_device": 5, "blocks": 5, "upload": 7, "line": 4, "threat": 8, "strange": 6, "port": 7, "trap": 8, "firewall_down": 6, "phone": 6, "wifi": 5}
 
 
@@ -23,11 +23,12 @@ def _side(ip, port, dev):
 
 def firewall(e, by_ip, host):
     s, d = by_ip.get(e["src"]), by_ip.get(e["dst"])
-    who = (s or d or {}).get("name") or e["src"]
+    who = (s or {}).get("name") or e["src"]
+    there = f"{d['name']}, {e['dst']}" if d and not s and d.get("name") else e["dst"]
     denied = e["action"] in ("block", "reject")
     port = f":{e['dport']}" if "dport" in e else ""
     return {"@timestamp": now(), "ecs": {"version": "8.11.0"},
-            "message": f"{who}: {e['action']} {e['proto']} verso {e['dst']}{port}",
+            "message": f"{who}: {e['action']} {e['proto']} verso {there}{port}",
             "event": {"kind": "event", "module": "ezyopn", "dataset": "opnsense.firewall", "category": ["network"],
                       "type": ["connection", "denied" if denied else "allowed"], "action": e["action"]},
             "observer": {"vendor": "Deciso", "product": "OPNsense", "type": "firewall", "name": host,

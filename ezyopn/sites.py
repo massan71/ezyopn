@@ -51,7 +51,12 @@ class Sites(threading.Thread):
             for ip, name in self.fw.dns_clients():
                 if ip in by and name: found[name].add(by[ip]["mac"])
             self.names |= {n: next(iter(m)) if len(m) == 1 else "" for n, m in found.items()}  # due dispositivi con lo stesso nome: non si indovina
-        return {c: by[c]["mac"] if c in by else self.names.get(c, "") for c in clients}
+        return {c: by[c]["mac"] if c in by else self.names.get(c) or self._last(c) for c in clients}
+
+    def _last(self, ip):
+        """Appena acceso, OPNsense puo' non elencarlo ancora: vale l'ultimo dispositivo visto a quell'indirizzo, se e' uno solo."""
+        r = self.store.rows("SELECT mac FROM devices WHERE ip=? AND last_seen>?", (ip, time.time() - 7 * 86400))
+        return r[0]["mac"] if len(r) == 1 else ""
 
     def poll(self):
         """Legge le ultime richieste e somma solo quelle nuove."""

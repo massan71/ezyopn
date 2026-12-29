@@ -116,6 +116,42 @@ def run(config):
           f"  trasporto UDP(4), applicazione filterlog, indirizzo {me}, porta {c['syslog']['port']}\n")
 
 
+def enable_share(config):
+    from .share import GitHub, ShareError
+    text, c = _load(config)
+    if not c.get("trap", {}).get("enabled"): raise SystemExit("Prima serve la trappola.")
+    print("""
+Pubblica su GitHub la lista nera della trappola, una volta al giorno, per Red Pill.
+Escono solo indirizzi di Internet che hanno attaccato, il giorno e il tipo di attacco. Niente su casa tua.
+La lista è pubblica, e l'archivio porta il nome del tuo utente GitHub.
+
+1. Crea un archivio pubblico vuoto: https://github.com/new?name=redpill-trap
+2. Crea una chiave che valga SOLO per quello: https://github.com/settings/personal-access-tokens/new
+   Repository access: Only select repositories, e scegli redpill-trap
+   Permissions, Repository, Contents: Read and write
+Non usare una chiave che possa scrivere anche in Red Pill o in EzyOpn.
+""")
+    if not yes("Procedo?"): return print("Nessuna modifica.")
+    while True:
+        repo = ask("Archivio (utente/archivio)", c.get("share", {}).get("repo") or "")
+        key = getpass.getpass("Chiave (non si vede mentre la incolli): ").strip()
+        try:
+            if not re.fullmatch(r"github_pat_\w{60,250}", key): raise ShareError("serve una chiave «fine-grained»: comincia con github_pat_")
+            GitHub(repo, key).check()
+            break
+        except ShareError as e: print(f"Non funziona: {e}.")
+    _store(config, text, "share", {"enabled": True, "repo": repo}, {"EZYOPN_SHARE_TOKEN": key})
+    print("Fatto. La prima lista parte entro cinque minuti: la vedi nella pagina Trappola.")
+
+
+def disable_share(config):
+    text, c = _load(config)
+    if not c.get("share", {}).get("enabled"): return print("La lista nera non è collegata.")
+    _forget(config, "EZYOPN_SHARE_TOKEN")
+    _store(config, text, "share", {"enabled": False})
+    print("Fatto. La chiave è stata tolta dal container. La lista già pubblicata resta su GitHub: cancella l'archivio se non la vuoi più.")
+
+
 # --- attivazione delle funzioni facoltative
 
 EXTRA = {"control": '\n[control]\nenabled = false\nwan = "wan"\ntimezone = "Europe/Rome"\n',
@@ -123,6 +159,7 @@ EXTRA = {"control": '\n[control]\nenabled = false\nwan = "wan"\ntimezone = "Euro
          "notify": '\n[notify]\nenabled = false\nurl = "https://ntfy.sh"\ntopic = ""\nprivate = false\nwebhook = ""\napp_url = ""\n',
          "ha": '\n[ha]\nenabled = false\n', "mcp": '\n[mcp]\nenabled = false\n', "fingerbank": '\n[fingerbank]\nenabled = false\n', "claude": '\n[claude]\nenabled = false\nmodel = ""\nlimit = 5\n', "virustotal": '\n[virustotal]\nenabled = false\n', "phone": '\n[phone]\nenabled = false\nhost = ""\nuser = ""\n', "omada": '\n[omada]\nenabled = false\nhost = ""\nport = 8043\nfingerprint = ""\ncontroller = ""\nclient = ""\nsite = ""\n', "nuclei": '\n[nuclei]\nenabled = false\n', "ntopng": '\n[ntopng]\nenabled = false\nurl = ""\nfingerprint = ""\nmac = ""\n',
          "trap": '\n[trap]\nenabled = false\nurl = ""\nfingerprint = ""\nmac = ""\n',
+         "share": '\n[share]\nenabled = false\nrepo = ""\n',
          "logs": '\n[logs]\nenabled = false\nurl = ""\nfingerprint = ""\nmac = ""\n',
          "gluetun": '\n[gluetun]\nenabled = false\nurl = ""\nfingerprint = ""\nmac = ""\nnic = ""\n',
          "console": '\n[console]\nenabled = false\nuser = "root"\nport = 22\n',
