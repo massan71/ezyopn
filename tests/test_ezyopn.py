@@ -111,7 +111,8 @@ class Unit(unittest.TestCase):
         with self.assertRaises(ValueError): Opnsense("http://x", KEY, SECRET)
 
 
-from ezyopn import known
+from ezyopn import known, lang
+lang.DEFAULT = lang.current = "it"  # the texts in these tests are the Italian ones; test_language covers English
 known.Known.run = lambda self: None  # nelle prove niente elenchi da Internet
 
 
@@ -449,7 +450,7 @@ class EndToEnd(unittest.TestCase):
         c = tomllib.load(open(d + "/ezyopn.toml", "rb"))
         self.assertEqual((c["opnsense"]["fingerprint"], c["opnsense"]["dhcp"], c["syslog"]["allow_from"]), (self.fp, "none", ["127.0.0.1"]))
         self.assertEqual([c["siem"][k] for k in ("enabled", "host", "port", "protocol", "format", "max_queue")], [True, "siem.lan", 1514, "tcp", "cef", 200000])
-        self.assertIn("# newline oppure octet", open(d + "/ezyopn.toml").read())
+        self.assertIn("# newline or octet", open(d + "/ezyopn.toml").read())
         env = open(d + "/secrets.env").read()
         self.assertEqual(env, f"EZYOPN_API_KEY='{KEY}'\nEZYOPN_API_SECRET='{SECRET}'\nEZYOPN_APP_TOKEN=resta\n")
         self.assertEqual(os.stat(d + "/secrets.env").st_mode & 0o777, 0o600)
@@ -1027,6 +1028,31 @@ class EndToEnd(unittest.TestCase):
                 finally: s.stop.set(); s.trap.wake.set(); th.join(20)
         finally:
             srv.shutdown(); srv.server_close(); [(x.shutdown(), x.server_close()) for x in S.values()]
+
+    def test_language(self):
+        from ezyopn import mcp_en
+        with unittest.mock.patch.dict(os.environ, {"EZYOPN_MCP_TOKEN": "m" * 40}): s, th = self.controlled(mcp={"enabled": True}, notify={"enabled": True, "topic": "a" * 20})
+        base = f"http://127.0.0.1:{s.web[0].server_port}"
+        def rpc(method, **p):
+            q = urllib.request.Request(base + "/mcp", json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": p}).encode(), {"Content-Type": "application/json", "Authorization": "Bearer " + "m" * 40})
+            return json.loads(urllib.request.urlopen(q).read())
+        try:
+            s.store.write("UPDATE devices SET custom_name='Notte' WHERE mac=?", (self.TV,)); self.assertEqual(s.settings(None)["lang"], "it")
+            self.assertIn("leggi_stato", [t["name"] for t in rpc("tools/list")["result"]["tools"]]); self.assertEqual(s.settings_save({"lang": "en"})["lang"], "en")
+            t = {x["name"]: x for x in rpc("tools/list")["result"]["tools"]}; self.assertEqual(set(t), {mcp_en.TOOLS[k] for k in mcp.Server(s).tools}); self.assertEqual(t["propose_pause"]["inputSchema"]["properties"]["action"]["enum"], ["pause", "block", "release"]); self.assertNotRegex(json.dumps(t), r"\b(della|dispositivo|perch|leggi_)")
+            d = json.loads(rpc("tools/call", name="read_devices", arguments={})["result"]["content"][0]["text"]); tv = next(x for x in d if x["name"] == "Notte"); self.assertIn("manufacturer", tv)  # i nomi non si traducono
+            r = rpc("tools/call", name="propose_pause", arguments={"device": tv["id"], "action": "pause", "minutes": 30, "reason": "x"})["result"]; self.assertFalse(r["isError"], r); self.assertIn("waiting", r["content"][0]["text"])
+            self.assertFalse(rpc("tools/call", name="leggi_stato", arguments={})["result"]["isError"])  # i nomi vecchi funzionano ancora
+            w = urllib.request.urlopen(base + "/words.js").read().decode(); self.assertTrue(w.startswith('const LANG="en",WORDS={"')); q = urllib.request.Request(base + "/words.js", headers={"Accept-Encoding": "gzip"}); self.assertEqual(__import__("gzip").decompress(urllib.request.urlopen(q).read()).decode(), w)
+            s.notify.sinks["ntfy"].queue.clear(); s.notify.push("x", "Nuovo dispositivo", "Porta 80 aperta da Internet per Notte", force=True); i = s.notify.sinks["ntfy"].queue[-1]; self.assertEqual((i["title"], i["text"]), ("New device", "Port 80 opened from the Internet for Notte"))
+            s.settings_save({"lang": "it"}); self.assertTrue(urllib.request.urlopen(base + "/words.js").read().startswith(b'const LANG="it",WORDS={}'))
+        finally: lang.use("it", set()); s.stop.set(); th.join(20)
+
+    def test_book(self):
+        """Ogni testo inglese usa gli stessi segnaposto dell'italiano."""
+        for k, v in json.load(open(lang.FILE, encoding="utf-8")).items():
+            n = k.count("{}"); used = [int(x) for x in re.findall(r"\{(\d+)", v)]; self.assertTrue(all(x < n for x in used) and v.count("{}") <= n and (used or v.count("{}") == n), k)
+        self.assertEqual([lang.tr(x, "en") for x in ("1 regola da rivedere", "3 regole da rivedere", "Aggiornata oggi, 20:11")], ["1 rule to review", "3 rules to review", "Updated today, 20:11"])
 
     def test_known(self):
         from ezyopn import known as K
@@ -2295,13 +2321,13 @@ class EndToEnd(unittest.TestCase):
             free = socket.create_server(("127.0.0.1", 0)); gone = free.getsockname()[1]; free.close()
             p = subprocess.Popen([sys.executable, root + "/tools/ezyopn-mcp.py"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env={**env, "EZYOPN_URL": f"http://127.0.0.1:{gone}", "EZYOPN_FINGERPRINT": "", "EZYOPN_RETRY": ".2"})
             def ask_(m): p.stdin.write(json.dumps(m).encode() + b"\n"); p.stdin.flush(); return json.loads(p.stdout.readline())
-            self.assertEqual(ask_(rpc("initialize", protocolVersion="2025-06-18"))["result"]["protocolVersion"], "2025-06-18"); self.assertEqual(ask_(rpc("tools/list", 2))["result"]["tools"], []); x = ask_(call("leggi_stato", 3))["result"]; self.assertTrue(x["isError"]); self.assertIn("non raggiungibile", x["content"][0]["text"])
+            self.assertEqual(ask_(rpc("initialize", protocolVersion="2025-06-18"))["result"]["protocolVersion"], "2025-06-18"); self.assertEqual(ask_(rpc("tools/list", 2))["result"]["tools"], []); x = ask_(call("leggi_stato", 3))["result"]; self.assertTrue(x["isError"]); self.assertIn("unreachable", x["content"][0]["text"])
             class Back(BaseHTTPRequestHandler):
                 def do_POST(h): b = json.loads(h.rfile.read(int(h.headers["Content-Length"]))); raw = json.dumps({"jsonrpc": "2.0", "id": b.get("id"), "result": {"tools": [{"name": "leggi_stato"}]}}).encode(); h.send_response(200); h.send_header("Content-Length", str(len(raw))); h.end_headers(); h.wfile.write(raw)
                 def log_message(h, *a): pass
             up = HTTPServer(("127.0.0.1", gone), Back); threading.Thread(target=up.serve_forever, daemon=True).start()
             self.assertEqual(json.loads(p.stdout.readline())["method"], "notifications/tools/list_changed"); self.assertEqual(len(ask_(rpc("tools/list", 4))["result"]["tools"]), 1); p.stdin.close(); p.wait(5); p.stdout.close(); up.shutdown(); up.server_close()
-            self.assertIn("certificato", bridge(rpc("tools/list"), EZYOPN_FINGERPRINT="0" * 64)[0]["error"]["message"])
+            self.assertIn("certificate", bridge(rpc("tools/list"), EZYOPN_FINGERPRINT="0" * 64)[0]["error"]["message"])
             for t in ("leggi_stato", "leggi_allarmi", "leggi_regole", "leggi_sicurezza", "leggi_linea", "leggi_protezione", "leggi_proposte"): self.assertFalse(web("POST", "/mcp", M, call(t))[1]["result"]["isError"], t)
             self.assertFalse(web("POST", "/mcp", M, call("leggi_dispositivo", dispositivo=tv))[1]["result"]["isError"])
             self.assertTrue(s.claude(mcp.Server(s))["last"])
@@ -2342,7 +2368,7 @@ class EndToEnd(unittest.TestCase):
         from unittest import mock
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); p, env = self.d + "/ezyopn.toml", self.d + "/secrets.env"
         with open(root + "/deploy/ezyopn.toml.example") as f: text = f.read().split("[line]")[0]
-        with open(p, "w") as f: f.write(text.replace("/var/lib/ezyopn/ezyopn.db", self.d + "/x.db").replace("https://192.168.1.1", f"https://127.0.0.1:{self.pf.server_port}").replace('fingerprint = ""', f'fingerprint = "{self.fp}"').replace("/etc/ezyopn/cert.pem", self.cert).replace("[control]                      # pausa, blocco e regole: attiva con \"ezyopn --enable-control\"\nenabled = false", "[control]\nenabled = true"))
+        with open(p, "w") as f: f.write(text.replace("/var/lib/ezyopn/ezyopn.db", self.d + "/x.db").replace("https://192.168.1.1", f"https://127.0.0.1:{self.pf.server_port}").replace('fingerprint = ""', f'fingerprint = "{self.fp}"').replace("/etc/ezyopn/cert.pem", self.cert).replace("[control]                      # pause, block and rules: enable with \"ezyopn --enable-control\"\nenabled = false", "[control]\nenabled = true"))
         with open(env, "w") as f: f.write("EZYOPN_APP_TOKEN=resta\n")
         typed, sent, out = iter(["", "s", "", "http://192.168.1.9:8123/api/webhook/x", "", "s", "s", "s"]), [], io.StringIO()
         with mock.patch("builtins.input", lambda q: next(typed)), mock.patch("getpass.getpass", lambda q: ""), mock.patch("subprocess.run"), mock.patch("ezyopn.notify.post", lambda *a: sent.append(a)), redirect_stdout(out), \

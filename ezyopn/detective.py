@@ -2,6 +2,7 @@
 import http.client, json, logging, re, ssl, threading, time
 from datetime import datetime
 from urllib.parse import urlsplit
+from .lang import tr
 from .ettore import AiError, Ettore
 from .inventory import clean
 from .rules import RuleError
@@ -218,7 +219,7 @@ class Detective:
         state, result, error, usd = "failed", None, None, 0
         try:
             d = self.dossier(a)
-            text = self.brain.say(PROMPT, [{"role": "user", "content": "FASCICOLO\n" + json.dumps(d, ensure_ascii=False)[:60000]}], REPORT)
+            text = self.brain.say(tr(PROMPT), [{"role": "user", "content": tr("FASCICOLO") + "\n" + json.dumps(d, ensure_ascii=False)[:60000]}], REPORT)
             result, state = self.read(text, d, a), "done"
         except AiError as e: error = str(e)
         except Exception:

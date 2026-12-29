@@ -1,117 +1,117 @@
 database = "/var/lib/ezyopn/ezyopn.db"
 
 [opnsense]
-name = "Casa"
+name = "Home"
 url = "https://192.168.1.1"
-# OPNsense ha di solito un certificato autofirmato: metti qui la sua impronta SHA-256.
-# Con un certificato valido lascia vuoto; con una tua CA usa ca_file.
+# OPNsense usually has a self-signed certificate: put its SHA-256 fingerprint here.
+# With a valid certificate leave it empty; with your own CA use ca_file.
 fingerprint = ""
 ca_file = ""
-dhcp = "none"                  # none, kea, dnsmasq: vedi il README prima di cambiarlo
-interval = 60                  # secondi tra due letture
-skip_interfaces = ["WAN"]      # reti da non elencare
+dhcp = "none"                  # none, kea, dnsmasq: see the README before changing it
+interval = 60                  # seconds between two readings
+skip_interfaces = ["WAN"]      # networks to leave out of the list
 
-[syslog]                       # qui OPNsense manda i suoi log
+[syslog]                       # OPNsense sends its logs here
 bind = "0.0.0.0"
 port = 5514
-allow_from = ["192.168.1.1"]      # accetta log solo da OPNsense
-include_pass = false           # true = anche i collegamenti permessi (molti eventi)
+allow_from = ["192.168.1.1"]      # accept logs only from OPNsense
+include_pass = false           # true = allowed connections too (many events)
 
 [siem]
-enabled = false                # true per inviare gli eventi
-host = "siem.esempio.lan"
+enabled = false                # true to send the events
+host = "siem.example.lan"
 port = 6514
-protocol = "tls"               # tls, tcp, udp; plugin lo mette plugins/logs.sh
-format = "ecs"                 # ecs (JSON per riga), cef, syslog
-framing = "newline"            # newline oppure octet (RFC 5425)
-ca_file = ""                   # CA del SIEM, se privata
-max_queue = 200000             # eventi conservati se il SIEM e' spento
+protocol = "tls"               # tls, tcp, udp; "plugin" is set by plugins/logs.sh
+format = "ecs"                 # ecs (one JSON per line), cef, syslog
+framing = "newline"            # newline or octet (RFC 5425)
+ca_file = ""                   # the SIEM's CA, if private
+max_queue = 200000             # events kept while the SIEM is off
 
-[api]                          # app web, ingresso locale
-bind = "0.0.0.0"               # rete locale, in HTTPS; non aprire questa porta verso Internet
+[api]                          # web app, local entrance
+bind = "0.0.0.0"               # local network, over HTTPS; do not open this port to the Internet
 port = 8787
 cert_file = "/etc/ezyopn/cert.pem"
 key_file = "/etc/ezyopn/key.pem"
 
-[access]                       # ingresso per Cloudflare Tunnel, solo richieste firmate da Access
+[access]                       # entrance for Cloudflare Tunnel, only requests signed by Access
 enabled = false
-port = 8788                    # il tunnel deve puntare qui, mai alla 8787
-team = ""                      # nome.cloudflareaccess.com
-aud = ""                       # "Application Audience (AUD) Tag" dell'applicazione in Access
-emails = []                    # chi puo' entrare, per esempio ["tu@esempio.it"]
+port = 8788                    # the tunnel must point here, never to 8787
+team = ""                      # name.cloudflareaccess.com
+aud = ""                       # the application's "Application Audience (AUD) Tag" in Access
+emails = []                    # who can get in, for example ["you@example.com"]
 
-[control]                      # pausa, blocco e regole: attiva con "ezyopn --enable-control"
+[control]                      # pause, block and rules: enable with "ezyopn --enable-control"
 enabled = false
-wan = "wan"                    # identificativo dell'interfaccia Internet in OPNsense
-timezone = "Europe/Rome"       # per gli orari delle regole
+wan = "wan"                    # identifier of the Internet interface in OPNsense
+timezone = "Europe/Rome"       # for the schedules of the rules
 
-[ai]                           # Ettore: attiva con "ezyopn --enable-ai"
+[ai]                           # Ettore: enable with "ezyopn --enable-ai"
 enabled = false
-url = "http://192.168.1.50:11434"  # il tuo Ollama, oppure https://ollama.com
+url = "http://192.168.1.50:11434"  # your Ollama, or https://ollama.com
 model = ""
 
-[claude]                       # indagini sugli avvisi: attiva con "ezyopn --enable-claude"
+[claude]                       # investigations on alerts: enable with "ezyopn --enable-claude"
 enabled = false
 model = ""
-limit = 5                      # dollari al mese
+limit = 5                      # dollars a month
 
-[virustotal]                   # verifica di indirizzi e siti: attiva con "ezyopn --enable-virustotal"
+[virustotal]                   # address and site checks: enable with "ezyopn --enable-virustotal"
 enabled = false
 
-[line]                         # qualita' della linea: prova un collegamento ogni 30 secondi
+[line]                         # line quality: tries a connection every 30 seconds
 enabled = true
 hosts = ["1.1.1.1", "8.8.8.8"]
 
-[traffic]                      # traffico per dispositivo, letto dai collegamenti di OPNsense
+[traffic]                      # traffic per device, read from OPNsense's connections
 enabled = true
 
-[notify]                       # avvisi sul telefono: attiva con "ezyopn --enable-notify"
+[notify]                       # alerts on your phone: enable with "ezyopn --enable-notify"
 enabled = false
 url = "https://ntfy.sh"
-topic = ""                     # nome del canale: trattalo come una password
-private = false                # true = gli avvisi non contengono nomi
-webhook = ""                   # riceve gli stessi avvisi in JSON, per esempio da Home Assistant o n8n
-app_url = ""                   # indirizzo aperto toccando l'avviso
+topic = ""                     # channel name: treat it like a password
+private = false                # true = alerts contain no names
+webhook = ""                   # receives the same alerts in JSON, for example in Home Assistant or n8n
+app_url = ""                   # address opened by tapping the alert
 
-[ha]                           # interruttori per Home Assistant: attiva con "ezyopn --enable-ha"
+[ha]                           # switches for Home Assistant: enable with "ezyopn --enable-ha"
 enabled = false
 
-[mcp]                          # gestione da Claude: attiva con "ezyopn --enable-mcp"
+[mcp]                          # management from Claude: enable with "ezyopn --enable-mcp"
 enabled = false
 
-[fingerbank]                   # riconosce il tipo dei dispositivi: attiva con "ezyopn --enable-fingerbank"
+[fingerbank]                   # recognises device types: enable with "ezyopn --enable-fingerbank"
 enabled = false
 
-[phone]                        # linea telefonica da un FRITZ!Box: attiva con "ezyopn --enable-phone"
+[phone]                        # phone line from a FRITZ!Box: enable with "ezyopn --enable-phone"
 enabled = false
-host = ""                      # indirizzo IP del FRITZ!Box nella rete di casa
+host = ""                      # IP address of the FRITZ!Box on the home network
 user = ""
 
-[omada]                        # Wi-Fi e switch TP-Link Omada: attiva con "ezyopn --enable-omada"
+[omada]                        # TP-Link Omada Wi-Fi and switches: enable with "ezyopn --enable-omada"
 enabled = false
-host = ""                      # indirizzo IP del controller nella rete di casa
+host = ""                      # IP address of the controller on the home network
 port = 8043
 fingerprint = ""
 controller = ""
 client = ""
 site = ""
 
-[nuclei]                       # controllo dei dispositivi: attiva con "ezyopn --enable-nuclei"
+[nuclei]                       # device checks: enable with "ezyopn --enable-nuclei"
 enabled = false
 
-[console]                      # terminale SSH di OPNsense nell'app, solo dalla rete di casa: lo attiva «ezyopn --enable-console»
+[console]                      # OPNsense SSH terminal in the app, only from the home network: enabled by «ezyopn --enable-console»
 enabled = false
 user = "root"
 port = 22
 
-[gluetun]                      # plugin della VPN, facoltativo: lo compila plugins/gluetun.sh
+[gluetun]                      # VPN plugin, optional: filled in by plugins/gluetun.sh
 enabled = false
 url = ""
 fingerprint = ""
 mac = ""
-nic = ""                       # scheda di OPNsense verso il modulo
+nic = ""                       # OPNsense card facing the module
 
-[ntopng]                       # plugin delle app usate, facoltativo: lo compila plugins/ntopng.sh
+[ntopng]                       # app usage plugin, optional: filled in by plugins/ntopng.sh
 enabled = false
 url = ""
 fingerprint = ""

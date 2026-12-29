@@ -4,8 +4,9 @@ from .opnsense import FILTERS, FORWARDS, INCOMING, SYSTEM, OpnError
 from .traffic import outside
 
 
-def run(fw, wan="wan", skip=("WAN",), say=print):
+def run(fw, wan="wan", skip=("WAN",), say=None):
     """Restituisce il numero di problemi. I permessi facoltativi mancanti non contano."""
+    say = say or print  # looked up now: the command line replaces print to speak the chosen language
     bad, by_ip = 0, {}
 
     def step(title, fn, optional=""):

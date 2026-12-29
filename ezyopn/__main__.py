@@ -1,7 +1,7 @@
 import argparse, base64, getpass, hashlib, json, logging, os, queue, signal, socket, ssl, sys, threading, time, tomllib
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from . import address, api, apps, auth, backup, census, cipher, clock, console, control, detective, dns, doors, ettore, events, faces, filterlog, fingerbank, fixed, globe, habits, health, household, inventory, knocks, known, line, logs, lookout, mcp, naming, notify, nuclei, omada, phone, protect, remote, reputation, rules, share, shaper, shield, sites, speed, stats, tail, traffic, trap, tunnel, update, upgrade, watch, signs
+from . import address, api, apps, auth, backup, census, cipher, clock, console, control, detective, dns, doors, ettore, events, faces, filterlog, fingerbank, fixed, globe, habits, health, household, inventory, knocks, known, lang, line, logs, lookout, mcp, naming, notify, nuclei, omada, phone, protect, remote, reputation, rules, share, shaper, shield, sites, speed, stats, tail, traffic, trap, tunnel, update, upgrade, watch, signs
 from .opnsense import Opnsense, OpnError
 from .siem import Sender
 from .store import Store
@@ -258,7 +258,7 @@ class Service:
 
     def caps(self, q):
         c = self.control
-        return {"control": bool(c), "control_error": c.error if c and not c.ready else None, "ai": self.ettore.model if self.ettore else None,
+        return {"names": sorted(lang.keep), "control": bool(c), "control_error": c.error if c and not c.ready else None, "ai": self.ettore.model if self.ettore else None,
                 "ai_cloud": bool(self.ettore and self.ettore.cloud), "ai_auto": bool(self.ettore and self.ettore.auto), "detective": self.detective.view() if self.detective else None, "nets": c.nets() if c and c.ready else {},
                 "proposals": self.store.one("SELECT COUNT(*) n FROM proposals WHERE state='in attesa' AND ts>?", (time.time() - 86400,))["n"], "update": self.updates.available(), "traffic": bool(self.traffic), "line": bool(self.line), "phone": bool(self.phone), "omada": bool(self.omada), "logs": bool(self.logs), "trap": bool(self.trap),
                 "notify": bool(self.notify.sinks), "nuclei": bool(self.nuclei), "virustotal": bool(self.rep), "apps": bool(self.apps), "console": bool(self.console), "ha": bool(self.cfg.get("ha", {}).get("enabled")), "mcp": bool(self.cfg.get("mcp", {}).get("enabled"))}
@@ -339,9 +339,19 @@ class Service:
 
     def settings(self, q):
         s = self.house.settings()
-        return {k: s[k] for k in ("quarantine", "brief", "notify")} | {"kinds": household.KINDS, "sinks": self.notify.view(), "finger": self.finger.view() if self.finger else None, "names": self.names.view()}
+        return {k: s[k] for k in ("quarantine", "brief", "notify")} | {"kinds": household.KINDS, "sinks": self.notify.view(), "finger": self.finger.view() if self.finger else None, "names": self.names.view(), "lang": lang.current}
+
+    def speak(self):
+        """Language chosen in the app, and the names of the home, which are never translated."""
+        s = self.store
+        names = {n for r in s.rows("SELECT name, custom_name FROM devices") for n in (r["name"], r["custom_name"]) if n} | {g["name"] for g in self.house.groups()}
+        lang.use(s.meta("lang") or lang.DEFAULT, names)
 
     def settings_save(self, b):
+        if b.get("lang") in lang.LANGS:
+            self.store.set_meta("lang", b["lang"])
+            self.speak()
+            return self.settings(None)
         if b.get("quarantine"): self.need()
         self.house.save_settings(b)
         self.audit("Impostazioni cambiate", "app")
@@ -660,6 +670,7 @@ class Service:
         while not self.stop.is_set():
             try:
                 found, new = self.sync()
+                self.speak()
                 if down: self.alarm("firewall", None, "OPNsense risponde di nuovo")
                 down, self.fw_fails = False, 0
                 if self.fw_error or new: log.info("%d dispositivi, %d nuovi", len(found), len(new))
@@ -724,6 +735,7 @@ class Service:
                 except Exception: self.lost += len(out); log.exception("coda non scrivibile")
 
     def run(self):
+        self.speak()
         work = [threading.Thread(target=t, daemon=True) for t in (self.poll, self.receive, self.process)]
         for t in work: t.start()
         if self.sender: self.sender.start()
@@ -743,12 +755,17 @@ class Service:
 
 
 def main():
+    try: run_cli()
+    except SystemExit as e: raise SystemExit(lang.tr(e.code)) from None
+
+
+def run_cli():
     ap = argparse.ArgumentParser(prog="ezyopn")
     ap.add_argument("--config", default="/etc/ezyopn/ezyopn.toml")
-    ap.add_argument("--check", action="store_true", help="prova la lettura da OPNsense e termina")
-    ap.add_argument("--test", action="store_true", help="prova in sola lettura tutte le funzioni con OPNsense e termina")
-    ap.add_argument("--set-password", action="store_true", help="imposta la password dell'app e termina")
-    ap.add_argument("--setup", action="store_true", help="configurazione guidata")
+    ap.add_argument("--check", action="store_true", help=lang.tr("prova la lettura da OPNsense e termina"))
+    ap.add_argument("--test", action="store_true", help=lang.tr("prova in sola lettura tutte le funzioni con OPNsense e termina"))
+    ap.add_argument("--set-password", action="store_true", help=lang.tr("imposta la password dell'app e termina"))
+    ap.add_argument("--setup", action="store_true", help=lang.tr("configurazione guidata"))
     extra = {"enable_control": "attiva pausa, blocco e regole", "disable_control": "toglie da OPNsense cio' che EzyOpn ha creato e disattiva le modifiche",
              "enable_ai": "collega Ettore a Ollama", "enable_claude": "collega Claude, per le indagini sugli avvisi", "disable_claude": "scollega Claude e toglie la sua chiave", "enable_virustotal": "verifica indirizzi e siti sospetti su VirusTotal", "disable_virustotal": "scollega VirusTotal e toglie la sua chiave", "enable_share": "pubblica la lista nera della trappola per Red Pill", "disable_share": "smette di pubblicarla e toglie la sua chiave", "enable_cloudflare": "accesso da fuori casa con Cloudflare",
              "enable_notify": "notifiche sul telefono", "enable_ha": "interruttori per Home Assistant e Alexa", "enable_mcp": "gestione da Claude, con la tua approvazione",
@@ -761,9 +778,12 @@ def main():
              "enable_logs": "collega il plugin del registro degli eventi (lo fa il suo script di installazione)", "disable_logs": "scollega il registro degli eventi",
              "enable_trap": "collega la trappola (lo fa il suo script di installazione)", "disable_trap": "scollega la trappola e chiude le sue porte",
              "enable_ntopng": "collega il plugin delle app usate (lo fa il suo script di installazione)", "disable_ntopng": "scollega il plugin delle app usate"}
-    for k, v in extra.items(): ap.add_argument("--" + k.replace("_", "-"), action="store_true", help=v)
-    ap.add_argument("--restore", metavar="FILE", help="rimette una copia di sicurezza")
+    for k, v in extra.items(): ap.add_argument("--" + k.replace("_", "-"), action="store_true", help=lang.tr(v))
+    ap.add_argument("--restore", metavar="FILE", help=lang.tr("rimette una copia di sicurezza"))
+    ap.add_argument("--lang", nargs="?", const="?", choices=("?", *lang.LANGS), help="language: en or it")
     a = ap.parse_args()
+    lang.cli(a.config, a.lang)
+    if a.lang: return print(lang.current)
     if a.restore:
         from . import setup
         try: return setup.restore(a.config, a.restore)
@@ -777,7 +797,9 @@ def main():
         from . import setup
         try: return setup.run(a.config)
         except (KeyboardInterrupt, EOFError): sys.exit("\nInterrotto, nessuna modifica.")
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    h = logging.StreamHandler()
+    h.setFormatter(lang.Logs("%(levelname)s %(name)s: %(message)s"))
+    logging.basicConfig(level=logging.INFO, handlers=[h])
     with open(a.config, "rb") as f: cfg = tomllib.load(f)
     cfg["config_path"] = a.config
     if a.set_password:

@@ -2,6 +2,7 @@
 import collections, http.client, json, logging, re, ssl, threading, time
 from urllib.parse import urlsplit
 from .inventory import plain
+from .lang import tr
 
 log = logging.getLogger("notify")
 QUIET = {"new_device": "Nuovo dispositivo in rete", "blocks": "Attività insolita", "upload": "Attività insolita", "line": "Linea Internet", "firewall": "Firewall", "brief": "Riepilogo pronto", "proposal": "Una proposta da approvare", "threat": "Avviso di protezione", "strange": "Attività insolita", "offline": "Un dispositivo è cambiato di stato", "plan": "Limite dati", "port": "Novità nel firewall", "site": "C'è un avviso sui siti", "trap": "La trappola ha preso qualcuno", "vpn": "Novità nella VPN", "health": "Una funzione si è fermata", "phone": "Linea telefonica", "wifi": "Rete di casa"}
@@ -68,13 +69,13 @@ class Notifier:
 
     def _ntfy(self, i):
         quiet = self.c.get("private", False)
-        b = {"topic": self.c["topic"], "title": "EzyOpn" if quiet else i["title"], "message": QUIET.get(i["kind"], "Apri l'app") if quiet else i["text"] or i["title"], "priority": 4 if i["kind"] in HIGH else 3}
-        if link := self._link(i): b |= {"click": link, "actions": [{"action": "view", "label": "Apri per decidere" if i["kind"] in ("new_device", "proposal", "upload", "threat") else "Apri", "url": link}]}
+        b = {"topic": self.c["topic"], "title": "EzyOpn" if quiet else i["title"], "message": tr(QUIET.get(i["kind"], "Apri l'app")) if quiet else i["text"] or i["title"], "priority": 4 if i["kind"] in HIGH else 3}
+        if link := self._link(i): b |= {"click": link, "actions": [{"action": "view", "label": tr("Apri per decidere" if i["kind"] in ("new_device", "proposal", "upload", "threat") else "Apri"), "url": link}]}
         post(self.c.get("url") or "https://ntfy.sh", b, {"Authorization": "Bearer " + self.token} if self.token else {})
 
     def push(self, kind, title, text="", page="alarms", only=None, force=False):
         if not force and kind not in self.kinds(): return
         for n, s in self.sinks.items():
-            if only in (None, n): s.push({"kind": kind, "title": title, "text": text, "page": page, "ts": time.time()})
+            if only in (None, n): s.push({"kind": kind, "title": tr(title), "text": tr(text), "page": page, "ts": time.time()})
 
     def view(self): return {n: {"error": s.error and plain(s.error), "sent": s.sent, "queued": len(s.queue)} for n, s in self.sinks.items()}

@@ -12,14 +12,14 @@ function el(tag, props = {}, ...kids) {
   n.append(...kids.filter(k => k != null && k !== false));
   return n;
 }
-const num = n => Number(n || 0).toLocaleString("it-IT", { useGrouping: "always" });
+const num = n => Number(n || 0).toLocaleString(LOC, { useGrouping: "always" });
 const name = d => d.custom_name || d.name || d.vendor || d.ip || d.mac || "Dispositivo rimosso";
-const dec = n => Number(n).toLocaleString("it-IT", { maximumFractionDigits: 1 });
+const dec = n => Number(n).toLocaleString(LOC, { maximumFractionDigits: 1 });
 const size = n => n >= 1e12 ? dec(n / 1e12) + " TB" : n >= 1e9 ? dec(n / 1e9) + " GB" : n >= 1e6 ? dec(n / 1e6) + " MB" : dec(Math.round(n / 1e3)) + " kB";
-const hour = t => new Date(t * 1000).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" });
+const hour = t => new Date(t * 1000).toLocaleTimeString(LOC, { hour: "2-digit", minute: "2-digit" });
 function when(t) {
   const d = new Date(t * 1000);
-  return d.toDateString() === new Date().toDateString() ? "oggi, " + hour(t) : d.toLocaleDateString("it-IT", { day: "numeric", month: "short" }) + ", " + hour(t);
+  return d.toDateString() === new Date().toDateString() ? "oggi, " + hour(t) : d.toLocaleDateString(LOC, { day: "numeric", month: "short" }) + ", " + hour(t);
 }
 
 class NeedLogin extends Error { constructor(set) { super("login"); this.set = set; } }
@@ -50,7 +50,7 @@ function reauth() {
   });
 }
 let caps = null;
-const getCaps = async () => caps = await api("/api/caps");
+const getCaps = async () => { caps = await api("/api/caps"); keep.clear(); for (const n of caps.names || []) keep.add(n); return caps; };
 // Pulsante che esegue un'azione, mostra l'attesa e poi ridisegna.
 function act(label, cls, fn, where) {
   return el("button", { type: "button", class: cls, onclick: async e => {
@@ -115,7 +115,7 @@ const pages = {
       el("a", { class: "card dark", href: t ? "#traffic" : "#stats/firewall" }, el("div", { class: "two" },
         el("div", {}, el("div", { class: "mute key" }, ico(t ? "down" : "stop", "bare"), t ? "Scaricati, 24 ore" : "Collegamenti bloccati, 24 ore"), el("div", { class: "big" }, t ? size(t.down) : num(tot))),
         t ? el("div", {}, el("div", { class: "mute key" }, ico("up", "bare"), "Inviati"), el("div", { class: "big" }, size(t.up))) : null),
-        chart(hours, t ? "Traffico" : "Blocchi", t ? size : num), el("div", { class: "axis" }, ...[0, 6, 12, 18].map(i => el("span", {}, hour(hours[i].t))), el("span", {}, "ora")),
+        chart(hours, t ? "Traffico" : "Blocchi", t ? size : num), el("div", { class: "axis" }, ...[0, 6, 12, 18].map(i => el("span", {}, hour(hours[i].t))), el("span", {}, "adesso")),
         t?.error ? el("div", { class: "mute" }, "Misura ferma: " + t.error) : null),
       el("div", { class: "tiles" },
         el("a", { class: "tile", href: "#devices" }, ico("devices"), el("strong", {}, num(h.devices.online)), "collegati"),
@@ -123,7 +123,7 @@ const pages = {
         el("a", { class: "tile" + (h.alarms ? " warm" : ""), href: "#alarms" }, ico("alarms", h.alarms ? "bad" : ""), el("strong", {}, num(h.alarms)), "da vedere")),
       el("div", { class: "card list" },
         fact("send", s.plugin ? "Registro degli eventi" : "SIEM", !s.enabled ? "Facoltativo" : s.queued || s.dropped ? `${num(s.queued)} in coda, ${num(s.dropped)} persi` : `${num(s.sent)} eventi inviati dall'avvio`, siem),
-        fact("memory", "Memoria del firewall", f.loadavg ? "Carico " + f.loadavg.split(/,\s*/).map(x => Number(x).toLocaleString("it-IT", { minimumFractionDigits: 2 })).join(" · ") : "", f.mem_usage == null ? "n.d." : num(f.mem_usage) + "%", f.mem_usage == null ? null : el("progress", { max: 100, value: f.mem_usage, "aria-hidden": "true" })),
+        fact("memory", "Memoria del firewall", f.loadavg ? "Carico " + f.loadavg.split(/,\s*/).map(x => Number(x).toLocaleString(LOC, { minimumFractionDigits: 2 })).join(" · ") : "", f.mem_usage == null ? "n.d." : num(f.mem_usage) + "%", f.mem_usage == null ? null : el("progress", { max: 100, value: f.mem_usage, "aria-hidden": "true" })),
         fact("clock", "Acceso da", "", since(f.uptime)))];
   },
   async devices() {
@@ -364,13 +364,12 @@ for (const [k, [title, list]] of Object.entries(SECTIONS)) pages[k] = async () =
 async function show(jump) {
   const mine = ++run, [page, arg] = (location.hash.slice(1) || "home").split("/"), draw = pages[page] || pages.home;
   try {
+    if (!caps) await getCaps().catch(() => {});
     const kids = await draw(arg && decodeURIComponent(arg));
     if (mine !== run) return;
     view.replaceChildren(...kids.filter(Boolean));
     const first = nav.hidden;
     nav.hidden = false;
-    if (!caps) await getCaps().catch(() => {});
-    if (mine !== run) return;
     for (const k of EXTRA) nav.querySelector(`[href="#${k}"]`).hidden = !caps?.[k];
     const here = "#" + (UNDER[page] || page), sec = "#" + sectionOf(page);
     for (const a of nav.querySelectorAll("a")) a.hash === here ? a.setAttribute("aria-current", "page") : a.hash === sec ? a.setAttribute("aria-current", "true") : a.removeAttribute("aria-current");

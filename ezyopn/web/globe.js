@@ -1,7 +1,7 @@
 "use strict";
 // Mappa dal vivo. Confini: Natural Earth, pubblico dominio, dal pacchetto world-atlas.
 let shapes = null, spot = null, frame = null; // confini, paese scelto, inquadratura
-const landName = (() => { const n = new Intl.DisplayNames(["it"], { type: "region" }); return k => { try { return n.of(k); } catch { return k; } }; })();
+const landName = (() => { const n = new Intl.DisplayNames([LANG], { type: "region" }); return k => { try { return n.of(k); } catch { return k; } }; })();
 const flat = lat => { const p = Math.max(-60, Math.min(82, lat)) * Math.PI / 180; return 1.25 * Math.log(Math.tan(Math.PI / 4 + .4 * p)) * 180 / Math.PI; }; // proiezione di Miller
 async function borders() {
   if (shapes) return shapes;

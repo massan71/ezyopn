@@ -46,7 +46,7 @@ def ask(q, default=""):
     return input(f"{q}{f' [{default}]' if default else ''}: ").strip() or default
 
 
-def yes(q): return ask(q + " (s/n)").lower() in ("s", "si", "sì", "y")
+def yes(q): return ask(q + " (s/n)").lower() in ("s", "si", "sì", "y", "yes")
 
 
 def choose(q, options):
@@ -65,7 +65,7 @@ def run(config):
     print("\nConfigurazione di EzyOpn. Ctrl+C per uscire: si riprende con «ezyopn --setup».\n")
     while True:
         a = ask("Indirizzo di OPNsense, oppure «dopo» se non è ancora pronto", "192.168.1.1")
-        if a.lower() == "dopo":
+        if a.lower() in ("dopo", "later"):
             return print("\nVa bene. EzyOpn è installato ma resta spento: quando OPNsense è pronto esegui «ezyopn --setup».")
         u = urlsplit(a if "://" in a else "https://" + a)
         try:
@@ -275,7 +275,7 @@ def disable_control(config):
         subprocess.run(["systemctl", "start", "ezyopn"], check=True)
         raise SystemExit(f"Non riuscito: {e}")
     _store(config, text, "control", {"enabled": False})
-    if c.get("gluetun", {}).get("enabled"): print("Il plugin della VPN resta installato ma fermo. Per toglierlo: plugins/gluetun.sh, con -- remove.")
+    if c.get("gluetun", {}).get("enabled"): print("Il plugin della VPN resta installato ma fermo. Per toglierlo usa il menu dei plugin, plugins.sh.")
     print("Fatto. In OPNsense puoi rimettere «System: Deny config write» all'utente ezyopn.")
 
 
@@ -726,7 +726,7 @@ def enable_ntopng(config):
         return print("""
 Il plugin delle app usate è facoltativo. Si installa dalla shell del nodo Proxmox, e si collega da solo:
 
-  bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins/ntopng.sh)"
+  bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins.sh)" -- install ntopng
 """)
     try:
         x = json.load(sys.stdin)
@@ -755,7 +755,7 @@ def enable_logs(config):
         return print("""
 Il registro degli eventi è facoltativo. Si installa dalla shell del nodo Proxmox, e si collega da solo:
 
-  bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins/logs.sh)"
+  bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins.sh)" -- install logs
 """)
     if c["siem"].get("enabled") and c["siem"].get("protocol") != "plugin": raise SystemExit("EzyOpn invia già gli eventi a un SIEM: togli prima quello dalla configurazione.")
     try:
@@ -788,7 +788,7 @@ def enable_trap(config):
         return print("""
 La trappola è facoltativa. Si installa dalla shell del nodo Proxmox, e si collega da sola:
 
-  bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins/trap.sh)"
+  bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins.sh)" -- install trap
 """)
     try:
         x = json.load(sys.stdin)
@@ -827,7 +827,7 @@ def enable_gluetun(config):
         return print("""
 Il plugin della VPN è facoltativo. Si installa dalla shell del nodo Proxmox, e si collega da solo:
 
-  bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins/gluetun.sh)"
+  bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins.sh)" -- install gluetun
 """)
     if not c.get("control", {}).get("enabled"): raise SystemExit("Attiva prima le modifiche: ezyopn --enable-control")
     try:

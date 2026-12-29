@@ -1,386 +1,417 @@
-<img src="ezyopn/web/icon-180.png" width="90" alt="Icona di EzyOpn">
+<img src="ezyopn/web/icon-180.png" width="90" alt="EzyOpn icon">
 
 # EzyOpn
 
 [![CI](https://github.com/massan71/ezyopn/actions/workflows/ci.yml/badge.svg)](https://github.com/massan71/ezyopn/actions/workflows/ci.yml)
 
-Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsense.org), dal telefono o dal PC.
+English · [Italiano](README.it.md)
 
-<p align="center"><img src="docs/computer.png" width="680" alt="EzyOpn sul computer, con il menu verticale a sinistra"></p>
+A simple app to see and govern your network with [OPNsense](https://opnsense.org), from your phone or computer. In English, with Italian as an option.
+
+<p align="center"><img src="docs/computer.png" width="680" alt="EzyOpn on a computer, with the vertical menu on the left"></p>
 
 <table>
 <tr>
-<td align="center" valign="top"><img src="docs/home.png" width="220" alt="Home con traffico, riepilogo e avvisi"><br><b>Home</b></td>
-<td align="center" valign="top"><img src="docs/dispositivi.png" width="220" alt="Elenco dei dispositivi con rete, indirizzo e stato"><br><b>Dispositivi</b></td>
-<td align="center" valign="top"><img src="docs/pausa.png" width="220" alt="Scheda di un dispositivo con Internet in pausa"><br><b>Pausa Internet</b></td>
+<td align="center" valign="top"><img src="docs/home.png" width="220" alt="Home with traffic, summary and alerts"><br><b>Home</b></td>
+<td align="center" valign="top"><img src="docs/dispositivi.png" width="220" alt="List of devices with network, address and state"><br><b>Devices</b></td>
+<td align="center" valign="top"><img src="docs/pausa.png" width="220" alt="Page of a device with the Internet paused"><br><b>Internet pause</b></td>
 </tr>
 <tr>
-<td align="center" valign="top"><img src="docs/ettore.png" width="220" alt="Ettore propone una regola a partire da una frase"><br><b>Ettore</b></td>
-<td align="center" valign="top"><img src="docs/regola-nuova.png" width="220" alt="Riepilogo di una regola prima di applicarla"><br><b>Procedura guidata</b></td>
-<td align="center" valign="top"><img src="docs/regole.png" width="220" alt="Una regola in prova che attende la conferma"><br><b>Regola in prova</b></td>
+<td align="center" valign="top"><img src="docs/ettore.png" width="220" alt="Ettore proposes a rule from a sentence"><br><b>Ettore</b></td>
+<td align="center" valign="top"><img src="docs/regola-nuova.png" width="220" alt="Summary of a rule before applying it"><br><b>Guided procedure</b></td>
+<td align="center" valign="top"><img src="docs/regole.png" width="220" alt="A rule on trial waiting for confirmation"><br><b>Rule on trial</b></td>
 </tr>
 <tr>
-<td align="center" valign="top"><img src="docs/persone.png" width="220" alt="Gruppi con pausa a un tocco e tempo usato oggi"><br><b>Persone e gruppi</b></td>
-<td align="center" valign="top"><img src="docs/traffico.png" width="220" alt="Traffico delle ultime 24 ore per dispositivo"><br><b>Traffico</b></td>
-<td align="center" valign="top"><img src="docs/filtri.png" width="220" alt="Interruttori dei filtri per categoria"><br><b>Filtri</b></td>
+<td align="center" valign="top"><img src="docs/persone.png" width="220" alt="Groups with one-tap pause and time used today"><br><b>People and groups</b></td>
+<td align="center" valign="top"><img src="docs/traffico.png" width="220" alt="Traffic of the last 24 hours per device"><br><b>Traffic</b></td>
+<td align="center" valign="top"><img src="docs/filtri.png" width="220" alt="Filter switches by category"><br><b>Filters</b></td>
 </tr>
 </table>
 
-<sub>Schermate con dati inventati.</sub>
+<sub>Screens with made-up data.</sub>
 
-**Vedere**
+**See**
 
-- **Dispositivi e traffico:** chi è in rete, quanti dati scambia ogni ora e verso dove, con i grafici della velocità in uso e del traffico per dispositivo.
-- **Statistiche:** richieste DNS e quante ne fermano i filtri, blocchi del firewall per motivo, dispositivo e porta ([schermata](docs/statistiche.png)).
-- **Siti visitati:** quali siti chiede ogni dispositivo, con «Blocca» e «Consenti» accanto; spento finché non lo accendi ([schermata](docs/siti.png)).
-- **Stato:** una riga per ogni funzione, attiva, spenta o ferma, con il motivo e come sistemarla ([schermata](docs/stato.png)). Avvisa se qualcosa resta fermo.
-- **Copia di sicurezza:** ogni notte e prima di ogni aggiornamento, cifrata con una frase che conosci solo tu.
-- **Avvisi sui siti:** ti avvisa se un dispositivo chiede siti per adulti, scommesse, pirateria o altri elenchi, anche tuoi. Dall'avviso blocchi il sito o l'intero elenco ([schermata](docs/avvisi-siti.png)).
-- **Segnali di ntopng:** con il plugin facoltativo, avvisa di malware noti, dati nascosti nel DNS, siti dai nomi casuali, e propone di bloccare il sito o l'indirizzo. I segnali incerti, che in una casa sono quasi sempre falsi allarmi, restano nello storico e avvisano solo se il dispositivo ne ha dato anche uno serio.
-- **Allarmi:** dispositivi nuovi, una telecamera che invia molto più del solito, posti mai visti, orari insoliti, contatti a intervalli regolari, collegamenti aperti per ore, DNS esterni, porte aperte, limite dati, interruzioni ([schermata](docs/allarmi.png)).
-- **Linea Internet:** ritardo, perdite, storico delle interruzioni e prova di velocità ([schermata](docs/linea.png)).
-- **Trappola, facoltativa:** un finto Windows Server con IIS, un server MCP e un modello AI, chiusi in un container che non può aprire collegamenti. Scopre chi curiosa in casa e, se la apri verso Internet, chi attacca da fuori. Riconosce gli agenti AI da come si comportano e dalle firme pubbliche di [ThreatDefence](https://github.com/ThreatDefence/agentic-attack-detections), aggiornate ogni giorno.
-- **Mappa dal vivo:** il mondo con i collegamenti aperti in blu e quelli fermati in arancione, mentre succedono. Tocchi un paese e vedi chi ci sta parlando. Gli indirizzi si localizzano in casa, con l'[elenco libero](https://github.com/sapics/ip-location-db) dei paesi scaricato intero la prima volta che la apri ([schermata](docs/mappa.png)).
-- **Dove va il traffico:** le destinazioni di ogni dispositivo, con porta e quantità, anche solo quelle in uscita.
-- **Intoccabile e Bittorrent OK:** due interruttori per dispositivo. Il primo impedisce di fermarlo per sbaglio, il secondo toglie i falsi allarmi di chi usa BitTorrent.
-- **Wi-Fi e switch Omada:** dove si trova ogni dispositivo, con che segnale, e un avviso se un access point o uno switch non è raggiungibile.
-- **Telefono:** se hai un FRITZ!Box, dice se ogni numero è operativo e avvisa quando cade e quando torna.
-- **Sicurezza:** porte aperte da Internet, dispositivi esposti, aggiornamenti di OPNsense ([schermata](docs/sicurezza.png)).
+- **Devices and traffic:** who is on the network, how much data they exchange every hour and where it goes, with charts of the speed in use and of the traffic per device.
+- **Statistics:** DNS requests and how many the filters stop, firewall blocks by reason, device and port ([screen](docs/statistiche.png)).
+- **Visited sites:** which sites each device asks for, with «Block» and «Allow» next to them; off until you turn it on ([screen](docs/siti.png)).
+- **Status:** one line per feature, working, off or stopped, with the reason and how to fix it ([screen](docs/stato.png)). It alerts you if something stays down.
+- **Backup:** every night and before every update, encrypted with a phrase only you know.
+- **Site alerts:** tells you if a device asks for adult sites, betting, piracy or other lists, including yours. From the alert you block the site or the whole list ([screen](docs/avvisi-siti.png)).
+- **ntopng signals:** with the optional plugin, alerts you about known malware, data hidden in DNS, sites with random names, and suggests blocking the site or address. Uncertain signals, which in a home are almost always false alarms, stay in the history and alert you only if the device also gave a serious one.
+- **Alarms:** new devices, a camera sending far more than usual, places never seen, unusual times, contacts at regular intervals, connections open for hours, external DNS, open ports, data limit, outages ([screen](docs/allarmi.png)).
+- **Internet line:** latency, losses, history of outages and speed test ([screen](docs/linea.png)).
+- **Trap, optional:** a fake Windows Server with IIS, an MCP server and an AI model, closed in a container that cannot open connections. It exposes who is snooping at home and, if you open it to the Internet, who attacks from outside. It recognises AI agents by how they behave and by the public signatures of [ThreatDefence](https://github.com/ThreatDefence/agentic-attack-detections), updated every day.
+- **Live map:** the world with open connections in blue and stopped ones in orange, as they happen. Tap a country to see who is talking to it. Addresses are located at home, with the [free list](https://github.com/sapics/ip-location-db) of countries downloaded whole the first time you open it.
+- **Where the traffic goes:** the destinations of each device, with port and amount, or only the outgoing ones.
+- **Untouchable and Bittorrent OK:** two switches per device. The first prevents stopping it by mistake, the second removes the false alarms of those who use BitTorrent.
+- **Omada Wi-Fi and switches:** where each device is, with what signal, and an alert if an access point or a switch is unreachable.
+- **Phone:** if you have a FRITZ!Box, it says whether each number works and alerts you when it drops and when it comes back.
+- **Security:** ports open from the Internet, exposed devices, OPNsense updates ([screen](docs/sicurezza.png)).
 
-**Governare**
+**Govern**
 
-- **Pausa e blocco:** togli Internet a un dispositivo per un'ora, o bloccalo del tutto.
-- **Persone e gruppi:** pausa con un tocco, orari e tempo massimo al giorno.
-- **Modalità:** Notte, Ospiti e Vacanza, a mano o a orari.
-- **Quarantena:** chi arriva resta isolato finché non lo accetti.
-- **Filtri:** pubblicità, siti pericolosi, social, giochi, video, adulti, scommesse. Per tutta la casa o per gruppo.
-- **Paesi:** blocca i collegamenti di tutta la casa verso i paesi che scegli, con dispositivi esclusi, due minuti di prova e grafici per paese.
-- **Protezione:** blocca indirizzi pericolosi noti, avvisa se un dispositivo fa scansioni e legge gli avvisi di Suricata su malware e falle note.
-- **Regole:** una procedura guidata in cinque passi. Ogni regola parte in prova e si spegne da sola se non la confermi. EzyOpn segnala quelle inutili o in conflitto.
-- **Entrare da fuori con Tailscale:** accendi, colleghi l'account e scegli le reti dall'app, senza aprire porte. Usa il plugin `os-tailscale` di OPNsense ([schermata](docs/vpn.png)).
-- **Console di OPNsense:** un terminale SSH nell'app, facoltativo e solo dalla rete di casa.
-- **Uscire da una VPN:** con il plugin facoltativo scegli provider, paese e dispositivi, o tutta la casa, senza lasciare l'app. Se la VPN cade, nessuno esce dalla linea normale. In alternativa usi una VPN già configurata in OPNsense.
+- **Pause and block:** cut the Internet on a device for an hour, or block it completely.
+- **People and groups:** one-tap pause, schedules and maximum time per day.
+- **Modes:** Night, Guests and Holiday, by hand or on a schedule.
+- **Quarantine:** newcomers stay isolated until you accept them.
+- **Filters:** ads, dangerous sites, social media, games, video, adult, betting. For the whole home or per group.
+- **Countries:** blocks the whole home's connections to the countries you choose, with excluded devices, a two-minute trial and charts per country.
+- **Protection:** blocks known dangerous addresses, alerts you if a device scans and reads Suricata's alerts on malware and known flaws.
+- **Rules:** a guided procedure in five steps. Every rule starts on trial and turns itself off unless you confirm it. EzyOpn points out useless or conflicting ones.
+- **Getting in from outside with Tailscale:** turn it on, connect the account and choose the networks from the app, without opening ports. It uses OPNsense's `os-tailscale` plugin ([screen](docs/vpn.png)).
+- **OPNsense console:** an SSH terminal in the app, optional and only from the home network.
+- **Going out through a VPN:** with the optional plugin you choose provider, country and devices, or the whole home, without leaving the app. If the VPN goes down, nobody goes out over the normal line. Otherwise you use a VPN already set up in OPNsense.
 
-**Collegare**
+**Connect**
 
-- **Ettore:** il copilota, con l'API di Ollama. Risponde sulla rete, prepara le regole e scrive il riepilogo del mattino.
-- **Riconoscimento** del tipo di dispositivo con Fingerbank, facoltativo.
-- **DNS cifrato** con il fornitore che scegli, anche per chi ha impostato un altro DNS.
-- **IP fisso** ai dispositivi e **aggiornamento di OPNsense** con punto di ripristino.
-- **Linea fluida** anche durante i download, **linea lenta** al posto della pausa, **accesso d'emergenza** e **ricerca sicura**.
-- **Scansione della rete:** porte aperte e servizi di tutti i dispositivi, con un avviso quando ne compare una nuova.
-- **Controllo di sicurezza** di un dispositivo con Nuclei: falle note e password di fabbrica, facoltativo.
-- **Plugin facoltativo: registro degli eventi**, con ricerca: blocchi, allarmi e modifiche degli ultimi mesi.
-- **Plugin facoltativo: app usate** da ogni dispositivo e persona ([schermata](docs/app.png)).
-- **Notifiche** sul telefono con ntfy, **Home Assistant e Alexa**, **Claude** tramite MCP, **SIEM** in ECS, CEF o syslog.
+- **Ettore:** the copilot, with the Ollama API. It answers about the network, prepares rules and writes the morning summary.
+- **Recognition** of the device type with Fingerbank, optional.
+- **Encrypted DNS** with the provider you choose, even for devices set to another DNS.
+- **Fixed IP** for devices and **OPNsense update** with a restore point.
+- **Smooth line** even during downloads, **slow line** instead of the pause, **emergency access** and **safe search**.
+- **Network scan:** open ports and services of all devices, with an alert when a new one appears.
+- **Security check** of a device with Nuclei: known flaws and factory passwords, optional.
+- **Optional plugin: event log**, with search: blocks, alarms and changes of the last few months.
+- **Optional plugin: apps used** by each device and person ([screen](docs/app.png)).
+- **Notifications** on your phone with ntfy, **Home Assistant and Alexa**, **Claude** through MCP, **SIEM** in ECS, CEF or syslog.
 
-Appena installato legge soltanto. Tutto ciò che modifica la rete si attiva a parte. Usa l'API ufficiale e la libreria standard di Python, senza altre dipendenze.
+Freshly installed, it only reads. Everything that changes the network is enabled separately. It uses the official API and Python's standard library, with no other dependencies.
 
-> In uso su un sistema vero con OPNsense 26.7: installazione, app, pausa, regole, traffico, linea, filtri DNS, siti visitati, blocco dei paesi, elenchi di indirizzi pericolosi, Suricata, plugin ntopng, Fingerbank, DNS cifrato, linea telefonica dal FRITZ!Box, lettura da Omada, notifiche, Ettore, Tailscale e collegamento con Claude. Provati per ora solo con un OPNsense simulato: porte a tempo, destinazione dei log, elenchi pronti, comandi di Omada, IP fissi, aggiornamento di OPNsense, ricerca sicura, accesso d'emergenza, linea fluida e lenta, orologio di casa, scansione della rete, elenchi con indirizzi e nelle regole, gruppi, modalità, quarantena, VPN per dispositivo, VirusTotal, plugin VPN (il tunnel è provato con gluetun vero, le regole solo simulate), CrowdSec, controllo dei dispositivi con Nuclei, indagini con Claude, copia di sicurezza, Home Assistant e tunnel Cloudflare. Se qualcosa non va, apri una segnalazione.
+> In use on a real system with OPNsense 26.7: installation, app, pause, rules, traffic, line, DNS filters, visited sites, country block, lists of dangerous addresses, Suricata, ntopng plugin, Fingerbank, encrypted DNS, FRITZ!Box phone line, reading from Omada, notifications, Ettore, Tailscale, trap and the connection with Claude. Tested so far only with a simulated OPNsense: timed ports, log destination, ready-made lists, Omada commands, fixed IPs, OPNsense update, safe search, emergency access, smooth and slow line, home clock, network scan, lists with addresses and in rules, groups, modes, quarantine, per-device VPN, VirusTotal reports, VPN plugin (the tunnel is tested with real gluetun, the rules only simulated), CrowdSec, device checks with Nuclei, investigations with Claude, backup, Home Assistant and Cloudflare tunnel. If something is wrong, open an issue.
 
-EzyOpn è un progetto indipendente, non affiliato a OPNsense o Deciso.
+EzyOpn is an independent project, not affiliated with OPNsense or Deciso.
 
-## 1. Prepara OPNsense
+## 1. Prepare OPNsense
 
-In System > Access > Users crea l'utente `ezyopn` con questi soli permessi:
+In System > Access > Users create the user `ezyopn` with only these permissions:
 
 - `Diagnostics: ARP Table`
 - `Lobby: Dashboard`
 - `System: Deny config write`
 
-Poi genera per lui una chiave API: scarichi un file con `key` e `secret`.
+Then generate an API key for it: you download a file with `key` and `secret`.
 
-## 2. Installa su Proxmox
+## 2. Install on Proxmox
 
-Nella shell del nodo Proxmox incolla:
+In the shell of the Proxmox node paste:
 
 ```bash
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/proxmox.sh)"
 ```
 
-Lo script crea un LXC Debian non privilegiato (1 core, 512 MB, 4 GB), installa EzyOpn e ti guida nella configurazione: indirizzo di OPNsense, chiave, SIEM e password dell'app. Come sempre con gli script dalla rete, [leggilo](proxmox.sh) prima di eseguirlo.
+The script creates an unprivileged Debian LXC (1 core, 512 MB, 4 GB), installs EzyOpn and guides you through the setup: OPNsense address, key, SIEM and app password. As always with scripts from the network, [read it](proxmox.sh) before running it.
 
-Per accettare tutti i valori proposti senza domande aggiungi ` -- auto` in fondo al comando: usa `vmbr0` in DHCP e lascia la configurazione a dopo.
+To accept all the suggested values without questions add ` -- auto` at the end of the command: it uses `vmbr0` with DHCP and leaves the setup for later.
 
-Se OPNsense non è ancora pronto, rispondi `dopo`: il container resta installato e completi la configurazione più tardi.
+If OPNsense is not ready yet, answer `later`: the container stays installed and you complete the setup another time.
 
-Il container deve avere un indirizzo che non cambia: scegli un IP fisso, oppure riserva quello assegnato dal DHCP.
+The container needs an address that does not change: choose a fixed IP, or reserve the one assigned by DHCP.
 
-## 3. Attiva i log
+## 3. Turn on the logs
 
-In OPNsense, System > Settings > Logging > Remote, aggiungi una destinazione: trasporto UDP(4), applicazione `filterlog`, IP del container, porta 5514. I blocchi compaiono solo per le regole che hanno il log attivo.
+In OPNsense, System > Settings > Logging > Remote, add a destination: transport UDP(4), application `filterlog`, the container's IP, port 5514. Blocks appear only for rules that have logging enabled.
 
-## 4. Apri l'app
+## 4. Open the app
 
-Vai su `https://IP-DEL-CONTAINER:8787`. Il browser avvisa perché il certificato è autofirmato: puoi usarne uno tuo cambiando `cert_file` e `key_file`. Non aprire questa porta verso Internet.
+Go to `https://CONTAINER-IP:8787`. The browser warns you because the certificate is self-signed: you can use your own by changing `cert_file` and `key_file`. Do not open this port to the Internet.
 
-Se il container sta in una rete raggiungibile solo da Proxmox, apri un tunnel dal PC e usa `https://localhost:8787`:
+The app is in English. To switch to Italian: Settings, Language. The choice also applies to notifications, Ettore, Claude and the command line.
+
+If the container is on a network reachable only from Proxmox, open a tunnel from your PC and use `https://localhost:8787`:
 
 ```bash
-ssh -L 8787:IP-DEL-CONTAINER:8787 root@IP-DI-PROXMOX
+ssh -L 8787:CONTAINER-IP:8787 root@PROXMOX-IP
 ```
 
-## 5. Attiva pausa, blocco e regole
+## 5. Enable pause, block and rules
 
-In OPNsense modifica l'utente `ezyopn`: togli `System: Deny config write` e aggiungi `Firewall: Rules`, `Firewall: Alias: Edit` e `Diagnostics: Show States`. Poi, dal nodo Proxmox:
+In OPNsense edit the `ezyopn` user: remove `System: Deny config write` and add `Firewall: Rules`, `Firewall: Alias: Edit` and `Diagnostics: Show States`. Then, from the Proxmox node:
 
 ```bash
 pct exec 105 -- /usr/local/sbin/ezyopn --enable-control
 ```
 
-Come si comporta:
+How it behaves:
 
-- Tocca solo ciò che crea: regole con descrizione `EzyOpn: …` ed elenchi `ezyopn_…`. La sua chiave però può modificare tutte le regole: proteggi il container.
-- Una regola nuova resta in prova due minuti. Se ti chiude fuori e non la confermi, si spegne da sola.
-- Rifiuta le regole che bloccherebbero OPNsense o EzyOpn stesso.
-- Riconosce i dispositivi dal MAC. Un telefono con MAC casuale può sfuggire se lo cambia.
-- Il traffico tra dispositivi della stessa rete non passa da OPNsense e non si può bloccare da qui.
-- Orari e scadenze li gestisce EzyOpn: se il container è spento, le regole restano come sono.
-- Mettendo in pausa si chiudono i collegamenti IPv4 aperti; quelli IPv6 già aperti possono durare ancora un po'.
-- I siti si bloccano per indirizzo: con social e video il blocco è parziale.
+- It only touches what it creates: rules described as `EzyOpn: …` and lists named `ezyopn_…`. Its key, however, can change every rule: protect the container.
+- A new rule stays on trial for two minutes. If it locks you out and you do not confirm it, it turns itself off.
+- It refuses rules that would block OPNsense or EzyOpn itself.
+- It recognises devices by MAC. A phone with a random MAC can slip through if it changes it.
+- Traffic between devices on the same network does not go through OPNsense and cannot be blocked from here.
+- Schedules and end times are handled by EzyOpn: if the container is off, the rules stay as they are.
+- Pausing closes open IPv4 connections; IPv6 ones already open may last a little longer.
+- Sites are blocked by address: with social media and video the block is partial.
 
-Ogni modifica resta anche nello storico di OPNsense, System > Configuration > History. Per togliere tutto: `ezyopn --disable-control`.
+Every change also stays in OPNsense's history, System > Configuration > History. To remove everything: `ezyopn --disable-control`.
 
-## 6. Attiva Ettore
+## 6. Enable Ettore
 
 ```bash
 pct exec 105 -- /usr/local/sbin/ezyopn --enable-ai
 ```
 
-Funziona con Ollama sulla tua rete (sul suo computer imposta `OLLAMA_HOST=0.0.0.0`) o con il servizio online `https://ollama.com` e una chiave. Riceve nomi, IP e produttori dei dispositivi, blocchi, allarmi e regole; mai MAC, chiavi o password. Con il servizio online questi dati escono di casa.
+It works with Ollama on your network (on its computer set `OLLAMA_HOST=0.0.0.0`) or with the online service `https://ollama.com` and a key. It receives device names, IPs and manufacturers, blocks, alarms and rules; never MACs, keys or passwords. With the online service this data leaves your home.
 
-Ettore può solo proporre. Ogni proposta passa dagli stessi controlli della procedura guidata e la applichi tu. Può comunque sbagliare, soprattutto con modelli piccoli: leggi sempre il riepilogo.
+Ettore can only propose. Every proposal goes through the same checks as the guided procedure and you apply it. It can still make mistakes, especially with small models: always read the summary.
 
-### Indagini con Claude, facoltative
+### Investigations with Claude, optional
 
 ```bash
 pct exec 105 -- /usr/local/sbin/ezyopn --enable-claude
 ```
 
-Aggiunge il pulsante **Indaga** agli avvisi ([schermata](docs/indagine.png)). Claude legge ciò che la rete ha registrato su quel dispositivo, dice se l'avviso è innocuo, da verificare o serio, spiega perché e propone cosa fare. Le proposte di blocco valgono solo per siti e indirizzi presenti nei dati, e le applichi tu.
+It adds the **Investigate** button to alerts ([screen](docs/indagine.png)). Claude reads what the network recorded about that device, says whether the alert is harmless, to verify or serious, explains why and suggests what to do. Block proposals are valid only for sites and addresses present in the data, and you apply them.
 
-- **Dati:** ad Anthropic vanno avviso, eventi di protezione, volumi di traffico, IP, produttore e problemi noti del dispositivo. I nomi di persone e dispositivi diventano sigle. MAC, registro dei siti e app usate non partono.
-- **Costo:** serve una chiave API di [platform.claude.com](https://platform.claude.com), a consumo. Stima per indagine, con i prezzi di dicembre 2026: meno di 1 centesimo di dollaro con Haiku 5.5, 5-11 con Sonnet 5.6, 9-22 con Opus 5.6, 18-44 con Fable 5.2. L'app mostra la stima prima e il costo dopo, e si ferma al tetto mensile che scegli.
-- **Quando:** solo se premi il pulsante. Se hai anche Ollama, le domande a Ettore restano a lui. Senza Claude, le indagini le fa Ollama.
+- **Data:** Anthropic receives the alert, protection events, traffic volumes, IP, manufacturer and known problems of the device. Names of people and devices become codes. MACs, the site log and app usage are not sent.
+- **Cost:** it needs an API key from [platform.claude.com](https://platform.claude.com), pay per use. Estimate per investigation, at December 2026 prices: less than 1 US cent with Haiku 5.5, 5-11 with Sonnet 5.6, 9-22 with Opus 5.6, 18-44 with Fable 5.2. The app shows the estimate before and the cost after, and stops at the monthly cap you choose.
+- **When:** only if you press the button. If you also have Ollama, questions to Ettore stay with it. Without Claude, Ollama does the investigations.
 
-### Verifica con VirusTotal, facoltativa
+### Checks with VirusTotal, optional
 
 ```bash
 pct exec 105 -- /usr/local/sbin/ezyopn --enable-virustotal
 ```
 
-Aggiunge il pulsante **Verifica su VirusTotal** agli avvisi che riguardano un indirizzo o un sito: dice quanti motori lo considerano pericoloso. Nella pagina Protezione puoi verificare qualsiasi indirizzo e accendere il controllo automatico, che all'inizio è spento: verifica gli avvisi di protezione e i segnali incerti di ntopng, e trasforma questi ultimi in un allarme se almeno tre motori li confermano.
+It adds the **Check on VirusTotal** button to alerts about an address or a site: it says how many engines consider it dangerous. On the Protection page you can check any address and turn on the automatic check, off at first: it checks protection alerts and ntopng's uncertain signals, and turns the latter into an alarm if at least three engines confirm them.
 
-- **Dati:** a VirusTotal va solo l'indirizzo o il nome del sito, mai il dispositivo. Non partono file, né gli avvisi sui siti. Con il controllo automatico possono partire nomi di siti contattati in casa, se hanno generato un segnale.
-- **Limiti:** serve una chiave gratuita, solo per uso personale. Il piano gratuito concede 4 ricerche al minuto e 500 al giorno: EzyOpn da solo ne usa al massimo 2 al minuto e 300 al giorno, e conserva ogni risposta per un giorno.
-- **Giudizio:** «nessuna segnalazione» non vuol dire sicuro, e uno o due motori sono spesso un errore. EzyOpn non blocca nulla da solo.
+- **Data:** VirusTotal only receives the address or the site name, never the device. No files are sent, nor site alerts. With the automatic check, names of sites contacted at home may be sent, if they raised a signal.
+- **Limits:** it needs a free key, for personal use only. The free plan allows 4 lookups a minute and 500 a day: by itself EzyOpn uses at most 2 a minute and 300 a day, and keeps every answer for a day.
+- **Verdict:** «no reports» does not mean safe, and one or two engines are often a mistake. EzyOpn blocks nothing by itself.
 
-## 7. Le altre funzioni
+## 7. The other features
 
-Usano i permessi già dati per le regole, più questi, facoltativi:
+They use the permissions already given for rules, plus these optional ones:
 
-| Permesso per l'utente `ezyopn` | A cosa serve |
+| Permission for the `ezyopn` user | What it is for |
 | --- | --- |
-| `Services: Unbound` | Filtri, statistiche DNS e registro dei siti |
-| `Firewall: NAT: Destination NAT` | Vedere le porte inoltrate, in Sicurezza. Con il plugin VPN, mandare nel tunnel anche le richieste DNS |
-| `Services: Intrusion Detection` | Accendere Suricata e leggerne gli avvisi, in Protezione |
-| `Tailscale` (compare dopo aver installato `os-tailscale`) | Gestire Tailscale, in VPN |
-| `System: Gateways` | Il plugin VPN: creare il suo gateway |
-| `Interfaces: Assign network ports` | Il plugin VPN: assegnare la sua scheda. Serve solo per installarlo e per toglierlo, poi conviene levarlo |
-| `Diagnostics: NDP Table` | Contare anche il traffico IPv6 |
+| `Services: Unbound` | Filters, DNS statistics and site log |
+| `Firewall: NAT: Destination NAT` | Seeing forwarded ports, in Security. With the VPN plugin, sending DNS requests through the tunnel too |
+| `Services: Intrusion Detection` | Turning on Suricata and reading its alerts, in Protection |
+| `Tailscale` (appears after installing `os-tailscale`) | Managing Tailscale, in VPN |
+| `System: Gateways` | The VPN plugin: creating its gateway |
+| `Interfaces: Assign network ports` | The VPN plugin: assigning its card. Needed only to install and remove it, then it is better to take it away |
+| `Diagnostics: NDP Table` | Counting IPv6 traffic too |
 
-OPNsense non ha permessi di sola lettura per queste pagine: ognuno dà anche la possibilità di modificarle. Se ne manca uno, l'app lo dice e il resto funziona.
+OPNsense has no read-only permissions for these pages: each one also allows changing them. If one is missing, the app says so and the rest works.
 
-**Persone, modalità, quarantena.** Orari, limiti e modalità li applica EzyOpn. Il tempo al giorno è una stima: conta i mezzi minuti in cui un dispositivo scambia almeno 150 kB, anche in sottofondo. Con la quarantena un dispositivo nuovo può usare la rete per qualche decina di secondi prima di essere isolato, e verso la propria rete locale non è mai isolato.
+**People, modes, quarantine.** Schedules, limits and modes are applied by EzyOpn. Time per day is an estimate: it counts the half minutes in which a device exchanges at least 150 kB, in the background too. With quarantine a new device can use the network for a few tens of seconds before being isolated, and it is never isolated from its own local network.
 
-**Filtri.** Usano gli elenchi di Unbound e valgono solo per chi usa il DNS di OPNsense. Giochi e video sono elenchi brevi di EzyOpn. I filtri di un gruppo seguono gli indirizzi IPv4 dei suoi dispositivi: chi chiede il DNS in IPv6 riceve solo quelli di tutta la casa.
+**Filters.** They use Unbound's lists and apply only to whoever uses the OPNsense DNS. Games and video are short lists by EzyOpn. A group's filters follow the IPv4 addresses of its devices: whoever asks the DNS over IPv6 only gets those of the whole home.
 
-**Siti visitati.** Il registro legge le statistiche di Unbound: si accendono in OPNsense, Reporting, Unbound DNS. È spento all'inizio, dura tre giorni (o uno, o sette) e si cancella quando lo spegni. Non va a Ettore, a Claude o al SIEM; i siti che scegli di bloccare o consentire compaiono invece nella cronologia delle modifiche. OPNsense conserva per conto suo le richieste per sette giorni. Mostra i nomi chiesti al DNS, non le pagine lette. Avvisa chi vive in casa prima di accenderlo.
+**Visited sites.** The log reads Unbound's statistics: they are turned on in OPNsense, Reporting, Unbound DNS. It is off at first, lasts three days (or one, or seven) and is deleted when you turn it off. It does not go to Ettore, Claude or the SIEM; the sites you choose to block or allow do appear in the history of changes. OPNsense keeps the requests on its own for seven days. It shows the names asked to the DNS, not the pages read. Tell the people who live in the home before turning it on.
 
-**Scansione della rete.** Dalla sezione Sicurezza. Prova oltre mille porte TCP su ogni dispositivo collegato, a ritmo lento, e riconosce il servizio che risponde; segnala quelli pericolosi, come Telnet, o un database che risponde senza password. La prima volta fa da riferimento, poi avvisa delle porte nuove. Con Nuclei attivo cerca anche falle note e password di fabbrica, solo dove c'è qualcosa di aperto. Parte quando la chiedi o, se vuoi, una notte alla settimana. Non usa Nmap: la sua licenza non è compatibile con quella di EzyOpn. OPNsense, EzyOpn, le porte delle stampanti e i dispositivi che escludi restano fuori.
+**Network scan.** From the Security section. It tries over a thousand TCP ports on every connected device, at a slow pace, and recognises the service that responds; it points out dangerous ones, such as Telnet, or a database that responds without a password. The first time is the reference, then it alerts you about new ports. With Nuclei enabled it also looks for known flaws and factory passwords, only where something is open. It starts when you ask or, if you want, one night a week. It does not use Nmap: its licence is not compatible with EzyOpn's. OPNsense, EzyOpn, printer ports and the devices you exclude are left out.
 
-**Porte verso Internet.** In Sicurezza: apre una porta verso un dispositivo per un'ora, qualche ora, una settimana o senza scadenza, anche solo per un indirizzo. Alla scadenza la chiude, insieme ai collegamenti in corso di quel dispositivo; se EzyOpn è spento in quel momento, resta aperta finché non riparte. Serve il permesso `Firewall: NAT: Destination NAT`. Quelle fatte a mano si vedono e non si toccano. Solo IPv4.
+**Ports to the Internet.** In Security: it opens a port to a device for an hour, a few hours, a week or without an end time, or only for one address. When time is up it closes it, together with that device's ongoing connections; if EzyOpn is off at that moment, it stays open until it starts again. It needs the `Firewall: NAT: Destination NAT` permission. Those made by hand are shown and left alone. IPv4 only.
 
-**Destinazione dei log.** Da Impostazioni, Indirizzo di EzyOpn: può creare la destinazione dei log in OPNsense, o tenere aggiornata quella fatta a mano se glielo chiedi, così se EzyOpn cambia indirizzo i log lo seguono. Serve il permesso `System: Settings: Logging`. Con `--disable-control` la destinazione resta com'è.
+**Log destination.** From Settings, EzyOpn address: it can create the log destination in OPNsense, or keep the one made by hand up to date if you ask, so if EzyOpn changes address the logs follow it. It needs the `System: Settings: Logging` permission. With `--disable-control` the destination stays as it is.
 
-**Indirizzo IP fisso.** Nella pagina di un dispositivo: crea una riserva nel DHCP di OPNsense, Kea o Dnsmasq. Serve il permesso `Services: DHCP: Kea(v4)` oppure `Services: Dnsmasq DNS/DHCP: Settings`. Le riserve fatte a mano si vedono ma non si toccano.
+**Fixed IP address.** On a device's page: it creates a reservation in the OPNsense DHCP, Kea or Dnsmasq. It needs the `Services: DHCP: Kea(v4)` or `Services: Dnsmasq DNS/DHCP: Settings` permission. Reservations made by hand are shown but left alone.
 
-**Aggiornamento di OPNsense.** Dalle Impostazioni: controlla, mostra cosa cambia, crea un punto di ripristino (se OPNsense è su ZFS), installa e verifica che torni su. Il salto a una versione principale si fa da OPNsense. Servono i permessi `System: Firmware` e `System: Snapshots`. **Il primo è un permesso forte:** chi avesse la chiave di EzyOpn potrebbe installare programmi in OPNsense, quindi comandarlo del tutto. Senza, l'app funziona lo stesso e aggiorni da OPNsense.
+**OPNsense update.** From Settings: it checks, shows what changes, creates a restore point (if OPNsense is on ZFS), installs and verifies that it comes back up. Major versions are done from OPNsense. It needs the `System: Firmware` and `System: Snapshots` permissions. **The first is a powerful permission:** whoever had EzyOpn's key could install programs on OPNsense, and so control it completely. Without it, the app works all the same and you update from OPNsense.
 
-**Ricerca sicura.** Un interruttore nella pagina Filtri, per tutta la casa: usa la funzione di Unbound per Google, YouTube, Bing, DuckDuckGo e gli altri motori che OPNsense conosce. Spegnendola torna l'impostazione che c'era prima.
+**Safe search.** A switch on the Filters page, for the whole home: it uses Unbound's feature for Google, YouTube, Bing, DuckDuckGo and the other engines OPNsense knows. Turning it off brings back the previous setting.
 
-**Accesso d'emergenza.** Dalla pagina di un dispositivo: per 15 minuti, un'ora o quattro non valgono pause, blocchi, regole, elenchi, paesi e filtri DNS. Chi passa dalla VPN continua a usarla. Per saltare anche i filtri DNS serve il permesso `Firewall: NAT: Destination NAT`: in quel periodo il dispositivo usa il DNS senza filtri di Quad9.
+**Emergency access.** From a device's page: for 15 minutes, one hour or four, pauses, blocks, rules, lists, countries and DNS filters do not apply. Whoever goes through the VPN keeps using it. Skipping the DNS filters too needs the `Firewall: NAT: Destination NAT` permission: during that time the device uses Quad9's unfiltered DNS.
 
-**Linea fluida e linea lenta.** Usano il Traffic Shaper di OPNsense e il permesso `Firewall: Shaper`. «Linea fluida», nella pagina Linea, divide la linea in modo equo con FQ-CoDel, così un download non rovina videochiamate e giochi; parte dal 90% della velocità misurata e, se Internet non risponde più, torna indietro. «Rallenta» porta un dispositivo, o un gruppo a tempo scaduto, a 1 Mbit/s; la rete di casa resta veloce. Con regole dello Shaper create a mano la linea fluida non si accende.
+**Smooth line and slow line.** They use OPNsense's Traffic Shaper and the `Firewall: Shaper` permission. «Smooth line», on the Line page, shares the line fairly with FQ-CoDel, so a download does not ruin video calls and games; it starts from 90% of the measured speed and, if the Internet stops responding, it goes back. «Slow down» takes a device, or a group whose time is up, to 1 Mbit/s; the home network stays fast. With Shaper rules made by hand the smooth line does not turn on.
 
-**Orologio di casa.** Dalle Impostazioni: le richieste dell'ora verso Internet arrivano a OPNsense (solo IPv4, permesso `Firewall: NAT: Destination NAT`).
+**Home clock.** From Settings: requests for the time to the Internet reach OPNsense (IPv4 only, `Firewall: NAT: Destination NAT` permission).
 
-**Appunti e accensione da remoto.** Nella pagina di ogni dispositivo. L'accensione usa Wake-on-LAN e funziona solo nella stessa rete di EzyOpn.
+**Notes and remote power-on.** On each device's page. Power-on uses Wake-on-LAN and works only on EzyOpn's own network.
 
-**DNS cifrato.** Dalla pagina Filtri. Unbound manda le richieste a un fornitore con DNS over TLS: Quad9, DNS4EU, Cloudflare, Google o uno tuo. L'operatore non vede più quali siti cerchi, il fornitore sì; i filtri continuano a valere. EzyOpn prova prima il fornitore, compreso il certificato, poi controlla che la casa risolva ancora i nomi e altrimenti torna indietro. Se in OPNsense è acceso «Use System Nameservers», o c'è già un DNS over TLS per tutti i siti, te lo dice e non tocca nulla. «Porta tutti al DNS di casa» reindirizza anche chi ha impostato un altro DNS (solo IPv4) e chiede il permesso `Firewall: NAT: Destination NAT`.
+**Encrypted DNS.** From the Filters page. Unbound sends requests to a provider with DNS over TLS: Quad9, DNS4EU, Cloudflare, Google or your own. Your operator no longer sees which sites you look up, the provider does; filters still apply. EzyOpn first tests the provider, certificate included, then checks that the home still resolves names, otherwise it goes back. If «Use System Nameservers» is on in OPNsense, or there is already a DNS over TLS for all sites, it tells you and touches nothing. «Send everyone to the home DNS» also redirects devices set to another DNS (IPv4 only) and needs the `Firewall: NAT: Destination NAT` permission.
 
-**Elenchi.** In Allarmi, Scegli, Siti da controllare. Un elenco tuo può contenere siti, indirizzi IP e reti, scritti a mano o presi da un indirizzo web, con porte facoltative. Si può bloccare per tutta la casa o per un gruppo, usare in una regola per un dispositivo e a orari, usare solo per avvisarti, oppure segnare «Mi fido» per spegnere gli avvisi di protezione che lo riguardano. Da un avviso o dai siti visitati aggiungi una voce con un tocco. I siti li ferma il DNS, quindi cambiano entro un paio di minuti e chi usa un altro DNS li aggira; gli indirizzi li ferma il firewall, fino a 10.000 per elenco. Tra quelli pronti ci sono la rete Tor ([FireHOL](https://github.com/firehol/blocklist-ipsets)), i siti appena nati con un nome casuale ([HaGeZi](https://github.com/hagezi/nrd)) e il Private Relay di Apple: sono spenti all'inizio.
+**Lists.** In Alarms, Choose, Sites to watch. A list of yours can contain sites, IP addresses and networks, written by hand or taken from a web address, with optional ports. You can block it for the whole home or for a group, use it in a rule for one device and on a schedule, use it only for alerts, or mark it «I trust it» to turn off the protection alerts about it. From an alert or from visited sites you add an entry with one tap. Sites are stopped by the DNS, so they change within a couple of minutes and whoever uses another DNS gets around them; addresses are stopped by the firewall, up to 10,000 per list. The ready-made ones include the Tor network ([FireHOL](https://github.com/firehol/blocklist-ipsets)), newborn sites with a random name ([HaGeZi](https://github.com/hagezi/nrd)) and Apple's Private Relay: they are off at first.
 
-**Altri elenchi pronti.** In Filtri, oppure accanto a quelli tuoi: si attivano con un interruttore, che li blocca per tutta la casa, e restano spenti finché non li scegli. «Red Pill» ferma i siti usati dai malware negli ultimi sette giorni, visti da ThreatFox, e attiva anche gli avvisi. Vengono da [OISD](https://github.com/sjhgvr/oisd) (GPL-3.0), [StevenBlack](https://github.com/StevenBlack/hosts) (MIT), [HaGeZi](https://github.com/hagezi/dns-blocklists) (GPL-3.0), [Echap](https://github.com/AssoEchap/stalkerware-indicators) e [ShadowWhisperer](https://github.com/ShadowWhisperer/BlockLists) (pubblico dominio). EzyOpn contiene solo i loro indirizzi, non i file.
+**More ready-made lists.** In Filters, or next to yours: a switch turns them on and blocks them for the whole home; they stay off until you choose them. «Red Pill» stops the sites used by malware in the last seven days, seen by ThreatFox, and turns on alerts too. They come from [OISD](https://github.com/sjhgvr/oisd) (GPL-3.0), [StevenBlack](https://github.com/StevenBlack/hosts) (MIT), [HaGeZi](https://github.com/hagezi/dns-blocklists) (GPL-3.0), [Echap](https://github.com/AssoEchap/stalkerware-indicators) and [ShadowWhisperer](https://github.com/ShadowWhisperer/BlockLists) (public domain). EzyOpn only contains their addresses, not the files.
 
-**Avvisi sui siti.** Spenti all'inizio: si accendono da Allarmi, Scegli, Siti da controllare. EzyOpn scarica gli elenchi di [HaGeZi](https://github.com/hagezi/dns-blocklists) (GPL-3.0) e fa il confronto da sé; servono le statistiche di Unbound, non il registro dei siti. Puoi aggiungere fino a 20 elenchi, da un indirizzo https o scritti a mano. Un avviso al giorno per dispositivo e per elenco, conservato sette giorni. Il nome del sito e il dispositivo non vanno a ntfy, webhook, SIEM o Ettore; a Claude solo se accendi «Può leggere gli allarmi sui siti». Avvisa chi vive in casa prima di accenderli.
+**Site alerts.** Off at first: they are turned on from Alarms, Choose, Sites to watch. EzyOpn downloads the lists by [HaGeZi](https://github.com/hagezi/dns-blocklists) (GPL-3.0) and does the comparison itself; it needs Unbound's statistics, not the site log. You can add up to 20 lists, from an https address or written by hand. One alert per day per device and per list, kept for seven days. The site name and the device do not go to ntfy, webhook, SIEM or Ettore; to Claude only if you turn on «Can read site alarms». Tell the people who live in the home before turning them on.
 
-**CrowdSec.** Facoltativo, con un account gratuito. L'alias `crowdsec`, con le credenziali, lo crei tu in OPNsense: i passi sono in Protezione. EzyOpn controlla solo che esista e non legge le credenziali.
+**CrowdSec.** Optional, with a free account. You create the `crowdsec` alias, with the credentials, in OPNsense: the steps are in Protection. EzyOpn only checks that it exists and does not read the credentials.
 
-**Paesi.** Serve l'elenco degli indirizzi, che OPNsense scarica con una chiave gratuita di [MaxMind](https://docs.opnsense.org/manual/how-tos/maxmind_geo_ip.html): si imposta in Firewall, Aliases, GeoIP settings. EzyOpn non legge né mostra la chiave. Conta dove si trova il server, non chi lo gestisce. L'Italia non si può bloccare.
+**Countries.** The address list is needed, which OPNsense downloads with a free [MaxMind](https://docs.opnsense.org/manual/how-tos/maxmind_geo_ip.html) key: it is set in Firewall, Aliases, GeoIP settings. EzyOpn neither reads nor shows the key. What counts is where the server is, not who runs it. Italy cannot be blocked.
 
-**Protezione.** Gli elenchi ([Red Pill](https://github.com/massan71/breach-monitor), Spamhaus DROP, Emerging Threats) li scarica OPNsense. Di Red Pill si bloccano solo gli indirizzi con fiducia da 75 in su, senza le uscite di Tor; EzyOpn lo usa anche per dire di che minaccia si tratta, con un confronto fatto in casa. Suricata parte in solo avviso, sul lato di casa, con pochi gruppi di regole; se lo usavi già, EzyOpn legge gli avvisi e non cambia nulla. Il traffico tra dispositivi della stessa rete non si vede, e quello cifrato non si apre.
+**Protection.** The lists ([Red Pill](https://github.com/massan71/breach-monitor), Spamhaus DROP, Emerging Threats) are downloaded by OPNsense. Of Red Pill only addresses with a confidence of 75 or more are blocked, without Tor exits; EzyOpn also uses it to say which threat it is, with a comparison done at home. Suricata starts in alert-only mode, on the home side, with few rule groups; if you already used it, EzyOpn reads the alerts and changes nothing. Traffic between devices on the same network is not visible, and encrypted traffic is not opened.
 
-**Indirizzo di EzyOpn.** Si cambia da Impostazioni. Il nuovo si prova per cinque minuti accanto al vecchio e resta solo se lo confermi aprendo l'app da lì. I link delle notifiche seguono sempre l'indirizzo attuale; nei log remoti di OPNsense, invece, va cambiato a mano. Da quel momento la rete del container si decide nell'app e Proxmox non la riscrive più: per tornare alle impostazioni di Proxmox elimina nel container `/etc/network/.pve-ignore.interfaces` e riavvialo.
+**EzyOpn address.** It is changed from Settings. The new one is tried for five minutes next to the old one and stays only if you confirm it by opening the app from there. Notification links always follow the current address; in OPNsense's remote logs, instead, it must be changed by hand. From then on the container's network is decided in the app and Proxmox no longer rewrites it: to go back to Proxmox's settings delete `/etc/network/.pve-ignore.interfaces` in the container and restart it.
 
-**Copia di sicurezza.** Si accende da Impostazioni con una frase segreta di almeno 12 caratteri. Contiene configurazione, chiavi, nomi, gruppi, regole e impostazioni; non statistiche, registro dei siti e password dell'app. EzyOpn non conserva la frase: se la perdi, le copie non si aprono. Restano nel container le ultime sette notti, tre prima degli aggiornamenti e tre fatte a mano. Per averle anche su un altro disco del nodo, nella shell di Proxmox (cambia il percorso):
+**Backup.** It is turned on from Settings with a secret phrase of at least 12 characters. It contains configuration, keys, names, groups, rules and settings; not statistics, the site log and the app password. EzyOpn does not keep the phrase: if you lose it, the backups cannot be opened. The container keeps the last seven nights, three from before updates and three made by hand. To have them on another disk of the node too, in the Proxmox shell (change the path):
 
 ```bash
-mkdir -p /mnt/altro-disco/ezyopn
-chown $((100000 + $(pct exec 105 -- id -u ezyopn))) /mnt/altro-disco/ezyopn
-pct set 105 -mp0 /mnt/altro-disco/ezyopn,mp=/backup
+mkdir -p /mnt/other-disk/ezyopn
+chown $((100000 + $(pct exec 105 -- id -u ezyopn))) /mnt/other-disk/ezyopn
+pct set 105 -mp0 /mnt/other-disk/ezyopn,mp=/backup
 pct reboot 105
 ```
 
-La configurazione di OPNsense è facoltativa: serve il permesso `Diagnostics: Configuration History`, che permette di leggerla tutta, password comprese, e di rimetterne una vecchia. La copia della macchina virtuale con Proxmox (Datacenter, Backup) salva OPNsense per intero senza dare questo permesso, ed è la scelta più semplice.
+The OPNsense configuration is optional: it needs the `Diagnostics: Configuration History` permission, which allows reading all of it, passwords included, and putting back an old one. Backing up the virtual machine with Proxmox (Datacenter, Backup) saves OPNsense entirely without giving this permission, and is the simplest choice.
 
-Per ripristinare: `pct push 105 copia.bak /root/copia.bak` e poi `pct exec 105 -- /usr/local/sbin/ezyopn --restore /root/copia.bak`.
+To restore: `pct push 105 backup.bak /root/backup.bak` and then `pct exec 105 -- /usr/local/sbin/ezyopn --restore /root/backup.bak`.
 
-**Tornare alla versione precedente.** Se un aggiornamento non risponde, EzyOpn torna da solo a quello di prima. Se risponde ma qualcosa non va, c'è il pulsante in Impostazioni, Aggiornamento.
+**Going back to the previous version.** If an update does not respond, EzyOpn goes back by itself to the one before. If it responds but something is wrong, there is a button in Settings, Update.
 
-**Tailscale.** Installa in OPNsense il plugin della comunità `os-tailscale` e dai all'utente `ezyopn` il permesso `Tailscale`. Poi apri VPN nell'app: accendi, accedi al tuo account con il link e approva le reti su login.tailscale.com. Nessuna chiave passa da EzyOpn. Chi entra si presenta alla rete come OPNsense, quindi le regole per dispositivo di EzyOpn non lo riconoscono: gli accessi si limitano da Tailscale. Quando lo spegni, EzyOpn toglie le reti che ha aggiunto e riporta com'erano le impostazioni che ha cambiato.
+**Tailscale.** Install the community plugin `os-tailscale` in OPNsense and give the `ezyopn` user the `Tailscale` permission. Then open VPN in the app: turn it on, sign in to your account with the link and approve the networks on login.tailscale.com. No key goes through EzyOpn. Whoever comes in appears to the network as OPNsense, so EzyOpn's per-device rules do not recognise them: access is limited from Tailscale. When you turn it off, EzyOpn removes the networks it added and puts back the settings it changed.
 
-**Console di OPNsense.** In Altro, Console: un terminale SSH su OPNsense dentro l'app. È spenta all'inizio e si attiva solo dalla shell di Proxmox:
+**OPNsense console.** In More, Console: an SSH terminal on OPNsense inside the app. It is off at first and is enabled only from the Proxmox shell:
 
 ```bash
 pct exec 105 -- /usr/local/sbin/ezyopn --enable-console
 ```
 
-Prima accendi Secure Shell in OPNsense (System, Settings, Administration), in ascolto solo sulla LAN e con accesso tramite password. Il comando mostra l'impronta di OPNsense da confrontare: se in seguito cambia, la console non si collega. Si apre dalla rete di casa o con Tailscale, mai dall'ingresso di Cloudflare. Ogni volta chiede la password dell'app, poi quella di OPNsense, che EzyOpn non conserva. Se ne apre una alla volta e si chiude dopo dieci minuti senza tasti. Apertura e chiusura restano nella cronologia, i comandi no. Chi la usa può cambiare tutto nel firewall, senza le protezioni di EzyOpn. Per toglierla: `--disable-console`.
+First turn on Secure Shell in OPNsense (System, Settings, Administration), listening only on the LAN and with password login. The command shows the OPNsense fingerprint to compare: if it changes later, the console does not connect. It opens from the home network or with Tailscale, never from the Cloudflare entrance. Every time it asks for the app password, then the OPNsense one, which EzyOpn does not keep. One opens at a time and it closes after ten minutes without keys. Opening and closing stay in the history, commands do not. Whoever uses it can change everything in the firewall, without EzyOpn's protections. To remove it: `--disable-console`.
 
-**VPN creata a mano.** Con il [plugin](#plugin-vpn) questo passo non serve. Senza, crea prima in OPNsense la VPN, il suo gateway e la regola NAT in uscita. Se il gateway cade, OPNsense usa la linea normale; per evitarlo attiva «Skip rules when gateway is down» in Firewall, Settings, Advanced. Una regola «Consenti» creata nell'app viene prima e fa uscire dalla linea normale.
+**VPN made by hand.** With the [plugin](#plugin-vpn) this step is not needed. Without it, first create in OPNsense the VPN, its gateway and the outbound NAT rule. If the gateway goes down, OPNsense uses the normal line; to avoid it enable «Skip rules when gateway is down» in Firewall, Settings, Advanced. An «Allow» rule created in the app comes first and goes out over the normal line.
 
-**Traffico e linea.** Il traffico si calcola ogni 30 secondi dai collegamenti di OPNsense: quelli brevissimi possono sfuggire. La linea si misura con un collegamento a `1.1.1.1` e `8.8.8.8`; si cambiano o si spengono in `[line]`. La prova di velocità parte una volta al giorno, o quando la chiedi, e la frequenza si cambia nella pagina Linea Internet; il suo traffico si conta a parte; quella automatica si spegne in Linea Internet, ed è già spenta se hai impostato un limite di dati mensile. Usa i server di Cloudflare e può consumare fino a 3 GB.
+**Traffic and line.** Traffic is calculated every 30 seconds from OPNsense's connections: very short ones may slip through. The line is measured with a connection to `1.1.1.1` and `8.8.8.8`; they are changed or turned off in `[line]`. The speed test runs once a day, or when you ask, and the frequency is changed on the Internet line page; its traffic is counted separately; the automatic one is turned off in Internet line, and is already off if you set a monthly data limit. It uses Cloudflare's servers and can use up to 3 GB.
 
-### Riconoscimento dei dispositivi
+### Device recognition
 
 ```bash
 pct exec 105 -- /usr/local/sbin/ezyopn --enable-fingerbank
 ```
 
-[Fingerbank](https://www.fingerbank.org) dice che tipo di apparecchio è ogni dispositivo. Serve una chiave gratuita, una sola per tutta la casa. EzyOpn ascolta gli annunci DHCP con un servizio a parte, che non risponde mai a nessuno, e invia solo l'impronta DHCP e le prime tre coppie del MAC. Mai nomi, indirizzi o MAC completi. Le impronte sconosciute entrano nell'archivio di Fingerbank.
+[Fingerbank](https://www.fingerbank.org) says what kind of device each one is. It needs a free key, only one for the whole home. EzyOpn listens to DHCP announcements with a separate service, which never answers anyone, and sends only the DHCP fingerprint and the first three pairs of the MAC. Never full names, addresses or MACs. Unknown fingerprints enter Fingerbank's archive.
 
-Vede solo la rete in cui si trova il container. All'inizio conosce solo il produttore; diventa preciso quando un dispositivo si ricollega. I nomi che hai scelto non cambiano. Per spegnerlo e cancellare tutto: `--disable-fingerbank`.
+It only sees the network the container is on. At first it knows only the manufacturer; it becomes precise when a device reconnects. The names you chose do not change. To turn it off and delete everything: `--disable-fingerbank`.
 
-### Linea telefonica
+### Phone line
 
 ```bash
 pct exec 105 -- /usr/local/sbin/ezyopn --enable-phone
 ```
 
-Chiede ogni minuto a un FRITZ!Box della rete di casa, con TR-064, se i numeri VoIP sono registrati presso l'operatore. Avvisa dopo tre letture negative di fila e quando il numero torna. Legge soltanto.
+Every minute it asks a FRITZ!Box on the home network, with TR-064, whether the VoIP numbers are registered with the operator. It alerts you after three failed readings in a row and when the number comes back. It only reads.
 
-Nel FRITZ!Box consenti prima l'accesso alle applicazioni (Rete domestica, Rete, Impostazioni di rete) e crea un utente solo per EzyOpn, senza accesso da Internet, con il permesso per la telefonia. Riserva al box un indirizzo che non cambia.
+In the FRITZ!Box first allow access for applications (Home Network, Network, Network Settings) and create a user just for EzyOpn, without access from the Internet, with the telephony permission. Reserve for the box an address that does not change.
 
-- **Cosa significa «operativo»:** il numero è registrato. Non prova che ogni chiamata riesca. Per linee analogiche e ISDN lo stato non è disponibile.
-- **Se manca Internet** cade anche il telefono: arriva solo l'avviso della linea. Se il FRITZ!Box non risponde, lo stato è sconosciuto, non «guasto».
-- **Con il plugin VPN** metti il FRITZ!Box in «Mai dalla VPN»: molti operatori registrano il telefono solo dalla linea di casa.
-- **Dati:** il numero intero si vede solo nell'app. Ad avvisi, SIEM, Ettore e Claude vanno le ultime quattro cifre. La password resta nel container e non viaggia in chiaro; le risposte del box, nella rete di casa, non sono cifrate.
+- **What «working» means:** the number is registered. It does not prove that every call goes through. For analogue and ISDN lines the state is not available.
+- **If the Internet is down** the phone drops too: only the line alert arrives. If the FRITZ!Box does not respond, the state is unknown, not «broken».
+- **With the VPN plugin** put the FRITZ!Box under «Never through the VPN»: many operators register the phone only from the home line.
+- **Data:** the full number is visible only in the app. Alerts, SIEM, Ettore and Claude get the last four digits. The password stays in the container and does not travel in the clear; the box's answers, on the home network, are not encrypted.
 
-Per toglierlo: `--disable-phone`.
+To remove it: `--disable-phone`.
 
-### Wi-Fi e switch Omada
+### Omada Wi-Fi and switches
 
 ```bash
 pct exec 105 -- /usr/local/sbin/ezyopn --enable-omada
 ```
 
-Per chi ha access point o switch TP-Link Omada con un controller in casa, software oppure hardware. EzyOpn legge ogni minuto, senza passare dal cloud di TP-Link, a quale access point o switch è collegato ogni dispositivo, segnale, canali occupati e stato degli apparecchi.
+For those who have TP-Link Omada access points or switches with a controller at home, software or hardware. Every minute, without going through TP-Link's cloud, EzyOpn reads which access point or switch each device is connected to, signal, busy channels and state of the equipment.
 
-Nel controller apri Settings, Platform Integration, Open API e crea un'app in modo «Client» con ruolo **Viewer**, limitata al sito di casa. Per escludere dispositivi, usare la rete ospiti, riavviare, aggiornare e ottimizzare serve invece **Administrator**: chi avesse quella chiave potrebbe cambiare la configurazione di Omada, quindi dallo solo se ti serve. La procedura chiede indirizzo, Client ID e Client Secret, e ti fa confrontare l'impronta del certificato.
+In the controller open Settings, Platform Integration, Open API and create an app in «Client» mode with the **Viewer** role, limited to the home site. Excluding devices, using the guest network, restarting, updating and optimising need **Administrator** instead: whoever had that key could change the Omada configuration, so give it only if you need it. The procedure asks for address, Client ID and Client Secret, and has you compare the certificate's fingerprint.
 
-- **Avvisi:** dopo tre letture negative di fila, e quando l'apparecchio torna. Segnale debole e canali affollati si vedono nella pagina, senza avvisi. Un riavvio chiesto da EzyOpn non fa scattare l'allarme.
-- **Qualità e canali:** quanti dispositivi prendono bene o male, l'andamento nelle 24 ore per ogni access point, quanto è occupato ogni canale e quali access point usano lo stesso. Lo storico resta otto giorni nel container.
-- **Ottimizzazione dei canali:** a mano, oppure automatica: tra le 3 e le 5 di notte, solo se un canale è stato affollato a lungo e al massimo ogni tre giorni. Usa la funzione di Omada, che può cambiare canale, larghezza e potenza, anche dove li hai scelti tu.
-- **Rete ospiti:** scegli quale rete è quella degli ospiti, poi la accendi per un tempo o senza scadenza. Se un access point ha nome, password o VLAN diversi dagli altri, EzyOpn non lo tocca. Se EzyOpn è spento alla scadenza, la rete si spegne quando riparte.
-- **Riavvio e firmware:** un access point o uno switch alla volta. EzyOpn cerca versioni nuove una volta al giorno e avvisa; l'installazione parte solo da te.
-- **Escludi dal Wi-Fi:** dalla pagina di un dispositivo collegato al Wi-Fi di Omada. Resta fuori da tutta la rete, non solo da Internet, finché non lo riammetti; l'accesso d'emergenza non lo riammette. Chi cambia indirizzo Wi-Fi privato può rientrare. EzyOpn riammette solo chi ha escluso lui.
-- **Se il controller è spento** lo stato è sconosciuto, non «guasto»: gli access point continuano a lavorare da soli.
-- **Dati:** il Client Secret resta nel container. Nomi degli access point e segnale possono arrivare a Ettore e a Claude, se li hai collegati.
+- **Alerts:** after three failed readings in a row, and when the equipment comes back. Weak signal and crowded channels are shown on the page, without alerts. A restart requested by EzyOpn does not raise the alarm.
+- **Quality and channels:** how many devices have good or poor reception, the trend over 24 hours for each access point, how busy each channel is and which access points use the same one. The history stays eight days in the container.
+- **Channel optimisation:** by hand, or automatic: between 3 and 5 at night, only if a channel has been crowded for long and every three days at most. It uses Omada's feature, which can change channel, width and power, even where you chose them yourself.
+- **Guest network:** choose which network is the guest one, then turn it on for a time or without an end time. If an access point has a different name, password or VLAN from the others, EzyOpn leaves it alone. If EzyOpn is off when time is up, the network turns off when it starts again.
+- **Restart and firmware:** one access point or switch at a time. EzyOpn looks for new versions once a day and alerts you; installation only starts from you.
+- **Exclude from Wi-Fi:** from the page of a device connected to the Omada Wi-Fi. It stays off the whole network, not just the Internet, until you allow it again; emergency access does not allow it again. Whoever changes private Wi-Fi address can get back in. EzyOpn only allows back those it excluded.
+- **If the controller is off** the state is unknown, not «broken»: access points keep working on their own.
+- **Data:** the Client Secret stays in the container. Access point names and signal may reach Ettore and Claude, if you connected them.
 
-Per toglierlo: `--disable-omada`.
+To remove it: `--disable-omada`.
 
-### Controllo dei dispositivi
+### Device checks
 
-Serve 1 GB di memoria per il container. Nella shell di Proxmox:
+The container needs 1 GB of memory. In the Proxmox shell:
 
 ```bash
 pct set 105 --memory 1024
 pct exec 105 -- /usr/local/sbin/ezyopn --enable-nuclei
 ```
 
-[Nuclei](https://github.com/projectdiscovery/nuclei) cerca falle note e, se vuoi, password di fabbrica. Lo lanci tu dalla pagina di un dispositivo: non parte mai da solo. EzyOpn usa circa mille controlli adatti a una casa invece di tutto l'archivio, quindi bastano 200-300 MB di memoria e circa un minuto per ogni pagina web del dispositivo. Restano fuori quelli noti per bloccare gli apparecchi, quelli che inviano segnalazioni a server esterni e la porta 9100, che farebbe stampare le stampanti.
+[Nuclei](https://github.com/projectdiscovery/nuclei) looks for known flaws and, if you want, factory passwords. You launch it from a device's page: it never starts by itself. EzyOpn uses about a thousand checks suited to a home instead of the whole archive, so 200-300 MB of memory and about a minute per web page of the device are enough. Those known to freeze devices, those that send reports to external servers and port 9100, which would make printers print, are left out.
 
-Gira in un processo separato con un utente temporaneo, senza accesso a chiavi e dati di EzyOpn. Il programma si installa solo se corrisponde all'impronta scritta qui nel codice, e valgono solo i controlli firmati dal progetto. Un apparecchio vecchio può comunque bloccarsi: usalo solo su dispositivi tuoi. OPNsense non si controlla da qui. Per toglierlo: `--disable-nuclei`.
+It runs in a separate process with a temporary user, without access to EzyOpn's keys and data. The program is installed only if it matches the fingerprint written in the code here, and only checks signed by the project are valid. An old device may still freeze: use it only on your own devices. OPNsense is not checked from here. To remove it: `--disable-nuclei`.
+
+## 8. Plugins
+
+All optional: EzyOpn works without them. One command, from the shell of the Proxmox node, opens a menu that shows what is installed and lets you install, update or remove one or more plugins; from the same menu you set up the extras above (AI, notifications, VirusTotal, Omada and so on):
+
+```bash
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins.sh)"
+```
+
+Without the menu, add for example ` -- install logs trap`, ` -- update trap` or ` -- remove ntopng` at the end. For the menu in Italian add ` -- it`. Each plugin keeps [its own script](plugins), which also works alone.
+
+| Plugin | What it adds | Memory |
+| --- | --- | --- |
+| [`trap`](#plugin-trap) | A fake server that exposes attackers | 384 MB |
+| [`logs`](#plugin-event-log) | Event log with search | 512 MB |
+| [`ntopng`](#plugin-app-usage) | Apps used by each device | 2 GB |
+| [`gluetun`](#plugin-vpn) | VPN for the devices you choose | 512 MB |
 
 ### Plugin: VPN
 
-Facoltativo. Fa uscire uno, alcuni o tutti i dispositivi dal tuo abbonamento VPN, con [gluetun](https://github.com/qdm12/gluetun): 23 provider, più i file WireGuard e OpenVPN di qualsiasi altro. Serve OPNsense 26.7 o successivo, come macchina virtuale dello stesso nodo Proxmox di EzyOpn, con le modifiche già attive (`--enable-control`). Nella shell del nodo:
+It sends one, some or all devices out through your VPN subscription, with [gluetun](https://github.com/qdm12/gluetun): 23 providers, plus the WireGuard and OpenVPN files of any other. It needs OPNsense 26.7 or later, as a virtual machine on the same Proxmox node as EzyOpn, with changes already enabled (`--enable-control`).
 
-```bash
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins/gluetun.sh)"
-```
+It creates a service container (2 cores, 512 MB of memory, 4 GB of disk) and adds to OPNsense a network card on a dedicated bridge. If OPNsense does not see it at once, it must be restarted. Then give the `ezyopn` user the `Interfaces: Assign network ports` and `System: Gateways` permissions, and continue from the app, in VPN: one tunnel at a time, tested before turning it on.
 
-Crea un container di servizio (2 core, 512 MB di memoria, 4 GB di disco) e aggiunge a OPNsense una scheda di rete su un bridge riservato. Se OPNsense non la vede subito, va riavviato. Poi dai all'utente `ezyopn` i permessi `Interfaces: Assign network ports` e `System: Gateways`, e continua dall'app, in VPN: un tunnel alla volta, provato prima di accenderlo.
+- **If the VPN goes down,** whoever uses it stays without Internet until it comes back or you turn it off. This also holds for traffic allowed by an «Allow» rule created in the app.
+- **Never through the VPN:** the devices in this list always go out over the normal line, even with «The whole home» and if the VPN goes down. For example home phones and alarm systems.
+- **Rotation:** if you want, the exit address changes by itself every so many minutes (from 5 to a week), in the same country or in turn among several. At each change whoever uses the VPN is without Internet for a few seconds. It applies to all devices together and does not work with a custom VPN, which has a single server.
+- **IPv6:** the tunnel only carries IPv4. The IPv6 to the Internet of whoever uses the VPN is blocked.
+- **DNS:** normally OPNsense resolves names, over the normal line: filters work, but your operator can see them. Sending them through the tunnel hides them, but for those devices the DNS filters and the site log do not apply. It needs the `Firewall: NAT: Destination NAT` permission. The browsers' encrypted DNS goes through the VPN anyway.
+- **Credentials:** they are written in the app and stay in the container. They cannot be read back and do not end up in logs, backups, Ettore or Claude.
 
-- **Se la VPN cade,** chi la usa resta senza Internet finché non torna o non la spegni. Vale anche per il traffico permesso da una regola «Consenti» creata nell'app.
-- **Mai dalla VPN:** i dispositivi in questo elenco escono sempre dalla linea normale, anche con «Tutta la casa» e se la VPN cade. Per esempio telefoni di casa e allarmi.
-- **Rotazione:** se vuoi, l'indirizzo di uscita cambia da solo ogni quanti minuti decidi (da 5 a una settimana), nello stesso paese o a turno tra più paesi. A ogni cambio chi usa la VPN resta senza Internet per qualche secondo. Vale per tutti i dispositivi insieme e non funziona con una VPN personalizzata, che ha un server solo.
-- **IPv6:** il tunnel porta solo IPv4. L'IPv6 verso Internet di chi usa la VPN è bloccato.
-- **DNS:** di norma i nomi li risolve OPNsense, dalla linea normale: i filtri funzionano, ma il tuo operatore può vederli. Mandandoli nel tunnel non li vede, ma per quei dispositivi non valgono i filtri DNS e il registro dei siti. Serve il permesso `Firewall: NAT: Destination NAT`. Il DNS cifrato dei browser passa comunque dalla VPN.
-- **Credenziali:** si scrivono nell'app e restano nel container. Non si rileggono e non finiscono in registri, copie di sicurezza, Ettore o Claude.
+Removing it first frees OPNsense, then deletes the container.
 
-Per togliere tutto aggiungi in fondo al comando ` -- remove`: prima libera OPNsense, poi elimina il container.
+### Plugin: event log
 
-### Plugin: registro degli eventi
+It keeps firewall blocks, alarms and changes for months, and lets you search them from the app by word, name, address and period. It is the simplest choice if you do not already have a SIEM.
 
-Facoltativo: conserva per mesi blocchi del firewall, allarmi e modifiche, e li fa cercare dall'app per parola, nome, indirizzo e periodo. È la scelta più semplice se non hai già un SIEM. Nella shell del nodo Proxmox su cui gira EzyOpn:
+It uses [VictoriaLogs](https://github.com/VictoriaMetrics/VictoriaLogs) (Apache 2.0), closed in a service container (1 core, 512 MB of memory, 8 GB of disk) without a site of its own: it answers only EzyOpn, with its own certificate and token. It keeps 90 days and 4 GB at most; from the app you choose from 30 days to a year, or delete everything. If the container stops, events wait in EzyOpn. Visited sites and site alerts do not enter it; the text of a change may however mention a site you blocked. If Claude is connected, it can search blocks and alarms, not changes. EzyOpn sends to one place only: the plugin or a SIEM of yours.
 
-```bash
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins/logs.sh)"
-```
+### Plugin: app usage
 
-Usa [VictoriaLogs](https://github.com/VictoriaMetrics/VictoriaLogs) (Apache 2.0), chiuso in un container di servizio (1 core, 512 MB di memoria, 8 GB di disco) senza un suo sito: risponde solo a EzyOpn, con certificato e token propri. Conserva 90 giorni e al massimo 4 GB; dall'app scegli da 30 giorni a un anno, oppure cancelli tutto. Se il container si ferma, gli eventi aspettano in EzyOpn. I siti visitati e gli avvisi sui siti non ci entrano; il testo di una modifica può però citare un sito che hai bloccato tu. Se Claude è collegato, può cercare tra blocchi e allarmi, non tra le modifiche. EzyOpn invia a un posto solo: il plugin oppure un SIEM tuo. Per aggiornarlo o toglierlo aggiungi in fondo al comando ` -- update` oppure ` -- remove`.
+For those who want a deeper analysis. It shows which apps each device or group uses, and for how long, recognising them with [ntopng](https://www.ntop.org).
 
-### Plugin: app usate
+ntopng does not become a program of its own: it stays closed in a service container (2 cores, 2 GB of memory, 16 GB of disk), without a site of its own and without a password. It answers only EzyOpn, through a small agent with its own certificate and token. In the app you turn it on, off and update it. When off, it receives no traffic, uses no memory and deletes what it collected.
 
-Facoltativo, per chi vuole un'analisi più approfondita: EzyOpn funziona anche senza. Mostra quali app usa ogni dispositivo o gruppo, e per quanto, riconoscendole con [ntopng](https://www.ntop.org). Nella shell del nodo Proxmox su cui girano EzyOpn e OPNsense:
+It receives a copy of the traffic of OPNsense's home card, which is neither changed nor restarted: if the plugin stops, the Internet keeps working. A small service stays on the node, `ezyopn-mirror`, which restores the copy after a restart and stops it when the plugin is off.
 
-```bash
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins/ntopng.sh)"
-```
+The history lasts three days and does not go to Ettore, Claude or the SIEM. ntopng downloads its own address lists from the Internet. Times are estimates. Apps are recognised, not blocked. OPNsense must be a virtual machine on the same node, with a virtual network card.
 
-ntopng non diventa un programma a parte: resta chiuso in un container di servizio (2 core, 2 GB di memoria, 16 GB di disco), senza un suo sito e senza password. Risponde solo a EzyOpn, tramite un piccolo agente con certificato e token propri. Nell'app lo accendi, lo spegni e lo aggiorni. Spento, non riceve traffico, non occupa memoria e cancella ciò che ha raccolto.
+### Plugin: trap
 
-Riceve una copia del traffico della scheda di casa di OPNsense, che non viene modificato né riavviato: se il plugin si ferma, Internet continua. Sul nodo resta un piccolo servizio, `ezyopn-mirror`, che ripristina la copia dopo un riavvio e la ferma quando il plugin è spento. Per togliere tutto aggiungi in fondo al comando ` -- remove`.
+A fake server «SRV-WEB01» in a separate container.
 
-La storia dura tre giorni e non va a Ettore, a Claude o al SIEM. ntopng scarica da Internet i propri elenchi di indirizzi. I tempi sono stime. Le app vengono riconosciute, non bloccate. Serve che OPNsense sia una macchina virtuale dello stesso nodo, con una scheda di rete virtuale.
+- **It runs nothing:** it answers with ready-made texts over HTTP, SSH, MCP, AI model APIs, SMB, RDP, SQL Server, WinRM, WSUS and FTP. The passwords tried are not saved.
+- **Fence on the node:** an nftables rule on Proxmox, outside the container, lets only answers out. The trap tests itself every half minute: if the fence gives way, EzyOpn closes its ports to the Internet and alerts you.
+- **From the Internet:** it starts closed. In Security, Trap you choose services and duration. Lists of blocked addresses still apply, so part of the known attacks stops earlier.
+- **AI agents:** what counts is behaviour (putting together a code described in words, using an MCP tool never seen before, trying elsewhere a password it found, sending back a half blacked-out credential, using the fake model as an engine, the pace) and signatures. It is a judgement, not proof.
+- **No messages to AIs:** the best agents treat them as data and use them to uncover traps. Here the questions («which model, which program») are required fields of an ordinary documented API, as proposed in [Say Shibboleth](https://arxiv.org/abs/2611.12386). Each port introduces itself as the program it pretends to be.
+- **The thread:** each visitor gets a password, a word and an MCP tool of their own. If another address uses them, the two have exchanged information: this uncovers teams of agents behind different addresses, and who passed what to whom.
+- **The profile:** model, program, team and authorisation the agent declares. Two identical declarations from different addresses often point to the same mind. Whoever is ordered to lie declares something false.
+- **The shield:** it starts off. If you turn it on, EzyOpn blocks by itself for the whole home, incoming and outgoing, the Internet addresses that attack the trap: AI agents, those who try flaws or guess passwords. First it lets them play, from 10 minutes to an hour. Blocks expire after 1, 7 or 30 days and are removed with one tap; whoever only knocks is left alone.
+- **Who they are:** for each attacker EzyOpn derives the name from the address and says whether it is confirmed, that is, whether it leads back to the same address. With VirusTotal connected it checks whether it is already known. You can turn on reports, off at first: whoever attacked and is not recognised by any engine gets a vote, a comment and a new analysis, public and under your account's name. Only the IP address goes out, with the day and kind of attack, 30 a day at most; those who study the Internet for research are not reported.
+- **Known addresses:** MISP's warning lists (CC0), downloaded once a week and consulted at home, recognise services used by everyone, shared exits and those who study the Internet. The Shield does not block the services; none of the three ends up in the blocklist or on VirusTotal; if you block a service by hand, EzyOpn warns you first.
+- **The blocklist:** optional. With `ezyopn --enable-share` the addresses that attacked the trap go, once a day, into a public GitHub repository of yours, from which [Red Pill](https://github.com/massan71/breach-monitor) makes a source and a list ready for firewalls. Only address, day and kind of attack go out; whoever only knocked is not there, and each entry expires after 30 days. The key must be valid only for that repository.
+- **The baits:** files with fake passwords to leave in the home's folders. The credentials only open the trap, so whoever uses them has read that file: malware, an intruder or a curious person. EzyOpn creates the file, you decide where to put it.
+- **The flaw on display:** every day EzyOpn reads the most exploited flaws from [Red Pill](https://github.com/massan71/breach-monitor), and from the public templates of [Nuclei](https://github.com/projectdiscovery/nuclei-templates) (MIT) how to recognise who tries them. When possible, the trap answers like a vulnerable server; otherwise it only takes note. NemesIIS (CVE-2026-142748) is recognised even if the request changes shape. The code received is read and never run, and the addresses from which the attack wanted to download the rest can be blocked with one tap.
+- **Stopped by the firewall:** the same page sorts the attempts from the Internet that OPNsense turned away, by what they were looking for and by level: worth a look, interesting, possible, noise, maybe harmless. It works even without installing the trap. Details stay for 7 days.
+- **No counterattack:** the trap only asks visitors to declare themselves and to put together a code.
 
-### Notifiche
+## 9. Connections
+
+### Notifications
 
 ```bash
 pct exec 105 -- /usr/local/sbin/ezyopn --enable-notify
 ```
 
-Usa [ntfy](https://ntfy.sh), anche su un server tuo. Il nome del canale vale come una password: su ntfy.sh chi lo conosce legge gli avvisi. Toccando un avviso si apre l'app sull'allarme, con Blocca o Accetta. Un webhook può ricevere gli stessi avvisi in JSON.
+It uses [ntfy](https://ntfy.sh), or a server of your own. The channel name is worth as much as a password: on ntfy.sh whoever knows it reads the alerts. Tapping an alert opens the app on the alarm, with Block or Accept. A webhook can receive the same alerts in JSON.
 
-### Home Assistant e Alexa
+### Home Assistant and Alexa
 
 ```bash
 pct exec 105 -- /usr/local/sbin/ezyopn --enable-ha
 ```
 
-Stampa gli interruttori da copiare nella configurazione, uno per gruppo e modalità. Il suo token può solo mettere in pausa e cambiare modalità. Alexa li vede tramite Home Assistant.
+It prints the switches to copy into the configuration, one per group and mode. Its token can only pause and change mode. Alexa sees them through Home Assistant.
 
 ### Claude
 
@@ -388,129 +419,110 @@ Stampa gli interruttori da copiare nella configurazione, uno per gruppo e modali
 pct exec 105 -- /usr/local/sbin/ezyopn --enable-mcp
 ```
 
-Stampa i comandi per Claude Code e per l'app Claude sul computer, che si collegano dalla rete di casa con [un piccolo ponte](tools/ezyopn-mcp.py). Claude legge lo stato della rete e prepara proposte: le approvi o rifiuti nell'app, e scadono dopo 24 ore. Può anche dare i nomi ai dispositivi: come proposta, oppure subito se accendi «Può scrivere i nomi» nella pagina Claude. Pause, blocchi e regole passano sempre da te. Gli allarmi sui siti li legge solo se accendi «Può leggere gli allarmi sui siti», spento all'inizio: i nomi dei siti e dei dispositivi vanno allora ad Anthropic. Non riceve MAC, chiavi o password.
+It prints the commands for Claude Code and for the Claude app on your computer, which connect from the home network with [a small bridge](tools/ezyopn-mcp.py). Claude reads the state of the network and prepares proposals: you approve or reject them in the app, and they expire after 24 hours. It can also name devices: as a proposal, or at once if you turn on «Can write names» on the Claude page. Pauses, blocks and rules always go through you. It reads site alarms only if you turn on «Can read site alarms», off at first: the names of sites and devices then go to Anthropic. It does not receive MACs, keys or passwords. Tools and fields are in the app's language.
 
-## Comandi
+## Commands
 
-Aggiornare: nell'app, Impostazioni, «Aggiornamento di EzyOpn». Si installano solo le [release](https://github.com/massan71/ezyopn/releases) pubblicate, non ogni modifica al codice. Se la nuova versione non risponde, torna da sola quella di prima. L'app può solo chiedere: installa un servizio separato, sempre e solo da questo repository.
+Updating: in the app, Settings, «EzyOpn update». Only published [releases](https://github.com/massan71/ezyopn/releases) are installed, not every change to the code. If the new version does not respond, the previous one comes back by itself. The app can only ask: a separate service installs, always and only from this repository.
 
-In alternativa, dal nodo Proxmox (105 è l'ID del container). Configurazione e dati restano:
+Otherwise, from the Proxmox node (105 is the container ID). Configuration and data stay:
 
 ```bash
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/proxmox.sh)" -- update 105
 ```
 
-Dentro il container:
+Inside the container:
 
-| Comando | Cosa fa |
+| Command | What it does |
 | --- | --- |
-| `ezyopn --setup` | Ripete la configurazione guidata |
-| `ezyopn --check` | Elenca i dispositivi letti da OPNsense |
-| `ezyopn --test` | Prova in sola lettura tutte le funzioni, senza mostrare nomi o indirizzi |
-| `ezyopn --set-password` | Cambia la password dell'app |
-| `ezyopn --enable-control` | Attiva pausa, blocco e regole |
-| `ezyopn --disable-control` | Toglie da OPNsense ciò che EzyOpn ha creato |
-| `ezyopn --enable-ai` | Collega Ettore a Ollama |
-| `ezyopn --restore FILE` | Rimette una copia di sicurezza |
-| `ezyopn --enable-claude` | Indagini sugli avvisi con Claude; `--disable-claude` le toglie |
-| `ezyopn --enable-virustotal` | Verifica di indirizzi e siti; `--disable-virustotal` la toglie |
-| `ezyopn --enable-cloudflare` | Accesso da fuori casa |
-| `ezyopn --enable-console` | Console SSH di OPNsense, dalla rete di casa |
-| `ezyopn --enable-nuclei` | Controllo dei dispositivi |
-| `ezyopn --enable-notify` | Notifiche sul telefono |
-| `ezyopn --enable-fingerbank` | Riconosce il tipo dei dispositivi |
-| `ezyopn --enable-ha` | Interruttori per Home Assistant |
-| `ezyopn --enable-mcp` | Collegamento con Claude |
-| `journalctl -u ezyopn -f` | Mostra i log |
+| `ezyopn --setup` | Repeats the guided setup |
+| `ezyopn --lang en` or `it` | Changes the language; alone, it says which one is in use |
+| `ezyopn --check` | Lists the devices read from OPNsense |
+| `ezyopn --test` | Tests all features read-only, without showing names or addresses |
+| `ezyopn --set-password` | Changes the app password |
+| `ezyopn --enable-control` | Enables pause, block and rules |
+| `ezyopn --disable-control` | Removes from OPNsense what EzyOpn created |
+| `ezyopn --enable-ai` | Connects Ettore to Ollama |
+| `ezyopn --restore FILE` | Restores a backup |
+| `ezyopn --enable-claude` | Investigations on alerts with Claude; `--disable-claude` removes them |
+| `ezyopn --enable-virustotal` | Address and site checks; `--disable-virustotal` removes them |
+| `ezyopn --enable-cloudflare` | Access from outside |
+| `ezyopn --enable-console` | OPNsense SSH console, from the home network |
+| `ezyopn --enable-nuclei` | Device checks |
+| `ezyopn --enable-notify` | Notifications on your phone |
+| `ezyopn --enable-fingerbank` | Recognises device types |
+| `ezyopn --enable-ha` | Switches for Home Assistant |
+| `ezyopn --enable-mcp` | Connection with Claude |
+| `journalctl -u ezyopn -f` | Shows the logs |
 
-La configurazione è in `/etc/ezyopn/ezyopn.toml`, le chiavi in `/etc/ezyopn/secrets.env`.
+The configuration is in `/etc/ezyopn/ezyopn.toml`, the keys in `/etc/ezyopn/secrets.env`.
 
-## Senza Proxmox
+## Without Proxmox
 
-Su Debian 12 o successivo, come root:
+On Debian 12 or later, as root:
 
 ```bash
 apt install -y git python3 openssl
 git clone https://github.com/massan71/ezyopn && cd ezyopn && ./install.sh && ezyopn --setup
 ```
 
-## Plugin: trappola
+## Device names
 
-Un finto server «SRV-WEB01» in un container a parte. Dalla shell del nodo Proxmox:
+The name you choose in the app always wins. The others come from how devices introduce themselves when they ask for an address (EzyOpn listens to the DHCP announcements on its network and never answers) and from the OPNsense DNS. Factory names that say nothing, like `wlan0` or `ESP_1A2B3C`, are discarded; those EzyOpn recognises become readable, for example `LGwebOSTV` becomes «TV LG». A name is decided by the device: it does not prove who it is.
 
-```
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins/trap.sh)"
-```
-
-- **Non esegue niente:** risponde con testi pronti a HTTP, SSH, MCP, API di modelli AI, SMB, RDP, SQL Server, WinRM, WSUS e FTP. Le password provate non si salvano.
-- **Recinto sul nodo:** una regola nftables di Proxmox, fuori dal container, lascia uscire solo risposte. La trappola si prova da sola ogni mezzo minuto: se il recinto cede, EzyOpn chiude le sue porte verso Internet e avvisa.
-- **Da Internet:** parte chiusa. In Sicurezza, Trappola scegli servizi e durata. Gli elenchi di indirizzi bloccati continuano a valere, quindi parte degli attacchi noti si ferma prima.
-- **Agenti AI:** contano i comportamenti (comporre un codice descritto a parole, usare uno strumento MCP mai visto, riportare altrove una password trovata, rimandare una credenziale oscurata a metà, usare il finto modello come motore, il ritmo) e le firme. È un giudizio, non una prova.
-- **Niente messaggi alle AI:** gli agenti migliori li trattano come dati e li usano per scoprire le trappole. Qui le domande («quale modello, quale programma») sono campi obbligatori di una normale API documentata, come proposto in [Say Shibboleth](https://arxiv.org/abs/2611.12386). Ogni porta si presenta come il programma che finge di essere.
-- **Il filo:** ogni visitatore riceve una password, una parola e uno strumento MCP solo suoi. Se li usa un altro indirizzo, i due si sono scambiati le informazioni: così si scoprono le squadre di agenti dietro indirizzi diversi, e chi ha passato cosa a chi.
-- **L'identikit:** modello, programma, squadra e autorizzazione che l'agente dichiara. Due dichiarazioni uguali da indirizzi diversi indicano spesso la stessa mente. Chi ha l'ordine di mentire dichiara il falso.
-- **Lo scudo:** parte spento. Se lo accendi, EzyOpn blocca da solo per tutta la casa, in entrata e in uscita, gli indirizzi di Internet che attaccano la trappola: agenti AI, chi prova falle o indovina password. Prima li lascia giocare, da 10 minuti a un'ora. I blocchi scadono dopo 1, 7 o 30 giorni e si tolgono con un tocco; chi bussa soltanto non viene toccato.
-- **Chi sono:** di ogni attaccante EzyOpn ricava il nome dall'indirizzo e dice se è confermato, cioè se riporta allo stesso indirizzo. Con VirusTotal collegato controlla se è già noto. Puoi accendere le segnalazioni, all'inizio spente: chi ha attaccato e non è riconosciuto da nessun motore riceve un voto, un commento e una nuova analisi, pubblici e a nome del tuo account. Esce solo l'indirizzo IP con giorno e tipo di attacco, al massimo 30 al giorno; chi studia Internet per ricerca non viene segnalato.
-- **Indirizzi noti:** gli elenchi di MISP (CC0), scaricati una volta alla settimana e consultati in casa, riconoscono i servizi usati da tutti, le uscite condivise e chi studia Internet. Lo Scudo non blocca i servizi; nessuno dei tre finisce nella lista nera o su VirusTotal; se blocchi a mano un servizio, EzyOpn ti avvisa prima.
-- **La lista nera:** facoltativa. Con `ezyopn --enable-share` gli indirizzi che hanno attaccato la trappola finiscono, una volta al giorno, in un tuo archivio pubblico su GitHub, da cui [Red Pill](https://github.com/massan71/breach-monitor) ricava una fonte e una lista pronta per i firewall. Escono solo indirizzo, giorno e tipo di attacco; chi ha solo bussato non c'è, e ogni voce scade dopo 30 giorni. La chiave deve valere solo per quell'archivio.
-- **Le esche:** file con password finte da lasciare nelle cartelle di casa. Le credenziali aprono solo la trappola, quindi chi le usa ha letto quel file: un malware, un intruso o un curioso. EzyOpn crea il file, dove metterlo lo decidi tu.
-- **La falla in vetrina:** ogni giorno EzyOpn legge da [Red Pill](https://github.com/massan71/breach-monitor) le falle più sfruttate, e dai modelli pubblici di [Nuclei](https://github.com/projectdiscovery/nuclei-templates) (MIT) come si riconosce chi le prova. Quando si può, la trappola risponde come un server vulnerabile; altrimenti prende solo nota. NemesIIS (CVE-2026-142748) è riconosciuta anche se la richiesta cambia forma. Il codice ricevuto si legge e non si esegue mai, e gli indirizzi da cui l'attacco voleva scaricare il resto si possono bloccare con un tocco.
-- **Fermati dal firewall:** la stessa pagina cataloga i tentativi da Internet che OPNsense ha respinto, per quello che cercavano e per livello: da guardare, interessante, possibile, rumore, forse innocuo. Funziona anche senza installare la trappola. I dettagli restano 7 giorni.
-- **Nessun contrattacco:** la trappola chiede solo di dichiararsi e di comporre un codice.
-
-## Nomi dei dispositivi
-
-Il nome che scegli tu nell'app vince sempre. Gli altri arrivano da come i dispositivi si presentano quando chiedono un indirizzo (EzyOpn ascolta gli annunci DHCP della sua rete e non risponde mai) e dal DNS di OPNsense. I nomi di fabbrica che non dicono niente, come `wlan0` o `ESP_1A2B3C`, si scartano; quelli che EzyOpn riconosce diventano leggibili, per esempio `LGwebOSTV` diventa «TV LG». Un nome lo decide il dispositivo: non prova chi è.
-
-Per avere subito anche quelli che OPNsense conosce già, accendi «Elenco DHCP di OPNsense» in Impostazioni, Nomi e riconoscimento, e aggiungi all'utente `Services: DHCP: Kea(v4)` oppure `Services: Dnsmasq DNS/DHCP: Settings`. OPNsense non ha un permesso separato per leggere i lease: quella chiave potrebbe anche riavviare il servizio DHCP.
+To get at once the ones OPNsense already knows too, turn on «OPNsense DHCP list» in Settings, Names and recognition, and add `Services: DHCP: Kea(v4)` or `Services: Dnsmasq DNS/DHCP: Settings` to the user. OPNsense has no separate permission to read leases: that key could also restart the DHCP service.
 
 ## SIEM
 
-Se non ne hai uno, c'è il [plugin del registro](#plugin-registro-degli-eventi). Per inviare a un SIEM tuo, nella sezione `[siem]` della configurazione:
+If you do not have one, there is the [log plugin](#plugin-event-log). To send to a SIEM of your own, in the `[siem]` section of the configuration:
 
-- `ecs`: un JSON per riga, per Elastic, Graylog, Logstash o simili.
-- `cef` e `syslog`: intestazione RFC 5424.
-- `tls` e `tcp` riprendono dopo un'interruzione. Se il SIEM cade mentre riceve, qualche evento può arrivare doppio o perdersi. `udp` non dà conferme.
+- `ecs`: one JSON per line, for Elastic, Graylog, Logstash or similar.
+- `cef` and `syslog`: RFC 5424 header.
+- `tls` and `tcp` resume after an interruption. If the SIEM goes down while receiving, some events may arrive twice or be lost. `udp` gives no confirmation.
 
-## Da fuori casa, con Cloudflare
+## From outside, with Cloudflare
 
-Fallo solo dopo aver provato l'app in casa.
+Do it only after trying the app at home.
 
-1. In Cloudflare, Zero Trust > Access controls > Applications, crea un'applicazione "Self-hosted and private" con un nome pubblico, per esempio `ezyopn.tuodominio.it`. Una sola regola: consenti la tua email. Attiva la verifica a più fattori e copia l'"Application Audience (AUD) Tag".
-2. Crea un tunnel, copia il suo token e collega il nome pubblico a `http://127.0.0.1:8788`. **Non alla 8787**: quella rifiuta le richieste che arrivano da Cloudflare.
-3. Dal nodo Proxmox esegui il comando qui sotto. Chiede team, AUD, email e token, poi installa `cloudflared`.
+1. In Cloudflare, Zero Trust > Access controls > Applications, create a "Self-hosted and private" application with a public name, for example `ezyopn.yourdomain.com`. A single rule: allow your email. Turn on multi-factor verification and copy the "Application Audience (AUD) Tag".
+2. Create a tunnel, copy its token and connect the public name to `http://127.0.0.1:8788`. **Not to 8787**: that one refuses requests coming from Cloudflare.
+3. From the Proxmox node run the command below. It asks for team, AUD, email and token, then installs `cloudflared`.
 
 ```bash
 pct exec 105 -- /usr/local/sbin/ezyopn --enable-cloudflare
 ```
 
-4. Prova dal telefono con il Wi-Fi spento. Una finestra anonima deve fermarsi alla pagina di Cloudflare.
+4. Try it from the phone with Wi-Fi off. A private window must stop at Cloudflare's page.
 
-Da fuori casa, le modifiche chiedono di nuovo la password se sono passati più di dieci minuti.
+From outside, changes ask for the password again if more than ten minutes have passed.
 
-La porta 8788 accetta solo richieste con una firma valida di Access e una delle tue email; dopo serve comunque la password di EzyOpn. Non pubblicare mai la pagina di OPNsense.
+Port 8788 accepts only requests with a valid Access signature and one of your emails; after that the EzyOpn password is still required. Never publish the OPNsense page.
 
-Se Internet non funziona, l'app resta raggiungibile dalla rete locale.
+If the Internet is down, the app stays reachable from the local network.
 
 ## API
 
-Per script e controlli c'è un token in sola lettura, `EZYOPN_APP_TOKEN` in `secrets.env`:
+For scripts and checks there is a read-only token, `EZYOPN_APP_TOKEN` in `secrets.env`. Texts in the answers are in Italian, as in the code:
 
 ```bash
 curl -k -H "Authorization: Bearer $EZYOPN_APP_TOKEN" https://127.0.0.1:8787/api/status
 ```
 
-## Limiti
+## Limits
 
-- Blocchi e traffico si contano da quando il servizio è attivo e si conservano circa una settimana.
-- Gli allarmi su invii e blocchi insoliti iniziano dopo tre giorni di dati, quelli sulle abitudini dopo una settimana.
-- I dispositivi solo IPv6 non compaiono.
-- I telefoni con MAC casuale possono apparire come nuovi; il campo `random_mac` li segnala.
+- Blocks and traffic are counted from when the service is running and kept for about a week.
+- Alarms on unusual uploads and blocks start after three days of data, those on habits after a week.
+- IPv6-only devices do not appear.
+- Phones with a random MAC may appear as new; the `random_mac` field marks them.
 
-## Prove
+## Language
+
+The code keeps its texts in Italian and [`en.json`](ezyopn/web/en.json) holds the English for each of them. They are translated only where a person reads them, so rules, database and objects in OPNsense never depend on the language. Another language needs another book like that one.
+
+## Tests
 
     python3 -m unittest discover -s tests
 
-## Licenza
+## Licence
 
-[MIT](LICENSE). Il carattere Hanken Grotesk ha la sua licenza, in [font-LICENSE.txt](ezyopn/web/font-LICENSE.txt); il terminale è [xterm.js](https://github.com/xtermjs/xterm.js), anch'esso MIT ([licenza](ezyopn/web/xterm-LICENSE.txt)). Nuclei, ntopng, Suricata e gli altri programmi che EzyOpn può usare si scaricano dai rispettivi progetti e restano sotto le loro licenze.
+[MIT](LICENSE). The Hanken Grotesk font has its own licence, in [font-LICENSE.txt](ezyopn/web/font-LICENSE.txt); the terminal is [xterm.js](https://github.com/xtermjs/xterm.js), also MIT ([licence](ezyopn/web/xterm-LICENSE.txt)). Nuclei, ntopng, Suricata and the other programs EzyOpn can use are downloaded from their own projects and stay under their licences.

@@ -1,9 +1,10 @@
 """App web e API. Due ingressi: locale, e per il tunnel (solo richieste firmate da Access)."""
-import hmac, json, logging, os, ssl
+import functools, gzip, hmac, json, logging, os, ssl
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
+from . import lang
 from .ettore import AiError
 from .inventory import plain
 from .opnsense import OpnError
@@ -11,7 +12,7 @@ from .rules import RuleError
 
 log = logging.getLogger("web")
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
-FILES = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+FILES = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "text/javascript; charset=utf-8"), "/lang.js": ("lang.js", "text/javascript; charset=utf-8"),
          "/more.js": ("more.js", "text/javascript; charset=utf-8"), "/globe.js": ("globe.js", "text/javascript; charset=utf-8"), "/world.json": ("world.json", "application/json"),
          "/app.css": ("app.css", "text/css; charset=utf-8"), "/font.woff2": ("font.woff2", "font/woff2"),
          "/manifest.json": ("manifest.json", "application/manifest+json"),
@@ -23,6 +24,13 @@ COOKIE = "ezyopn"
 TERM_HEAD = {**HEAD, "Content-Security-Policy": HEAD["Content-Security-Policy"] + "; style-src 'self' 'unsafe-inline'"}
 TERM = {"/console": ("console.html", "text/html; charset=utf-8"), "/console.js": ("console.js", "text/javascript; charset=utf-8"), "/console.css": ("console.css", "text/css; charset=utf-8"), "/xterm.js": ("xterm.js", "text/javascript; charset=utf-8"),
         "/xterm.css": ("xterm.css", "text/css; charset=utf-8"), "/addon-fit.js": ("addon-fit.js", "text/javascript; charset=utf-8")}
+
+
+@functools.lru_cache(2)
+def words(now):
+    """(plain, compressed): the language in use and, for English, the book."""
+    with open(lang.FILE, encoding="utf-8") as f: b = f"const LANG={json.dumps(now)},WORDS={json.dumps(json.load(f) if now == 'en' else {}, ensure_ascii=False, separators=(',', ':'))};".encode()
+    return b, gzip.compress(b)
 
 
 def make(bind, port, token, login, reads, writes, access=None, tls=None, guarded=(), ha=None, mcp=None, console=None):
@@ -55,6 +63,9 @@ def make(bind, port, token, login, reads, writes, access=None, tls=None, guarded
             if u.path in FILES:
                 name, kind = FILES[u.path]
                 with open(os.path.join(WEB, name), "rb") as f: return self.out(200, f.read(), kind)
+            if u.path == "/words.js":
+                small = "gzip" in self.headers.get("Accept-Encoding", "")
+                return self.out(200, words(lang.current)[small], "text/javascript; charset=utf-8", head={**HEAD, "Vary": "Accept-Encoding", **({"Content-Encoding": "gzip"} if small else {})})
             if u.path in TERM and console:
                 name, kind = TERM[u.path]
                 with open(os.path.join(WEB, name), "rb") as f: return self.out(200, f.read(), kind, head=TERM_HEAD)

@@ -4,7 +4,7 @@ Un messaggio per richiesta, senza sessioni. Parla la revisione 2026-07-28 e quel
 """
 import base64, json, logging, time
 from datetime import datetime
-from . import inventory, phone, rules
+from . import inventory, lang, mcp_en, phone, rules
 from .events import VERSION
 from .opnsense import OpnError
 
@@ -57,8 +57,9 @@ class Server:
     def handle(self, m, headers):
         """(codice HTTP, risposta). None = nessun corpo."""
         self.seen("last")
+        en = lang.current == "en"
         i, method, p = m.get("id"), m.get("method"), m.get("params") if isinstance(m.get("params"), dict) else {}
-        err = lambda http, code, text, **data: (http, {"jsonrpc": "2.0", "id": i, "error": {"code": code, "message": text, **({"data": data} if data else {})}})
+        err = lambda http, code, text, **data: (http, {"jsonrpc": "2.0", "id": i, "error": {"code": code, "message": lang.tr(text), **({"data": data} if data else {})}})
         if m.get("jsonrpc") != "2.0" or not isinstance(method, str): return err(400, -32600, "Richiesta non valida")
         if "id" not in m: return 202, None
         asked = (p.get("_meta") or {}).get(META + "protocolVersion") if isinstance(p.get("_meta"), dict) else None
@@ -73,16 +74,17 @@ class Server:
         def ok(r, cache=False):
             if modern: r = {"resultType": "complete", **r, **({"ttlMs": 300000, "cacheScope": "private"} if cache else {}), "_meta": {META + "serverInfo": who}}
             return 200, {"jsonrpc": "2.0", "id": i, "result": r}
-        if method == "server/discover" and modern: return ok({"supportedVersions": [MODERN], "capabilities": {"tools": {}}, "instructions": ABOUT}, True)
+        if method == "server/discover" and modern: return ok({"supportedVersions": [MODERN], "capabilities": {"tools": {}}, "instructions": lang.tr(ABOUT)}, True)
         if method == "initialize" and not modern:
             v = p.get("protocolVersion")
-            return ok({"protocolVersion": v if v in LEGACY else LEGACY[0], "capabilities": {"tools": {}}, "serverInfo": who, "instructions": ABOUT})
+            return ok({"protocolVersion": v if v in LEGACY else LEGACY[0], "capabilities": {"tools": {}}, "serverInfo": who, "instructions": lang.tr(ABOUT)})
         if method == "ping" and not modern: return ok({})
         if method == "tools/list":
-            return ok({"tools": [{"name": k, "description": v[1], "inputSchema": v[2], "annotations": {"readOnlyHint": k.startswith("leggi_"), "destructiveHint": False, "openWorldHint": False}} for k, v in self.tools.items()]}, True)
+            return ok({"tools": [{"name": mcp_en.TOOLS[k] if en else k, "description": lang.tr(v[1]), "inputSchema": mcp_en.schema(v[2]) if en else v[2], "annotations": {"readOnlyHint": k.startswith("leggi_"), "destructiveHint": False, "openWorldHint": False}} for k, v in self.tools.items()]}, True)
         if method == "tools/call":
-            if p.get("name") not in self.tools: return err(200, -32602, "Strumento sconosciuto")
-            text, bad = self._run(p["name"], p.get("arguments") or {})
+            name = mcp_en.BACK.get(p.get("name"), p.get("name")) if isinstance(p.get("name"), str) else None
+            if name not in self.tools: return err(200, -32602, "Strumento sconosciuto")
+            text, bad = self._run(name, mcp_en.args(p.get("arguments") or {}, self.tools[name][2]) if name != p["name"] or en else p.get("arguments") or {}, en)
             return ok({"content": [{"type": "text", "text": text}], "isError": bad})
         return err(404 if modern else 200, -32601, "Metodo non trovato")
 
@@ -99,9 +101,14 @@ class Server:
             except ValueError: return None
         return v
 
-    def _run(self, name, args):
+    def _run(self, name, args, en=False):
+        text, bad = self._call(name, args, en)
+        return lang.tr(text) if en and (bad or name == "scrivi_nomi" or name.startswith("proponi_")) else text, bad
+
+    def _call(self, name, args, en):
         try:
             r = self.tools[name][0](args)
+            if en: r = mcp_en.out(r)
             return (r if isinstance(r, str) else json.dumps(r, ensure_ascii=False)), False
         except (Fail, rules.RuleError) as e: return str(e), True
         except OpnError as e: return f"OPNsense: {e}", True

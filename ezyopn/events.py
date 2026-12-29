@@ -1,8 +1,9 @@
 """Eventi in stile ECS e conversione nei tre formati di uscita."""
 import json
 from datetime import datetime, timezone
+from .lang import tr
 
-VERSION = "0.62"
+VERSION = "0.63"
 SEV = {"new_device": 5, "blocks": 5, "upload": 7, "line": 4, "threat": 8, "strange": 6, "port": 7, "trap": 8, "firewall_down": 6, "phone": 6, "wifi": 5}
 
 
@@ -28,7 +29,7 @@ def firewall(e, by_ip, host):
     denied = e["action"] in ("block", "reject")
     port = f":{e['dport']}" if "dport" in e else ""
     return {"@timestamp": now(), "ecs": {"version": "8.11.0"},
-            "message": f"{who}: {e['action']} {e['proto']} verso {there}{port}",
+            "message": f"{who}: {e['action']} {e['proto']} {tr('verso')} {there}{port}",
             "event": {"kind": "event", "module": "ezyopn", "dataset": "opnsense.firewall", "category": ["network"],
                       "type": ["connection", "denied" if denied else "allowed"], "action": e["action"]},
             "observer": {"vendor": "Deciso", "product": "OPNsense", "type": "firewall", "name": host,
@@ -40,7 +41,7 @@ def firewall(e, by_ip, host):
 
 def new_device(d, host):
     return {"@timestamp": now(), "ecs": {"version": "8.11.0"},
-            "message": f"Nuovo dispositivo: {d['name'] or 'senza nome'} ({d['ip']})",
+            "message": f"{tr('Nuovo dispositivo')}: {d['name'] or tr('senza nome')} ({d['ip']})",
             "event": {"kind": "alert", "module": "ezyopn", "dataset": "ezyopn.alarm", "category": ["network"],
                       "type": ["info"], "action": "new_device"},
             "observer": {"vendor": "Deciso", "product": "OPNsense", "type": "firewall", "name": host},
@@ -48,14 +49,14 @@ def new_device(d, host):
 
 
 def alarm(kind, text, dev, host):
-    e = {"@timestamp": now(), "ecs": {"version": "8.11.0"}, "message": text,
+    e = {"@timestamp": now(), "ecs": {"version": "8.11.0"}, "message": tr(text),
          "event": {"kind": "alert", "module": "ezyopn", "dataset": "ezyopn.alarm", "category": ["network"], "type": ["info"], "action": kind},
          "observer": {"vendor": "Deciso", "product": "OPNsense", "type": "firewall", "name": host}}
     return {**e, "source": _side(dev["ip"], None, dev)} if dev else e
 
 
 def audit(text, who, host):
-    return {"@timestamp": now(), "ecs": {"version": "8.11.0"}, "message": text,
+    return {"@timestamp": now(), "ecs": {"version": "8.11.0"}, "message": tr(text),
             "event": {"kind": "event", "module": "ezyopn", "dataset": "ezyopn.audit", "category": ["configuration"], "type": ["change"], "action": "change"},
             "observer": {"vendor": "Deciso", "product": "OPNsense", "type": "firewall", "name": host}, "labels": {"origin": who}}
 

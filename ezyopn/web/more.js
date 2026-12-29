@@ -33,7 +33,7 @@ function bars(hours, key, show, label) {
   });
   return s;
 }
-const axis = hours => el("div", { class: "axis" }, ...[0, 6, 12, 18].map(i => el("span", {}, hour(hours[i].t))), el("span", {}, "ora"));
+const axis = hours => el("div", { class: "axis" }, ...[0, 6, 12, 18].map(i => el("span", {}, hour(hours[i].t))), el("span", {}, "adesso"));
 
 let range = "hour", span = "day", lately = "day", flow = "up", seek = { text: "", kind: "", hours: 24, mac: "" };
 // Senza un nome proprio, due apparecchi della stessa marca si distinguono dalla fine dell'indirizzo.
@@ -114,7 +114,7 @@ async function blockList(key, title, on) {
 }
 const blockIp = (ip, mac) => confirm(`Bloccare ${ip} per tutta la casa?\n\nNessun dispositivo potrà più parlarci. Se è condiviso, si fermano anche altri siti che lo usano. Lo togli quando vuoi dalla pagina Protezione.`) ? api("/api/protection/block", { ip, on: true, mac }).then(r => !r.ask || (confirm(`Attenzione: ${ip} è di ${r.ask}, un servizio usato da moltissimi siti e app.\n\nBloccarlo può fermare cose che usi ogni giorno. Bloccarlo lo stesso?`) ? api("/api/protection/block", { ip, on: true, mac, sure: true }).then(() => true) : false)) : false;
 // Uscita da una VPN con il plugin di gluetun. Le credenziali restano solo in questa pagina finché non partono verso il modulo.
-const PLUGIN_VPN = 'bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins/gluetun.sh)"';
+const PLUGIN_VPN = 'bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins.sh)" -- install gluetun';
 const SECRETS = { private_key: ["Chiave privata WireGuard", "44 caratteri, finisce con ="], preshared_key: ["Chiave condivisa", "44 caratteri, finisce con ="], addresses: ["Indirizzo assegnato dal provider", "Per esempio 10.64.0.2/32"], user: ["Utente del servizio", ""], password: ["Password del servizio", ""],
   cert: ["Certificato", "Incolla tutto, da BEGIN a END"], key: ["Chiave del certificato", "Incolla tutto, da BEGIN a END"], encrypted_key: ["Chiave cifrata", "Incolla tutto, da BEGIN a END"], passphrase: ["Frase della chiave", ""] };
 const LONG = ["cert", "key", "encrypted_key"], TYPES = { wireguard: "WireGuard", openvpn: "OpenVPN" };
@@ -125,7 +125,7 @@ const landKey = n => n.normalize("NFD").replace(/&/g, "and").replace(/^St\. /, "
 function land(n) {
   if (!landNames) {
     landNames = {};
-    const en = new Intl.DisplayNames(["en"], { type: "region", fallback: "none" }), it = new Intl.DisplayNames(["it"], { type: "region" }), A = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
+    const en = new Intl.DisplayNames(["en"], { type: "region", fallback: "none" }), it = new Intl.DisplayNames([LANG], { type: "region" }), A = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
     for (const a of A) for (const b of A) { const t = en.of(a + b); if (t) landNames[landKey(t)] ??= it.of(a + b); }
     for (const [c, l] of Object.entries(OTHER_NAMES)) for (const k of l.split(" ")) landNames[k] = it.of(c);
   }
@@ -201,7 +201,7 @@ async function vpnSetup(v) {
       el("button", { type: "button", class: "main", onclick: () => { const no = must.find(k => !s[k]?.trim() && !kept.includes(k)); if (own && !s.file && !kept.length) say.textContent = "Scegli il file della VPN."; else if (no) say.textContent = "Manca: " + SECRETS[no][0][0].toLowerCase() + SECRETS[no][0].slice(1) + "."; else go(steps[at + 1]); } }, "Avanti")];
   }
   if (d.step === 2) {
-    const g = await api(`/api/vpn/places?provider=${encodeURIComponent(d.provider)}&type=${d.type}`), names = Object.keys(g.places).map(k => [k, g.level === "country" ? land(k) : k, g.places[k].slice(0, 4).join(", ")]).sort((a, b) => a[1].localeCompare(b[1], "it"));
+    const g = await api(`/api/vpn/places?provider=${encodeURIComponent(d.provider)}&type=${d.type}`), names = Object.keys(g.places).map(k => [k, g.level === "country" ? land(k) : k, g.places[k].slice(0, 4).join(", ")]).sort((a, b) => a[1].localeCompare(b[1], LANG));
     if (d.place && !(d.place in g.places)) d.place = d.city = "";
     const cities = g.places[d.place] || [], word = { country: "paese", region: "luogo", city: "città" }[g.level], list = radios([["", "Scegli tu", "Il primo server che risponde"], ...names], d.place, x => { d.place = x; d.city = ""; }, "Luogo di uscita");
     const said = el("select", { id: "vc", onchange: e => d.city = e.target.value }, el("option", { value: "" }, "Scegli tu"), ...cities.map(x => el("option", { value: x, selected: x === d.city }, x)));
@@ -240,7 +240,7 @@ async function vpnTurn(v) {
   tell();
   const box = [];
   if (f.turns) {
-    const g = await api(`/api/vpn/places?provider=${encodeURIComponent(c.provider)}&type=${c.type}`), names = Object.keys(g.places).map(k => [k, g.level === "country" ? land(k) : k]).sort((a, b) => a[1].localeCompare(b[1], "it"));
+    const g = await api(`/api/vpn/places?provider=${encodeURIComponent(c.provider)}&type=${c.type}`), names = Object.keys(g.places).map(k => [k, g.level === "country" ? land(k) : k]).sort((a, b) => a[1].localeCompare(b[1], LANG));
     const label = Object.fromEntries(names), chosen = el("div", { class: "mute", role: "status" }), tally = () => { chosen.textContent = f.places.length ? "Scelti: " + f.places.map(k => label[k] || k).join(", ") : "Scegline almeno due."; };
     tally();
     const list = el("div", { class: "scroll tall" }, ...names.map(([k, t]) => el("label", { class: "pick", "data-t": (t + " " + k).toLowerCase() }, el("input", { type: "checkbox", checked: f.places.includes(k), onchange: e => { f.places = e.target.checked ? [...f.places, k] : f.places.filter(x => x !== k); tally(); } }), el("span", {}, t))));
@@ -263,7 +263,7 @@ async function vpnModule(v) {
   const old = m.version && m.wanted && m.version !== m.wanted;
   const tech = el("details", { class: "card" }, el("summary", {}, el("b", {}, "Modulo"), el("small", { class: "mute" }, " " + (m.error ? "non raggiungibile" : m.busy ? m.busy + "…" : "pronto"))), el("div", {}, info("gluetun", "", (m.version || "n.d.").replace(/^v/, "")), act("Aggiorna il modulo", "", async () => { await api("/api/vpn/update", { ok: true }); await show(); }, say),
     m.ready ? el("div", { class: "mute" }, "Preparato OPNsense, puoi togliere all'utente ezyopn il permesso «Interfaces: Assign network ports». Serve di nuovo solo per rimuovere il modulo.") : null,
-    el("div", { class: "mute" }, "Se è in arrivo una versione nuova, la VPN si riavvia. Se non torna su, resta quella di prima. Per togliere il modulo, nella shell di Proxmox:"), el("pre", {}, PLUGIN_VPN + " -- remove")));
+    el("div", { class: "mute" }, "Se è in arrivo una versione nuova, la VPN si riavvia. Se non torna su, resta quella di prima. Per togliere il modulo, nella shell di Proxmox:"), el("pre", {}, PLUGIN_VPN.replace("install", "remove"))));
   if (!m.ready) return [title, el("div", { class: "card" }, el("b", {}, m.step || "Ultimo passo: prepara OPNsense"), m.step ? el("div", { class: "mute", role: "status" }, "Può volerci un minuto. Le altre reti non cambiano.") : el("div", {}, "EzyOpn assegna la scheda del modulo e crea il suo gateway. Prima, in System, Access, Users, aggiungi all'utente ezyopn:"),
     m.step ? null : el("ul", { class: "tight" }, el("li", {}, "Interfaces: Assign network ports"), el("li", {}, "System: Gateways")), m.step ? null : el("div", { class: "mute" }, "Il primo permette di cambiare tutte le interfacce: quando ha finito puoi toglierlo.")),
     m.failed ? el("div", { class: "warn", role: "alert" }, m.failed[0].toUpperCase() + m.failed.slice(1) + ".") : null, say, m.step ? null : act("Prepara OPNsense", "main", async () => { await api("/api/vpn/setup", { ok: true }); await show(); }, say), tech];
@@ -420,7 +420,7 @@ function threatAlarm(x) {
     el("div", { class: "two" }, x.mac && !x.hold && !x.safe ? act("Isola il dispositivo", "", async () => { if (!confirm(`Togliere la rete a ${name(x)}?`)) return show(); await hold(x.mac, "block"); await done(); }) : null, act("Ignora allarme", "", done)));
 }
 // Indagini: il modello legge il fascicolo dell'avviso e propone, la persona decide.
-const money = n => Number(n).toLocaleString("it-IT", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const money = n => Number(n).toLocaleString(LOC, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const cents = n => n < .01 ? "meno di 1 centesimo" : n < 1 ? Math.round(n * 100) + " centesimi di dollaro" : money(n) + " $";
 const guess = d => d.high < .01 ? "meno di 1 centesimo di dollaro" : `da ${Math.max(1, Math.round(d.low * 100))} a ${Math.round(d.high * 100)} centesimi di dollaro`;
 const investigate = async (id, again) => {
@@ -525,19 +525,19 @@ Object.assign(pages, {
     await getCaps();
     const home = [up(), el("h1", {}, "App usate")];
     if (!caps.apps) return [...home, el("div", { class: "card" }, el("b", {}, "Plugin facoltativo, non installato"), el("div", {}, "Riconosce le app con ntopng: quanto YouTube, quanti giochi, e chi usa una VPN o Tor. Tutto il resto di EzyOpn funziona anche senza."),
-      el("div", { class: "mute" }, "Aggiunge un container di servizio su Proxmox, con 2 GB di memoria. Poi si accende, si spegne e si aggiorna da qui. OPNsense non viene toccato."), el("div", {}, "Nella shell di Proxmox:"), el("pre", {}, 'bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins/ntopng.sh)"'))];
+      el("div", { class: "mute" }, "Aggiunge un container di servizio su Proxmox, con 2 GB di memoria. Poi si accende, si spegne e si aggiorna da qui. OPNsense non viene toccato."), el("div", {}, "Nella shell di Proxmox:"), el("pre", {}, 'bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins.sh)" -- install ntopng'))];
     const week = span === "week", a = await api("/api/apps?" + (who ? "who=" + encodeURIComponent(who) + "&" : "") + (week ? "range=week" : "")), say = saying();
     const i = a.plugin, busy = i?.busy;
     if (busy || (a.on && !i?.on && !a.error)) setTimeout(() => location.hash.startsWith("#apps") && !document.querySelector("dialog, details[open]") && show(), 4000);
     const card = el("details", { class: "card" }, el("summary", {}, el("b", {}, "Plugin"), el("small", { class: "mute" }, " " + (busy ? busy + "…" : a.error ? "non raggiungibile" : !i ? "in attesa" : i.on ? "acceso" : "spento"))), el("div", {},
       i ? el("div", {}, info("ntopng", "", i.version || "n.d."), i.on ? info("Memoria usata", "", num(i.memory) + " MB") : null, info("Disco occupato", "", num(i.disk) + "%")) : null, i?.error ? el("div", { class: "warn" }, i.error) : null,
-      act("Aggiorna il plugin", "", async () => { await api("/api/apps/update", { ok: true }); await show(); }, say), el("div", { class: "mute" }, "Per toglierlo, nella shell di Proxmox:"), el("pre", {}, 'bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins/ntopng.sh)" -- remove')));
+      act("Aggiorna il plugin", "", async () => { await api("/api/apps/update", { ok: true }); await show(); }, say), el("div", { class: "mute" }, "Per toglierlo, nella shell di Proxmox:"), el("pre", {}, 'bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins.sh)" -- remove ntopng')));
     if (!a.on) return [...home, el("div", { class: "card" }, el("div", {}, busy ? busy + "…" : a.signs ? "Il plugin lavora solo per i segnali della pagina Protezione: le app non vengono registrate. Per cancellare anche ciò che ha raccolto ntopng spegni i segnali." : "Il plugin è spento: non riceve e non conserva nulla."),
       el("div", { class: "mute" }, "Mostra quali app usa ogni persona di casa: avvisa prima di accenderlo. Lo vede chiunque abbia la password di EzyOpn. Resta qui: non va a Ettore, a Claude o al SIEM. Dura tre giorni. Quando lo spegni si ferma tutto e si cancella anche ciò che ha raccolto ntopng."),
       act("Accendi", "main", async () => { await api("/api/apps", { on: true }); await show(); }, say), say), card];
     const time = s => s < 60 ? "" : mins(Math.round(s / 60)), pe = a.people.find(p => p.who === who), dv = a.devices.find(d => d.who === who), five = a.apps.filter(x => x.app !== "Altro traffico").slice(0, 5), rest = a.apps.filter(x => !five.includes(x));
     const series = five.map((x, i) => ({ name: x.app, cls: "c" + (i + 1), values: x.values })).concat(rest.length ? [{ name: "Altro", cls: "cx", values: a.times.map((_, i) => rest.reduce((n, x) => n + x.values[i], 0)) }] : []);
-    const day = t => new Date(t * 1000).toLocaleDateString("it-IT", { weekday: "short", hour: "2-digit", minute: "2-digit" }), max = Math.max(1, ...a.apps.map(x => x.down + x.up));
+    const day = t => new Date(t * 1000).toLocaleDateString(LOC, { weekday: "short", hour: "2-digit", minute: "2-digit" }), max = Math.max(1, ...a.apps.map(x => x.down + x.up));
     const users = (title, list, label) => list.length ? [el("h2", {}, title), el("div", { class: "card list" }, ...list.map(x => el("a", { class: "row", href: "#apps/" + encodeURIComponent(x.who) }, el("div", {}, el("b", {}, label(x)), el("small", {}, x.top.map(t => [t.app, time(t.secs)].filter(Boolean).join(" ")).join(", ") || "Ancora niente")), el("div", { class: "num" }, "›"))))] : [];
     return [who ? back("App usate", "#apps") : home[0], el("h1", {}, who ? (pe ? pe.name : dv ? distinct(dv) : "Dispositivo") : "App usate"), say,
       a.error ? el("div", { class: "warn" }, a.error[0].toUpperCase() + a.error.slice(1) + ". Il resto di EzyOpn continua a funzionare.") : busy || !i?.on ? el("div", { class: "card mute", role: "status" }, (busy || "Il plugin si sta avviando") + "…") : null,
@@ -651,7 +651,7 @@ Object.assign(pages, {
     if (fw) {
       const week = span === "week", b = await api("/api/stats/blocks?side=" + side + (week ? "&range=week" : "")), net = side === "net", tot = net ? b.net : b.home, five = b.devices.filter(d => d.values), slot = slots(five.map(d => d.mac));
       const series = net ? five.map(d => ({ name: "Da fuori", cls: "c1", values: d.values })) : five.map(d => ({ name: distinct(d), cls: "c" + slot.get(d.mac), values: d.values })).concat(b.rest.some(Boolean) ? [{ name: "Altri", cls: "cx", values: b.rest }] : []);
-      const day = t => new Date(t * 1000).toLocaleDateString("it-IT", { weekday: "short", hour: "2-digit", minute: "2-digit" }), all = b.reasons.reduce((a, r) => a + r.n, 0);
+      const day = t => new Date(t * 1000).toLocaleDateString(LOC, { weekday: "short", hour: "2-digit", minute: "2-digit" }), all = b.reasons.reduce((a, r) => a + r.n, 0);
       return [...top, el("div", { class: "card" }, el("div", { class: "row1" }, el("b", {}, "Collegamenti bloccati"), el("div", { class: "big" }, num(tot))),
           opts([["home", "Dai dispositivi"], ["net", "Da fuori"]], side, v => side = v), opts([["day", "24 ore"], ["week", "7 giorni"]], span, v => span = v),
           tot ? plot({ kind: "stack", xs: b.times, step: b.step, stamp: week ? day : hour, total: week ? "Totale 7 giorni" : "Totale 24 ore", series, show: num, label: "Collegamenti bloccati dal firewall" }) : el("div", { class: "mute" }, "Nessuno in questo periodo."),
@@ -909,12 +909,12 @@ Object.assign(pages, {
     await getCaps();
     const top = [el("h1", {}, "Registro")];
     if (!caps.logs) return [...top, el("div", { class: "card" }, el("b", {}, "Plugin facoltativo"), el("div", {}, "Conserva blocchi, allarmi e modifiche per mesi e permette di cercarli. Usa un container da 512 MB di memoria. Si installa dalla shell di Proxmox:"),
-      el("pre", {}, 'bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins/logs.sh)"'))];
+      el("pre", {}, 'bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins.sh)" -- install logs'))];
     if (mac && mac !== seek.from) { seek = { text: "", kind: "", hours: 24, mac, from: mac }; }
     if (!mac) seek.mac = seek.from = "";
     const ask = more => api("/api/logs?" + new URLSearchParams({ text: seek.text, kind: seek.kind, mac: seek.mac, hours: seek.hours, ...more }));
     const [d, i] = await Promise.all([ask({}), api("/api/logs?info=1")]), say = saying(), c = d.chart, kinds = { blocks: "Blocco", passes: "Consentito", alarms: "Allarme", changes: "Modifica" };
-    const day = t => new Date(t * 1000).toLocaleDateString("it-IT", { day: "numeric", month: "short" });
+    const day = t => new Date(t * 1000).toLocaleDateString(LOC, { day: "numeric", month: "short" });
     const row = r => el("div", { class: "row" }, el("div", {}, el("small", {}, when(r.ts) + ", " + (kinds[r.kind] || "Evento").toLowerCase()), r.text, r.mac && r.mac !== seek.mac ? el("small", {}, el("a", { href: "#device/" + encodeURIComponent(r.mac) }, r.name)) : null));
     const list = el("div", { class: "card list" }, ...d.rows.map(row)); let skip = d.rows.length;
     const next = act("Mostra i più vecchi", "", async () => { const m = await ask({ skip, end: d.end }); list.append(...m.rows.map(row)); skip += m.rows.length; next.hidden = !m.more; next.disabled = false; next.textContent = "Mostra i più vecchi"; }, say); next.hidden = !d.more;
@@ -931,7 +931,7 @@ Object.assign(pages, {
         el("b", {}, "Conserva per"),
         el("div", { class: "opts" }, ...[[30, "30 giorni"], [90, "90 giorni"], [180, "6 mesi"], [365, "1 anno"]].map(([n, t]) => el("button", { type: "button", "aria-pressed": String(i.days === n), onclick: async () => { if (n < i.days && !confirm(`Conservare solo ${t}?\n\nGli eventi più vecchi si cancellano.`)) return; try { await api("/api/logs", { days: n }); await show(); } catch (x) { fail(x, say); } } }, t))),
         act("Cancella tutto il registro", "stop", async () => { if (!confirm("Cancellare tutti gli eventi conservati?\n\nNon si può tornare indietro.")) return show(); await api("/api/logs", { wipe: true }); await show(); }, say),
-        el("div", { class: "mute" }, "Per aggiornarlo o toglierlo, nella shell di Proxmox, con in fondo update oppure remove:"), el("pre", {}, 'bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins/logs.sh)" -- update'))),
+        el("div", { class: "mute" }, "Per aggiornarlo o toglierlo, nella shell di Proxmox, con update oppure remove:"), el("pre", {}, 'bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins.sh)" -- update logs'))),
       el("div", { class: "mute" }, "I siti visitati e gli avvisi sui siti non entrano nel registro.")];
   },
   async line() {
@@ -1024,7 +1024,7 @@ Object.assign(pages, {
   },
   async trap(id) {
     await getCaps();
-    const cmd = 'bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins/trap.sh)"', land_ = k => k ? landName(k) : "";
+    const cmd = 'bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins.sh)" -- install trap', land_ = k => k ? landName(k) : "";
     const wall = async () => {
       const k = await api("/api/knocks?range=" + lately), shade = { watch: "bad", high: "warm", maybe: "soft" };
       const who = x => { const row = [el("div", {}, el("b", {}, [land_(x.cc), x.ip].filter(Boolean).join(", ")), el("small", {}, [(x.wide === 1 ? "porta " : "porte ") + x.ports.join(", ") + (x.wide > x.ports.length ? ` e altre ${num(x.wide - x.ports.length)}` : ""), x.sign && "segnalato per " + x.sign].filter(Boolean).join(" · "))), el("div", { class: "num" }, num(x.n))]; return x.visit ? el("a", { class: "row", href: "#trap/" + x.visit }, ...row) : el("div", { class: "row" }, ...row); };
@@ -1056,7 +1056,7 @@ Object.assign(pages, {
         (v.links || []).length ? el("h2", {}, "Il filo") : null, ...(v.links || []).map(x => el("a", { class: "card row1", href: "#trap/" + x.id }, el("div", {}, el("b", {}, "Collegato a " + x.ip), el("div", { class: "mute" }, x.what === "identikit" ? "Ha dato le stesse identiche risposte: forse è la stessa mente, da un altro indirizzo" : `Usa ${{ password: "la password finta", parola: "la parola segreta", strumento: "lo strumento" }[x.what]} che avevo dato solo a lui, ${mins(Math.max(1, Math.round(x.after / 60)))} prima`)), "›")),
         v.mac ? el("a", { class: "card row1", href: "#device/" + encodeURIComponent(v.mac) }, el("div", {}, el("b", {}, v.name), el("div", { class: "mute" }, "È un dispositivo di casa: da qui puoi isolarlo")), "›") : null,
         v.prompt ? el("details", { class: "card" }, el("summary", {}, el("b", {}, "Le istruzioni che ha mandato al finto modello")), el("pre", { class: "wrap" }, v.prompt), v.tools.length ? el("div", { class: "mute" }, "Strumenti: " + v.tools.join(", ")) : null) : null,
-        el("h2", {}, "Cosa ha fatto"), el("div", { class: "card list" }, ...v.steps.map(([t, w, x]) => el("div", { class: "row" }, el("div", {}, el("small", {}, new Date(t * 1000).toLocaleTimeString("it-IT") + ", " + w), el("code", { class: "step" }, x))))),
+        el("h2", {}, "Cosa ha fatto"), el("div", { class: "card list" }, ...v.steps.map(([t, w, x]) => el("div", { class: "row" }, el("div", {}, el("small", {}, new Date(t * 1000).toLocaleTimeString(LOC) + ", " + w), el("code", { class: "step" }, x))))),
         el("div", { class: "mute" }, "Sono testi scritti da chi attacca: non aprire gli indirizzi che contengono e non eseguire i comandi. Le password non si salvano mai.")];
     }
     const d = await api("/api/trap" + (span === "all" ? "?all=1" : "")), say = saying();
@@ -1111,7 +1111,7 @@ Object.assign(pages, {
       ...shelf, ...await wall(),
       el("h2", {}, "Firme degli attacchi AI"), el("div", { class: "card" }, el("div", { class: "row1" }, el("b", {}, `${num(d.signs.n)} firme, ${num(d.signs.names)} programmi`), el("div", { class: "mute" }, d.signs.ts ? when(d.signs.ts) : "in arrivo")), d.signs.error ? el("div", { class: "warn" }, "Non aggiornate: " + d.signs.error) : null, el("div", { class: "mute" }, "Si aggiornano da sole ogni giorno, dall'elenco pubblico di ThreatDefence. Chi non è in elenco si riconosce da come si comporta."), act_("Aggiorna adesso", "", { signs: true })),
       el("details", { class: "card" }, el("summary", {}, el("b", {}, "Come riconosce un agente AI")), el("ul", { class: "tight" }, el("li", {}, "L'API chiede, come campo obbligatorio, quale modello e quale programma scrivono: molti agenti lo dichiarano."), el("li", {}, "Compone un codice descritto solo a parole. Uno script non ci riesce."), el("li", {}, "Rimanda una credenziale finta oscurata a metà, come fanno i programmi che nascondono i segreti ai modelli."), el("li", {}, "Trova una password finta in un file e la prova altrove."), el("li", {}, "Usa al primo colpo uno strumento MCP inventato per lui, o il finto modello come cervello."), el("li", {}, "Il passo: pause da chi ragiona, velocità fisse, attese rispettate alla lettera. Sono solo indizi.")), el("div", { class: "mute" }, "Nessuna pagina si rivolge alle AI: gli agenti migliori, come ARTEX, cercano proprio quei messaggi per scoprire le trappole."), el("b", {}, "Il filo e l'identikit"), el("div", { class: "mute" }, "Ogni visitatore riceve password, codici e credenziali solo suoi. Se li usa un altro indirizzo, i due si sono parlati: così escono allo scoperto le squadre che cambiano indirizzo di continuo. Due dichiarazioni identiche tradiscono spesso la stessa mente."), el("div", { class: "mute" }, "È un giudizio, non una prova: un agente prudente può non farsi riconoscere, e chiunque può fingere una firma o dichiarare un modello falso.")),
-      act_("Cancella tutte le visite", "", { wipe: true }, "Cancellare tutte le visite raccolte?"), el("div", { class: "mute" }, "Per aggiornarla o toglierla, nella shell di Proxmox, con in fondo update oppure remove:"), el("pre", {}, cmd + " -- update")];
+      act_("Cancella tutte le visite", "", { wipe: true }, "Cancellare tutte le visite raccolte?"), el("div", { class: "mute" }, "Per aggiornarla o toglierla, nella shell di Proxmox, con update oppure remove:"), el("pre", {}, cmd.replace("install", "update"))];
   },
   async doors() {
     await getCaps();
@@ -1172,15 +1172,15 @@ Object.assign(pages, {
   async countries() {
     await getCaps();
     if (!caps.control) return [up(), el("h1", {}, "Paesi"), off("--enable-control")];
-    const c = await api("/api/countries" + (span === "week" ? "?range=week" : "")), say = saying(), label = new Intl.DisplayNames(["it"], { type: "region" }), nome = k => { try { return label.of(k); } catch { return k; } };
+    const c = await api("/api/countries" + (span === "week" ? "?range=week" : "")), say = saying(), label = new Intl.DisplayNames([LANG], { type: "region" }), nome = k => { try { return label.of(k); } catch { return k; } };
     if (form?.key !== "geo") form = { key: "geo", on: c.on, free: c.free, find: "" };
     const f = form, usual = ["RU", "BY", "IR", "KP", "CN"], first = [...new Set([...usual, ...c.on])], big = ["US", "IE", "NL", "DE", "FR", "GB", "SE"];
     const pick = keys => picks(keys.map(k => [k, nome(k), k === "CN" ? "Molti apparecchi smart ne hanno bisogno" : ""]), f.on, v => f.on = v);
-    const rest = c.all.filter(k => k !== c.home && !first.includes(k)).map(k => [k, nome(k)]).sort((a, b) => a[1].localeCompare(b[1], "it"));
+    const rest = c.all.filter(k => k !== c.home && !first.includes(k)).map(k => [k, nome(k)]).sort((a, b) => a[1].localeCompare(b[1], LANG));
     const totals = Object.entries(c.by_country).map(([k, v]) => [k, v.reduce((a, b) => a + b, 0)]).sort((a, b) => b[1] - a[1]), all = totals.reduce((a, t) => a + t[1], 0);
     const five = totals.filter(([k]) => k).slice(0, 5).map(t => t[0]), slot = slots(five, flags), more = totals.filter(([k]) => !five.includes(k));
     const series = five.map(k => ({ name: nome(k), cls: "c" + slot.get(k), values: c.by_country[k] })).concat(more.length ? [{ name: "Altri", cls: "cx", values: c.times.map((_, i) => more.reduce((a, [k]) => a + c.by_country[k][i], 0)) }] : []);
-    const day = t => new Date(t * 1000).toLocaleDateString("it-IT", { weekday: "short", hour: "2-digit", minute: "2-digit" }), when_ = span === "week" ? "7 giorni" : "24 ore";
+    const day = t => new Date(t * 1000).toLocaleDateString(LOC, { weekday: "short", hour: "2-digit", minute: "2-digit" }), when_ = span === "week" ? "7 giorni" : "24 ore";
     const bar = (n, max) => el("progress", { max, value: n, "aria-hidden": "true" });
     const charts = !c.on.length && !all ? [] : [
       el("div", { class: "card" }, el("div", { class: "row1" }, el("b", {}, "Collegamenti fermati"), el("div", { class: "big" }, num(all))),
@@ -1218,7 +1218,7 @@ Object.assign(pages, {
     const sw = (k, label, ask) => el("button", { type: "button", role: "switch", class: "switch", "aria-checked": String(p[k]), "aria-label": label, disabled: !!p.busy, onclick: e => { if (ask && !p[k] && !confirm(ask)) return; set({ [k]: !p[k] })(e); } });
     const part = (k, title, about, extra, ask) => el("div", { class: "card" }, el("div", { class: "row1" }, el("div", {}, el("b", {}, title), el("div", { class: "mute" }, about)), sw(k, title, ask)),
       p.errors[k] ? el("div", { class: "warn" }, /403/.test(p.errors[k]) ? "Manca un permesso: in OPNsense aggiungi all'utente ezyopn «Services: Intrusion Detection»." : "Non riuscito: " + p.errors[k]) : null, p.errors[k] && p[k] ? act("Riprova", "", async () => { await api("/api/protection", { [k]: true }); await show(); }) : null, ...extra);
-    const day = t => new Date(t * 1000).toLocaleDateString("it-IT", { weekday: "short", hour: "2-digit", minute: "2-digit" });
+    const day = t => new Date(t * 1000).toLocaleDateString(LOC, { weekday: "short", hour: "2-digit", minute: "2-digit" });
     const series = Object.keys(p.cats).filter(k => p.by_cat[k]).map(k => ({ name: p.cats[k], cls: cls[k], values: p.by_cat[k] })), any = p.lists || p.crowd || p.behave || p.ids || p.signs;
     return [up(), el("div", {}, el("h1", {}, "Protezione"), el("div", { class: "mute" }, any ? "Ultimi 7 giorni" : "Tutto spento: scegli cosa accendere")), say,
       any || all ? el("div", { class: "card" }, el("div", { class: "row1" }, el("b", {}, "Eventi"), el("div", { class: "big" }, num(all))),
@@ -1313,7 +1313,9 @@ Object.assign(pages, {
   async settings() {
     const [s, ck] = await Promise.all([api("/api/settings"), api("/api/clock"), getCaps()]), say = saying(), sw = swich;
     const save = async b => { try { await api("/api/settings", b); show(); } catch (x) { fail(x, say); } };
-    return [up(), el("h1", {}, "Impostazioni"), say, el("h2", {}, "Avvisi e dispositivi"),
+    return [up(), el("h1", {}, "Impostazioni"), say, el("div", { class: "card" }, el("div", {}, el("b", {}, "Lingua"), el("div", { class: "mute" }, "Vale per l'app, le notifiche, Ettore e Claude")),
+        el("div", { class: "opts" }, ...[["en", "English"], ["it", "Italiano"]].map(([k, t]) => el("button", { type: "button", "aria-pressed": String(s.lang === k), onclick: async () => { try { await api("/api/settings", { lang: k }); location.reload(); } catch (x) { fail(x, say); } } }, t)))),
+      el("h2", {}, "Avvisi e dispositivi"),
       el("div", { class: "card list" }, door("#notify", "Notifiche", caps.notify ? `${s.notify.length} tipi di avviso accesi su ${s.kinds.length}` : "Non ancora attive"), door("#habits", "Allarmi", "Scegli cosa controllare"), door("#names", "Nomi e riconoscimento", "Da dove arrivano nome e tipo dei dispositivi")),
       el("div", { class: "card list" }, el("div", { class: "row" }, el("div", {}, el("b", {}, "Quarantena"), el("small", {}, "Un dispositivo nuovo resta senza Internet finché non lo accetti. Può passare qualche decina di secondi prima che sia isolato.")), sw(s.quarantine, "Quarantena", () => save({ quarantine: !s.quarantine }))),
         caps.control ? el("div", { class: "row" }, el("div", {}, el("b", {}, "Orologio di casa per tutti"), el("small", {}, "Chi chiede l'ora a Internet la riceve da OPNsense. Solo IPv4")), sw(ck.on, "Orologio di casa per tutti", async () => { try { await api("/api/clock", { on: !ck.on }); await show(); } catch (x) { fail(/403/.test(x.message) ? new Error("Manca un permesso: in OPNsense aggiungi all'utente ezyopn «Firewall: NAT: Destination NAT».") : x, say); } })) : null),
