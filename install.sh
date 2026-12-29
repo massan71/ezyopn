@@ -1,9 +1,12 @@
 #!/bin/sh
 # Installa o aggiorna EzyOpn su Debian 12 o successiva. Non sovrascrive la configurazione.
 set -eu
-[ "$(id -u)" = 0 ] || { echo "Esegui come root"; exit 1; }
+# English by default; EZYOPN_LANG=it for Italian
+t() { if [ "${EZYOPN_LANG:-en}" = it ]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
+say() { t "$1" "$2"; echo; }
+[ "$(id -u)" = 0 ] || { say "Run as root" "Esegui come root"; exit 1; }
 cd "$(dirname "$0")"
-python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' || { echo "Serve Python 3.11 o successivo"; exit 1; }
+python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' || { say "Python 3.11 or later is required" "Serve Python 3.11 o successivo"; exit 1; }
 if [ ! -e /usr/share/zoneinfo/Europe/Rome ] || [ ! -s /etc/ssl/certs/ca-certificates.crt ]; then # servono per orari e HTTPS
   apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq tzdata ca-certificates >/dev/null
 fi
@@ -35,13 +38,13 @@ chmod 0755 /usr/local/sbin/ezyopn
 install -m 0644 deploy/ezyopn.service /etc/systemd/system/ezyopn.service
 install -m 0644 deploy/ezyopn-tunnel.service /etc/systemd/system/ezyopn-tunnel.service
 install -m 0644 deploy/ezyopn-dhcp.service deploy/ezyopn-scan.service /etc/systemd/system/
-if [ -x /opt/ezyopn-nuclei/nuclei ]; then (cd /opt/ezyopn && python3 -B -m ezyopn.scanner --install) || echo "Nuclei resta alla versione di prima."; fi
+if [ -x /opt/ezyopn-nuclei/nuclei ]; then (cd /opt/ezyopn && python3 -B -m ezyopn.scanner --install) || say "Nuclei stays at the previous version." "Nuclei resta alla versione di prima."; fi
 install -m 0755 deploy/ezyopn-update.py /usr/local/sbin/ezyopn-update
 install -m 0644 deploy/ezyopn-update.service deploy/ezyopn-update.path /etc/systemd/system/
 install -m 0755 deploy/ezyopn-net.py /usr/local/sbin/ezyopn-net
 install -m 0644 deploy/ezyopn-net.service deploy/ezyopn-net.path /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable --now ezyopn-update.path >/dev/null 2>&1 || echo "Attenzione: l'aggiornamento dall'app non è attivo."
+systemctl enable --now ezyopn-update.path >/dev/null 2>&1 || say "Warning: updating from the app is not active." "Attenzione: l'aggiornamento dall'app non è attivo."
 systemctl enable --now ezyopn-net.path >/dev/null 2>&1 || true
-systemctl enable ezyopn-dhcp >/dev/null 2>&1 || echo "Attenzione: i nomi che i dispositivi dichiarano non arriveranno."
-if systemctl is-active --quiet ezyopn; then systemctl restart ezyopn; systemctl restart ezyopn-dhcp || true; systemctl try-restart ezyopn-scan || true; echo "EzyOpn aggiornato."; else echo "Installato. Ora esegui: ezyopn --setup"; fi
+systemctl enable ezyopn-dhcp >/dev/null 2>&1 || say "Warning: the names declared by devices will not arrive." "Attenzione: i nomi che i dispositivi dichiarano non arriveranno."
+if systemctl is-active --quiet ezyopn; then systemctl restart ezyopn; systemctl restart ezyopn-dhcp || true; systemctl try-restart ezyopn-scan || true; say "EzyOpn updated." "EzyOpn aggiornato."; else say "Installed. Now run: ezyopn --setup" "Installato. Ora esegui: ezyopn --setup"; fi

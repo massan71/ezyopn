@@ -8,16 +8,19 @@
 set -euo pipefail
 
 REPO=massan71/ezyopn CONF=/etc/ezyopn-trap.conf WALL=/etc/ezyopn-trap.nft UNIT=ezyopn-trap-wall
-trap 'echo "Interrotto alla riga $LINENO: $BASH_COMMAND" >&2' ERR
-die() { echo "Errore: $*" >&2; exit 1; }
-ask() { local v; read -rp "$1 [$2]: " v; echo "${v:-$2}"; }
-yes() { local v; read -rp "$1 (s/n): " v; [[ "${v,,}" =~ ^(s|si|sì|y)$ ]]; }
+# English by default; EZYOPN_LANG=it for Italian
+t() { if [ "${EZYOPN_LANG:-en}" = it ]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
+say() { t "$1" "$2"; echo; }
+trap 'echo "$(t "Stopped at line" "Interrotto alla riga") $LINENO: $BASH_COMMAND" >&2' ERR
+die() { echo "$(t "Error" "Errore"): $(t "$1" "$2")" >&2; exit 1; }
+ask() { local v q; q=$(t "$1" "$2"); read -rp "$q [$3]: " v; echo "${v:-$3}"; }
+yes() { local v; read -rp "$(t "$1 (y/n)" "$2 (s/n)"): " v; [[ "${v,,}" =~ ^(s|si|sì|y|yes)$ ]]; }
 ezy() { pct exec "$EZY" -- /usr/local/sbin/ezyopn "$@"; }
 mine() { [[ "$(pct config "$CT" 2>/dev/null | sed -n 's/^tags: //p')" == *ezyopn-trap* ]]; } # l'ID potrebbe essere stato riusato
 
-[ "$(id -u)" = 0 ] || die "serve root"
-command -v pct >/dev/null && command -v qm >/dev/null || die "esegui questo comando nella shell del nodo Proxmox"
-[ -t 0 ] || die "serve un terminale interattivo"
+[ "$(id -u)" = 0 ] || die "root is required" "serve root"
+command -v pct >/dev/null && command -v qm >/dev/null || die "run this command in the shell of the Proxmox node" "esegui questo comando nella shell del nodo Proxmox"
+[ -t 0 ] || die "an interactive terminal is required" "serve un terminale interattivo"
 
 EZY=
 while read -r id; do
@@ -29,7 +32,7 @@ fetch() { # un file della release pubblicata, scaricato dal nodo: il container n
 }
 pieces() { # la trappola e il suo guardiano, nel container $CT
   TAGV=$(curl -fsSL -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest"); TAGV=${TAGV##*/}
-  [[ "$TAGV" =~ ^v[0-9]+(\.[0-9]+)+$ ]] || die "nessuna release trovata su GitHub"
+  [[ "$TAGV" =~ ^v[0-9]+(\.[0-9]+)+$ ]] || die "no release found on GitHub" "nessuna release trovata su GitHub"
   for f in trap.py trap-agent.py; do
     fetch "$f" | pct exec "$CT" -- sh -c "cat > /tmp/$f && python3 -c 'compile(open(\"/tmp/$f\").read(), \"$f\", \"exec\")' && install -m 0644 /tmp/$f /usr/local/lib/ezyopn-plugin/$f && rm /tmp/$f"
   done
@@ -75,7 +78,7 @@ ExecStop=/usr/sbin/nft delete table bridge ezyopn_trap
 [Install]
 WantedBy=multi-user.target
 W
-  nft -c -f "$WALL" || die "questo nodo non accetta il recinto: senza, la trappola non si installa"
+  nft -c -f "$WALL" || die "this node does not accept the fence: without it, the trap is not installed" "questo nodo non accetta il recinto: senza, la trappola non si installa"
   systemctl daemon-reload; systemctl enable "$UNIT" >/dev/null 2>&1; systemctl restart "$UNIT"
 }
 closed() { # prova vera, da dentro: nessun collegamento deve uscire
@@ -90,31 +93,31 @@ P
 }
 
 if [ "${1:-}" = remove ] || [ "${1:-}" = update ]; then
-  [ -r "$CONF" ] || die "la trappola non è installata su questo nodo"
+  [ -r "$CONF" ] || die "the trap is not installed on this node" "la trappola non è installata su questo nodo"
   # shellcheck disable=SC1090
   . "$CONF"
-  mine || die "il container $CT non è la trappola: non lo tocco. Se l'hai già eliminato a mano: rm $CONF"
-  if [ "$1" = update ]; then pieces; systemctl restart "$UNIT"; echo "Fatto: trappola aggiornata."; exit; fi
-  echo "Tolgo la trappola: container, recinto e visite raccolte. Le sue porte verso Internet si chiudono."
-  yes "Procedo?" || exit 0
+  mine || die "container $CT is not the trap: leaving it alone. If you already deleted it by hand: rm $CONF" "il container $CT non è la trappola: non lo tocco. Se l'hai già eliminato a mano: rm $CONF"
+  if [ "$1" = update ]; then pieces; systemctl restart "$UNIT"; say "Done: trap updated." "Fatto: trappola aggiornata."; exit; fi
+  say "Removing the trap: container, fence and collected visits. Its ports to the Internet will close." "Tolgo la trappola: container, recinto e visite raccolte. Le sue porte verso Internet si chiudono."
+  yes "Go ahead?" "Procedo?" || exit 0
   [ -z "$EZY" ] || ezy --disable-trap || true
   pct stop "$CT" 2>/dev/null || true; pct destroy "$CT"
   systemctl disable --now "$UNIT" 2>/dev/null || true; rm -f "$CONF" "$WALL" "/etc/systemd/system/$UNIT.service"; systemctl daemon-reload
-  echo "Fatto."; exit
+  say "Done." "Fatto."; exit
 fi
 
-[ ! -e "$CONF" ] || die "la trappola è già installata. In fondo al comando aggiungi: -- update per aggiornarla, -- remove per toglierla"
-[ -n "$EZY" ] || die "non trovo un container acceso con EzyOpn"
-[[ "$(ezy --help)" == *enable-trap* ]] || die "aggiorna prima EzyOpn, dall'app"
-command -v nft >/dev/null || die "manca nftables, che serve per il recinto. Installalo con: apt install nftables"
-ARCH=$(dpkg --print-architecture); [[ "$ARCH" =~ ^(amd64|arm64)$ ]] || die "processore non supportato: $ARCH"
-FW=$(pct exec "$EZY" -- python3 -c 'import socket,tomllib,urllib.parse as u; print(socket.gethostbyname(u.urlsplit(tomllib.load(open("/etc/ezyopn/ezyopn.toml","rb"))["opnsense"]["url"]).hostname))') || die "non leggo l'indirizzo di OPNsense"
+[ ! -e "$CONF" ] || die "the trap is already installed. Add at the end of the command: -- update to update it, -- remove to remove it" "la trappola è già installata. In fondo al comando aggiungi: -- update per aggiornarla, -- remove per toglierla"
+[ -n "$EZY" ] || die "no running container with EzyOpn found" "non trovo un container acceso con EzyOpn"
+[[ "$(ezy --help)" == *enable-trap* ]] || die "update EzyOpn first, from the app" "aggiorna prima EzyOpn, dall'app"
+command -v nft >/dev/null || die "nftables is missing and the fence needs it. Install it with: apt install nftables" "manca nftables, che serve per il recinto. Installalo con: apt install nftables"
+ARCH=$(dpkg --print-architecture); [[ "$ARCH" =~ ^(amd64|arm64)$ ]] || die "unsupported processor: $ARCH" "processore non supportato: $ARCH"
+FW=$(pct exec "$EZY" -- python3 -c 'import socket,tomllib,urllib.parse as u; print(socket.gethostbyname(u.urlsplit(tomllib.load(open("/etc/ezyopn/ezyopn.toml","rb"))["opnsense"]["url"]).hostname))') || die "cannot read the address of OPNsense" "non leggo l'indirizzo di OPNsense"
 LINE=$(pct config "$EZY" | sed -n 's/^net0: //p') # stessa rete di EzyOpn
 BRIDGE=$(grep -o 'bridge=[^,]*' <<<"$LINE" | cut -d= -f2); TAG=$(grep -o ',tag=[0-9]*' <<<"$LINE" || true)
 BOSS=$(grep -oiE 'hwaddr=[0-9a-f:]{17}' <<<"$LINE" | cut -d= -f2)
-[ -n "$BRIDGE" ] && [ -n "$BOSS" ] || die "non riconosco la rete del container $EZY"
+[ -n "$BRIDGE" ] && [ -n "$BOSS" ] || die "cannot recognise the network of container $EZY" "non riconosco la rete del container $EZY"
 
-cat <<T
+if [ "${EZYOPN_LANG:-en}" = it ]; then cat <<T
 
 Plugin di EzyOpn: la trappola. È facoltativo, EzyOpn funziona anche senza.
 
@@ -125,18 +128,30 @@ Plugin di EzyOpn: la trappola. È facoltativo, EzyOpn funziona anche senza.
   Da Internet   parte chiusa. La apri tu dall'app, per il tempo che vuoi
 
 T
-yes "La installo?" || exit 0
-CT=$(ask "ID del nuovo container" "$(pvesh get /cluster/nextid)")
-[[ "$CT" =~ ^[0-9]+$ ]] || die "ID non valido"
-if pct status "$CT" >/dev/null 2>&1 || qm status "$CT" >/dev/null 2>&1; then die "l'ID $CT è già in uso"; fi
-IP=$(ask "Indirizzo IP, per esempio ${FW%.*}.66/24, oppure dhcp" dhcp); NET="name=eth0,bridge=$BRIDGE$TAG,ip=$IP"
-if [ "$IP" != dhcp ]; then [[ "$IP" =~ ^[0-9.]+/[0-9]+$ ]] || die "indirizzo non valido"; NET+=",gw=$FW"; fi
+else cat <<T
+
+EzyOpn plugin: the trap. It is optional, EzyOpn works without it.
+
+  Looks like   a Windows Server «SRV-WEB01» with IIS, WSUS, SQL Server, remote desktop, an MCP server and an AI model
+  Really is    fake text: it never runs anything it receives
+  Container    1 core, 384 MB of memory, 4 GB of disk, on network $BRIDGE
+  Fence        a rule on this Proxmox node: no connection can start from the container
+  Internet     starts closed. You open it from the app, for as long as you want
+
+T
+fi
+yes "Install it?" "La installo?" || exit 0
+CT=$(ask "ID of the new container" "ID del nuovo container" "$(pvesh get /cluster/nextid)")
+[[ "$CT" =~ ^[0-9]+$ ]] || die "invalid ID" "ID non valido"
+if pct status "$CT" >/dev/null 2>&1 || qm status "$CT" >/dev/null 2>&1; then die "ID $CT is already in use" "l'ID $CT è già in uso"; fi
+IP=$(ask "IP address, for example ${FW%.*}.66/24, or dhcp" "Indirizzo IP, per esempio ${FW%.*}.66/24, oppure dhcp" dhcp); NET="name=eth0,bridge=$BRIDGE$TAG,ip=$IP"
+if [ "$IP" != dhcp ]; then [[ "$IP" =~ ^[0-9.]+/[0-9]+$ ]] || die "invalid address" "indirizzo non valido"; NET+=",gw=$FW"; fi
 mapfile -t STORES < <(pvesm status -content rootdir | awk 'NR>1 && $3=="active" {print $1}')
-[ "${#STORES[@]}" -gt 0 ] || die "nessuno storage accetta container"
+[ "${#STORES[@]}" -gt 0 ] || die "no storage accepts containers" "nessuno storage accetta container"
 DEF=${STORES[0]}; for s in local-lvm local-zfs; do [[ " ${STORES[*]} " != *" $s "* ]] || { DEF=$s; break; }; done
-STORE=$(ask "Storage per il disco (${STORES[*]})" "$DEF")
-[[ " ${STORES[*]} " == *" $STORE "* ]] || die "storage non valido"
-TSTORE=$(pvesm status -content vztmpl | awk 'NR>1 && $3=="active" {print $1; exit}'); [ -n "$TSTORE" ] || die "nessuno storage accetta i template"
+STORE=$(ask "Storage for the disk (${STORES[*]})" "Storage per il disco (${STORES[*]})" "$DEF")
+[[ " ${STORES[*]} " == *" $STORE "* ]] || die "invalid storage" "storage non valido"
+TSTORE=$(pvesm status -content vztmpl | awk 'NR>1 && $3=="active" {print $1; exit}'); [ -n "$TSTORE" ] || die "no storage accepts templates" "nessuno storage accetta i template"
 
 
 pveam update >/dev/null || true
@@ -144,23 +159,23 @@ AVAILABLE=$(pveam available --section system | awk '{print $2}'); CREATED=
 for DEB in 13 12; do
   TEMPLATE=$(grep "^debian-$DEB-standard.*_$ARCH\.tar" <<<"$AVAILABLE" | sort -V | tail -n1 || true); [ -n "$TEMPLATE" ] || continue
   [[ "$(pveam list "$TSTORE")" == *"$TEMPLATE"* ]] || pveam download "$TSTORE" "$TEMPLATE" || continue
-  echo "Creo il container $CT con Debian $DEB..."
+  say "Creating container $CT with Debian $DEB..." "Creo il container $CT con Debian $DEB..."
   if pct create "$CT" "$TSTORE:vztmpl/$TEMPLATE" --hostname srv-web01 --tags "ezyopn;ezyopn-trap" --description "Plugin di EzyOpn: la trappola. Un finto server IIS, chiuso in un recinto. Per toglierlo: plugins/trap.sh -- remove" --arch "$ARCH" --ostype debian --unprivileged 1 --features nesting=1 \
     --cores 1 --memory 384 --swap 256 --rootfs "$STORE:4" --net0 "$NET" --onboot 1; then CREATED=1; break; fi
-  if pct status "$CT" >/dev/null 2>&1; then die "creazione interrotta: controlla il container $CT prima di riprovare"; fi
+  if pct status "$CT" >/dev/null 2>&1; then die "creation interrupted: check container $CT before trying again" "creazione interrotta: controlla il container $CT prima di riprovare"; fi
 done
-[ -n "$CREATED" ] || die "container non creato: il motivo è nelle righe qui sopra"
-undo() { echo "Installazione non riuscita. EzyOpn non è cambiato. Per ripartire da capo: pct stop $CT; pct destroy $CT" >&2; }
-trap 'echo "Interrotto alla riga $LINENO: $BASH_COMMAND" >&2; undo' ERR
+[ -n "$CREATED" ] || die "container not created: the reason is in the lines above" "container non creato: il motivo è nelle righe qui sopra"
+undo() { say "Installation failed. EzyOpn has not changed. To start over: pct stop $CT; pct destroy $CT" "Installazione non riuscita. EzyOpn non è cambiato. Per ripartire da capo: pct stop $CT; pct destroy $CT" >&2; }
+trap 'echo "$(t "Stopped at line" "Interrotto alla riga") $LINENO: $BASH_COMMAND" >&2; undo' ERR
 pct start "$CT"
 for i in $(seq 30); do
   pct exec "$CT" -- sh -c "ip -4 addr show eth0 | grep -q 'inet '" 2>/dev/null && break
-  [ "$i" -lt 30 ] || { undo; die "il container non ha ricevuto un indirizzo"; }
+  [ "$i" -lt 30 ] || { undo; die "the container did not get an address" "il container non ha ricevuto un indirizzo"; }
   sleep 2
 done
 
 
-echo "Preparo il container..."
+say "Preparing the container..." "Preparo il container..."
 pct exec "$CT" -- sh -s <<'I'
 set -eu
 export DEBIAN_FRONTEND=noninteractive
@@ -211,12 +226,12 @@ I
 pieces
 printf 'CT=%s\n' "$CT" > "$CONF"
 
-echo "Chiudo il recinto..."
+say "Closing the fence..." "Chiudo il recinto..."
 MAC=$(pct exec "$CT" -- cat /sys/class/net/eth0/address)
 wall "$MAC" "$BOSS"
-closed || { systemctl stop "$UNIT"; pct stop "$CT"; die "il recinto non tiene, quindi ho spento la trappola. Per toglierla ripeti il comando con in fondo: -- remove"; }
+closed || { systemctl stop "$UNIT"; pct stop "$CT"; die "the fence does not hold, so the trap has been switched off. To remove it repeat the command and add: -- remove" "il recinto non tiene, quindi ho spento la trappola. Per toglierla ripeti il comando con in fondo: -- remove"; }
 
-echo "Collego la trappola a EzyOpn..."
+say "Connecting the trap to EzyOpn..." "Collego la trappola a EzyOpn..."
 link() {
 pct exec "$CT" -- sh -s <<'I'
 set -eu
@@ -226,10 +241,16 @@ printf '{"url":"https://%s:3003","fingerprint":"%s","mac":"%s","token":"%s"}' "$
 I
 }
 sleep 4
-trap 'echo "Collegamento non riuscito. Per ripartire da capo ripeti il comando con in fondo: -- remove" >&2' ERR
+trap 'say "Connection failed. To start over repeat the command and add: -- remove" "Collegamento non riuscito. Per ripartire da capo ripeti il comando con in fondo: -- remove" >&2' ERR
 ezy --enable-trap <<<"$(link)"
-cat <<T
+if [ "${EZYOPN_LANG:-en}" = it ]; then cat <<T
 
 Fatto. La trappola è accesa in casa: nell'app, Sicurezza, Trappola. Da lì, se vuoi, la apri verso Internet.
 Per aggiornarla o toglierla, ripeti questo comando con in fondo: -- update oppure -- remove
 T
+else cat <<T
+
+Done. The trap is on inside your home: in the app, Security, Trap. From there you can open it to the Internet if you want.
+To update or remove it, repeat this command and add: -- update or -- remove
+T
+fi

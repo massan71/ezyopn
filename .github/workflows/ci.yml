@@ -40,7 +40,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Script di shell
-        run: shellcheck -S warning proxmox.sh install.sh plugins/*.sh
+        run: shellcheck -S warning proxmox.sh plugins.sh install.sh plugins/*.sh
       - name: JavaScript
         run: for f in app more console; do node --check "ezyopn/web/$f.js"; done
       - name: Python

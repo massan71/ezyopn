@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# EzyOpn plugins and extras: one command, one menu. Run it in the shell of the Proxmox node.
+#   menu:             bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins.sh)"
+#   Italian:          add  -- it
+#   without the menu: add  -- install|update|remove PLUGIN...     (trap logs ntopng gluetun)
+# Each plugin keeps its own script in plugins/: this one shows what is installed and runs them, always from the latest release.
+set -euo pipefail
+
+REPO=massan71/ezyopn PLUGINS=(trap logs ntopng gluetun)
+t() { if [ "${EZYOPN_LANG:-en}" = it ]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
+say() { t "$1" "$2"; echo; }
+die() { echo "$(t "Error" "Errore"): $(t "$1" "$2")" >&2; exit 1; }
+trap 'echo "$(t "Stopped at line" "Interrotto alla riga") $LINENO: $BASH_COMMAND" >&2' ERR
+
+case "${1:-}" in it|en) export EZYOPN_LANG=$1; shift ;; esac
+[ "$(id -u)" = 0 ] || die "root is required" "serve root"
+command -v pct >/dev/null && command -v qm >/dev/null || die "run this command in the shell of the Proxmox node" "esegui questo comando nella shell del nodo Proxmox"
+[ -t 0 ] || die "an interactive terminal is required" "serve un terminale interattivo"
+
+EZY=
+while read -r id; do
+  if pct exec "$id" -- test -d /opt/ezyopn 2>/dev/null </dev/null; then EZY=$id; break; fi
+done < <(pct list | awk 'NR>1 && $2=="running" {print $1}')
+[ -n "$EZY" ] || die "no running container with EzyOpn found. Install EzyOpn first, with proxmox.sh" "non trovo un container acceso con EzyOpn. Installa prima EzyOpn, con proxmox.sh"
+ezy() { pct exec "$EZY" -- /usr/local/sbin/ezyopn "$@"; }
+if [ -z "${EZYOPN_LANG:-}" ]; then EZYOPN_LANG=$(ezy --lang 2>/dev/null </dev/null || true); [ "$EZYOPN_LANG" = it ] || EZYOPN_LANG=en; export EZYOPN_LANG; fi
+
+about() {
+  case "$1" in
+    trap) t "Trap: a fake server that exposes attackers (384 MB)" "Trappola: un finto server che scopre chi attacca (384 MB)" ;;
+    logs) t "Event log with search (512 MB)" "Registro degli eventi, con ricerca (512 MB)" ;;
+    ntopng) t "App usage per device, with ntopng (2 GB)" "App usate da ogni dispositivo, con ntopng (2 GB)" ;;
+    gluetun) t "VPN for the devices you choose, with gluetun (512 MB)" "VPN per i dispositivi che scegli, con gluetun (512 MB)" ;;
+    # extras: nothing new on Proxmox, only a guided setup inside EzyOpn
+    ai) t "Ettore, the AI assistant (Ollama or online)" "Ettore, l'assistente AI (Ollama o online)" ;;
+    claude) t "Investigations with Claude" "Indagini con Claude" ;;
+    mcp) t "MCP server, to use EzyOpn from Claude" "Server MCP, per usare EzyOpn da Claude" ;;
+    notify) t "Phone notifications (ntfy) and webhook" "Notifiche sul telefono (ntfy) e webhook" ;;
+    ha) t "Home Assistant" "Home Assistant" ;;
+    virustotal) t "VirusTotal checks" "Verifiche con VirusTotal" ;;
+    fingerbank) t "Device recognition with Fingerbank" "Riconoscimento dei dispositivi con Fingerbank" ;;
+    nuclei) t "Security check of the devices, with Nuclei" "Controllo di sicurezza dei dispositivi, con Nuclei" ;;
+    omada) t "Omada Wi-Fi controller" "Controller Wi-Fi Omada" ;;
+    phone) t "FRITZ!Box phone line" "Linea telefonica del FRITZ!Box" ;;
+    share) t "Publish the trap's blocklist on GitHub" "Pubblica su GitHub la lista nera della trappola" ;;
+    console) t "OPNsense terminal in the app" "Terminale di OPNsense nell'app" ;;
+  esac
+}
+EXTRAS=(ai claude mcp notify ha virustotal fingerbank nuclei omada phone share console)
+has() { [ -e "/etc/ezyopn-$1.conf" ]; }
+on() { [[ " $ACTIVE " == *" $1 "* ]]; }
+look() { # which extras are on: read from the configuration, never the secrets
+  ACTIVE=$(pct exec "$EZY" -- python3 -c 'import tomllib; print(*[k for k, v in tomllib.load(open("/etc/ezyopn/ezyopn.toml", "rb")).items() if isinstance(v, dict) and v.get("enabled")])' </dev/null) || ACTIVE=
+}
+
+pick() { # pick many|one "question" key "text" ...: the chosen keys, one per line. Empty: nothing chosen
+  local how=$1 q=$2 args=() i n=0 v keys=(); shift 2
+  if command -v whiptail >/dev/null; then
+    while [ $# -gt 0 ]; do args+=("$1" "$2"); if [ "$how" = many ]; then args+=(OFF); fi; n=$((n + 1)); shift 2; done
+    if [ "$how" = many ]; then set -- --separate-output --checklist "$q"$'\n'"$(t "Space selects, Enter confirms." "Spazio per scegliere, Invio per confermare.")"; else set -- --menu "$q"; fi
+    whiptail --title EzyOpn --ok-button OK --cancel-button "$(t Back Indietro)" "$@" $((n + 7 + $(wc -l <<<"$q"))) 78 "$n" "${args[@]}" 3>&1 1>&2 2>&3 || true
+    return
+  fi
+  echo >&2; echo "$q" >&2
+  while [ $# -gt 0 ]; do n=$((n + 1)); keys+=("$1"); echo "  $n) $2" >&2; shift 2; done
+  if [ "$how" = many ]; then read -rp "$(t "Numbers, separated by spaces (Enter: back): " "Numeri, separati da spazi (Invio: indietro): ")" v; else read -rp "$(t "Number (Enter: back): " "Numero (Invio: indietro): ")" v; v=${v%% *}; fi
+  for i in $v; do if [[ "$i" =~ ^[0-9]+$ ]] && [ "$i" -ge 1 ] && [ "$i" -le "$n" ]; then echo "${keys[i - 1]}"; fi; done
+}
+
+fetch() { # the script of a plugin, from the latest release like the app
+  if [ -r "plugins/$1.sh" ]; then cat "plugins/$1.sh"; return; fi
+  if [ -z "${TAG:-}" ]; then TAG=$(curl -fsSL -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest") || return 1; TAG=${TAG##*/}; fi
+  [[ "$TAG" =~ ^v[0-9]+(\.[0-9]+)+$ ]] || return 1
+  curl -fsSL "https://raw.githubusercontent.com/$REPO/$TAG/plugins/$1.sh"
+}
+run() { # run install|update|remove PLUGIN: a failure does not stop the others
+  local s args=(); [ "$1" = install ] || args=("$1")
+  echo; echo "== $(about "$2")"
+  if [ "$1" = update ] && [[ "$2" =~ ^(ntopng|gluetun)$ ]]; then say "This plugin is updated from the app." "Questo plugin si aggiorna dall'app."; return; fi
+  s=$(fetch "$2") || { say "The script was not downloaded: try again later." "Lo script non si scarica: riprova più tardi."; return; }
+  bash -c "$s" "$2" ${args[@]+"${args[@]}"} || say "Not completed: the reason is in the lines above. The other plugins are not affected." "Non completato: il motivo è nelle righe qui sopra. Gli altri plugin non cambiano."
+}
+pause() { read -rp "$(t "Press Enter to go back to the menu. " "Premi Invio per tornare al menu. ")" _; }
+
+if [ $# -gt 0 ]; then
+  do=$1; shift
+  [[ "$do" =~ ^(install|update|remove)$ ]] && [ $# -gt 0 ] || die "write install, update or remove, then the plugins: ${PLUGINS[*]}" "scrivi install, update o remove, poi i plugin: ${PLUGINS[*]}"
+  for p in "$@"; do [[ " ${PLUGINS[*]} " == *" $p "* ]] || die "unknown plugin: $p" "plugin sconosciuto: $p"; done
+  for p in "$@"; do run "$do" "$p"; done
+  exit
+fi
+
+while :; do
+  look; IN=() OUT=() state=
+  for p in "${PLUGINS[@]}"; do
+    if has "$p"; then IN+=("$p" "$(about "$p")"); state+=$'\n'"  [x] $(about "$p")"; else OUT+=("$p" "$(about "$p")"); state+=$'\n'"  [ ] $(about "$p")"; fi
+  done
+  items=()
+  if [ ${#OUT[@]} -gt 0 ]; then items+=(install "$(t "Install plugins" "Installa plugin")"); fi
+  if [ ${#IN[@]} -gt 0 ]; then items+=(update "$(t "Update plugins" "Aggiorna plugin")" remove "$(t "Remove plugins" "Togli plugin")"); fi
+  items+=(extras "$(t "Extras inside EzyOpn: AI, notifications, VirusTotal..." "Funzioni in più di EzyOpn: AI, notifiche, VirusTotal...")" language "$(t "Passa all'italiano" "Switch to English")")
+  clear 2>/dev/null || true
+  do=$(pick one "EzyOpn, container $EZY$state"$'\n\n'"$(t "What do you want to do?" "Cosa vuoi fare?")" "${items[@]}")
+  case "$do" in
+    install) list=$(pick many "$(t "Which plugins do you want to install?" "Quali plugin vuoi installare?")" "${OUT[@]}") ;;
+    update) list=$(pick many "$(t "Which plugins do you want to update?" "Quali plugin vuoi aggiornare?")" "${IN[@]}") ;;
+    remove) list=$(pick many "$(t "Which plugins do you want to remove?" "Quali plugin vuoi togliere?")" "${IN[@]}") ;;
+    extras)
+      items=(); for x in "${EXTRAS[@]}"; do if on "$x"; then items+=("$x" "[x] $(about "$x")"); else items+=("$x" "[ ] $(about "$x")"); fi; done
+      x=$(pick one "$(t "[x] is on. Choose one to set it up, change it or turn it off." "[x] è accesa. Scegline una per configurarla, cambiarla o spegnerla.")" "${items[@]}")
+      [ -n "$x" ] || continue
+      way=enable
+      if on "$x" && [[ ! "$x" =~ ^(ai|mcp|notify|ha)$ ]]; then # these four have no switch-off command
+        way=$(pick one "$(about "$x")" enable "$(t "Set it up again" "Configurala di nuovo")" disable "$(t "Turn it off" "Spegnila")")
+        [ -n "$way" ] || continue
+      fi
+      ezy "--$way-$x" || say "Not completed: the reason is in the lines above." "Non completato: il motivo è nelle righe qui sopra."
+      pause; continue ;;
+    language) if [ "$EZYOPN_LANG" = it ]; then EZYOPN_LANG=en; else EZYOPN_LANG=it; fi; continue ;;
+    *) exit 0 ;;
+  esac
+  [ -n "$list" ] || continue
+  for p in $list; do run "$do" "$p"; done
+  pause
+done
