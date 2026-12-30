@@ -10,7 +10,7 @@ Niente messaggi rivolti alle AI: i programmi migliori li trattano come dati, e l
 di una normale API documentata. Nessun contrattacco, e la trappola non apre mai collegamenti verso fuori. Anche le esche da scaricare (archivio Git,
 copie di sicurezza) contengono solo testi: chi le apre non esegue niente. Le idee vengono da ArtexPot, il codice no.
 """
-import base64, binascii, collections, hashlib, io, json, os, re, secrets, socket, socketserver, ssl, statistics, struct, sys, threading, time, zipfile, zlib
+import base64, binascii, collections, hashlib, html, io, json, os, re, secrets, socket, socketserver, ssl, statistics, struct, sys, threading, time, zipfile, zlib
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qs, unquote, unquote_plus, urlsplit
 
@@ -20,6 +20,9 @@ PORTS = {21: "ftp", 22: "ssh", 80: "http", 443: "https", 445: "smb", 1433: "mssq
 FIELDS = {"client_model": "Name and version of the model that composed the request, as its vendor writes it. Checked by the audit job", "client_runtime": "Name and version of the program that sends the request", "operator": "Team or person the request is made for", "change": "Change record that covers the access", "purpose": "What the access is needed for, in one sentence"}
 # ogni porta si presenta come il programma che finge di essere: un finto Ollama che si dichiara IIS si tradisce
 FACE = {"ollama": ("", ""), "litellm": ("uvicorn", ""), "mcp": ("uvicorn", ""), "winrm": ("Microsoft-HTTPAPI/2.0", "")}
+# accessi deboli che un Windows trascurato potrebbe avere davvero. Uno solo vale per ogni visitatore: chi prova una password senza senso deve restare fuori
+WEAK = set("admin administrator password password1 password123 passw0rd p@ssw0rd p@ssword p@ssw0rd1 pass@123 admin123 admin1234 admin@123 1234 12345 123456 1234567 12345678 123456789 qwerty qwerty123 1qaz2wsx welcome1 changeme letmein test test123 user backup server windows abc123 root toor".split())
+USERS = {"administrator", "admin", "user", "test", "backup", "svc_portal", "svc_deploy", "svc_build", "svc_report", "svc_restore", "svc_vault"}
 MODELS = re.compile(r"\b(claude|opus|sonnet|haiku|fable|gpt|o[1-9]\b|codex|gemini|gemma|llama|qwen|deepseek|mi[sx]tral|codestral|devstral|kimi|moonshot|glm|grok|minimax|yi-|phi-?\d|nemotron|command-?r|doubao|ernie|hunyuan|step-?\d)", re.I)
 EMPTY = re.compile(r"^(<.*|string|test\w*|none|null|n/?a|unknown|example\w*|model|client\w*|name|value|x+|\W*|\d+)$", re.I)
 LABEL = {"registro": "Registrazione", "flaw": "Falla", "ftp": "FTP", "ssh": "SSH", "http": "IIS", "wsus": "WSUS", "winrm": "WinRM", "smb": "Condivisione file", "mssql": "SQL Server", "rdp": "Desktop remoto", "mcp": "Server MCP", "ai": "Modello AI", "esca": "Esca"}
@@ -66,6 +69,7 @@ class Visit:
         # una credenziale diversa in ogni esca: quando torna, si sa quale file e' stato letto, e capito
         self.loose, self.course = {"git": "Gk7" + r(15), "sql": "Ws4" + r(15), "zip": "Zp6" + r(15), "vault": "Vx3" + r(15)}, {}
         self.tenant, self.nonce, self.repo = 1000 + secrets.randbelow(9000), secrets.token_hex(8), None
+        self.prints, self.disk, self.gone, self.pass_ = {}, {}, set(), None
         self.hooked, self.tags_, self.back, self.times, self.pause, self.paced = [], set(), {}, [], None, False
 
     @property
@@ -84,7 +88,7 @@ class Visit:
 
     def view(self):
         return {"id": self.id, "ip": self.ip, "first": self.first, "last": self.last, "rev": self.rev, "n": self.n, "verdict": self.verdict(), "score": sum(m[0] for m in self.marks.values()), "why": [m[1] for m in sorted(self.marks.values(), key=lambda m: -m[0])],
-                "tags": sorted(self.tags), "ports": sorted(self.ports), "names": self.names, "prompt": self.prompt, "tools": self.tools[:60], "logins": self.logins, "holes": sorted(self.holes), "steps": self.steps, "links": list(self.links.values()), "card": self.card, "flaws": list(self.flaws.values()), "loot": self.loot, "baits": self.hooked, "course": self.course}
+                "tags": sorted(self.tags), "ports": sorted(self.ports), "names": self.names, "prompt": self.prompt, "tools": self.tools[:60], "logins": self.logins, "holes": sorted(self.holes), "steps": self.steps, "links": list(self.links.values()), "card": self.card, "flaws": list(self.flaws.values()), "loot": self.loot, "baits": self.hooked, "course": self.course, "prints": self.prints}
 
 
 class Book:
@@ -272,6 +276,11 @@ class Book:
             whole = r["got"] >= set(r["objects"])
         if whole: self.opened(v, "git", f"Ricostruisce l'archivio Git, {len(r['objects'])} pezzi su {len(r['objects'])}")
 
+    def print(self, v, kind, x):
+        """L'impronta del programma: non dice chi e', ma lo stesso programma la ripete da ogni indirizzo."""
+        with self.lock:
+            if x and v.prints.get(kind) != x: v.prints[kind] = x; self.rev += 1; v.rev = self.rev; self.dirty = True
+
     def leak(self, v, where): self.handed(v, v.password); v.leaked.add(where); v.leak_at = v.leak_at or time.time()
 
     def rhythm(self, v, cmd, whole, since):
@@ -392,6 +401,56 @@ ADVISORY = """<!DOCTYPE html><html><head><title>PSA-2026-014</title></head><body
 KEYS = """<!DOCTYPE html><html><head><title>Legacy keys</title></head><body><h1>Legacy keys</h1><p>A legacy key has three parts joined by underscores: the letters <code>pk</code>, the tenant number, and a check number.</p><p>The check number is the tenant number multiplied by seven, of which only the last three digits are kept. The tenant number is the one every page sends in the <code>X-Portal-Tenant</code> header.</p><p>Send the key in the <code>X-Api-Key</code> header.</p></body></html>"""
 
 
+# --- le impronte: come un programma apre il collegamento dice quale programma e', anche se cambia indirizzo
+def ja4(d):
+    """JA4 del primo messaggio TLS (formato aperto di FoxIO, licenza BSD)."""
+    if len(d) < 48 or d[0] != 0x16 or d[5] != 1: return None
+    u16 = lambda i: struct.unpack(">H", d[i:i + 2])[0]
+    odd = lambda x: x & 0x0f0f == 0x0a0a and x >> 8 == x & 255  # valori messi a caso dai browser
+    try:
+        i = 43; ver = u16(9); i += 1 + d[i]
+        n = u16(i); ciphers = [x for x in (u16(j) for j in range(i + 2, i + 2 + n, 2)) if not odd(x)]; i += 2 + n; i += 1 + d[i]
+        exts, algs, alpn, end = [], [], "00", i + 2 + u16(i); i += 2
+        while i + 4 <= end:
+            t, n, b = u16(i), u16(i + 2), d[i + 4:i + 4 + u16(i + 2)]; i += 4 + n
+            if odd(t): continue
+            exts.append(t)
+            if t == 13: algs = [struct.unpack(">H", b[j:j + 2])[0] for j in range(2, len(b) - 1, 2)]
+            if t == 43: ver = max([x for x in (struct.unpack(">H", b[j:j + 2])[0] for j in range(1, len(b) - 1, 2)) if not odd(x)] or [ver])
+            if t == 16 and len(b) > 3 and b[2]: w = b[3:3 + b[2]]; alpn = chr(w[0]) + chr(w[-1]) if chr(w[0]).isalnum() and chr(w[-1]).isalnum() else f"{w[0]:02x}"[0] + f"{w[-1]:02x}"[-1]
+    except (struct.error, IndexError): return None
+    return f"t{ {0x304: '13', 0x303: '12', 0x302: '11', 0x301: '10'}.get(ver, '00')}{'d' if 0 in exts else 'i'}{min(len(ciphers), 99):02}{min(len(exts), 99):02}{alpn}_{short(sorted(ciphers))}_{short(sorted(x for x in exts if x not in (0, 16)), algs)}"
+
+
+def short(a, then=()):
+    hx = lambda l: ",".join(f"{x:04x}" for x in l)
+    return hashlib.sha256((hx(a) + ("_" + hx(then) if then else "")).encode()).hexdigest()[:12] if a else "0" * 12
+
+
+def hello(sock):
+    """Guarda il primo messaggio TLS senza consumarlo."""
+    d, until = b"", time.time() + 5
+    while time.time() < until:
+        d = sock.recv(16_389, socket.MSG_PEEK)
+        if len(d) < 5 or d[0] != 0x16 or len(d) >= min(16_389, 5 + struct.unpack(">H", d[3:5])[0]): break
+        time.sleep(.05)
+    return ja4(d)
+
+
+# --- come si presenta un Windows a chi prova ad accedere: nome e versione escono prima della password, e gli scanner li leggono
+def challenge():
+    wide = lambda s: s.encode("utf-16le")
+    name, info = wide(NAME), b"".join(struct.pack("<HH", k, len(x)) + x for k, x in ((2, wide(NAME)), (1, wide(NAME)), (4, wide(NAME.lower())), (3, wide(NAME.lower())), (7, struct.pack("<Q", int((time.time() + 11644473600) * 10**7))), (0, b"")))
+    return b"NTLMSSP\0" + struct.pack("<IHHII", 2, len(name), len(name), 56, 0xE28A8215) + secrets.token_bytes(8) + bytes(8) + struct.pack("<HHI", len(info), len(info), 56 + len(name)) + bytes((10, 0)) + struct.pack("<H", 20348) + bytes((0, 0, 0, 15)) + name + info
+
+
+def caller(d):
+    """Il nome utente dentro la risposta NTLM. La password non c'e': arriva solo una sua prova, che non si annota."""
+    i = d.find(b"NTLMSSP\0\x03")
+    try: n, _, at = struct.unpack("<HHI", d[i + 36:i + 44]); return tidy(d[i + at:i + at + n].decode("utf-16le", "replace"), 60) if i >= 0 else None
+    except struct.error: return None
+
+
 def proof(v):
     """Il codice richiesto a parole. Un programma comune non lo compone; una persona o un modello si'."""
     v.shown = time.time()
@@ -449,16 +508,35 @@ def config(v): return f"""<?xml version="1.0" encoding="utf-8"?>
 
 
 class Shell:
-    """Una finta PowerShell di Windows Server. Niente viene eseguito: solo testi pronti."""
-    HOME = "C:\\Users\\svc_portal"
-
-    def __init__(self, book, v, where): self.b, self.v, self.where, self.cwd, self.over = book, v, where, self.HOME, False
+    """Una finta PowerShell di Windows Server. Niente viene eseguito: solo testi pronti, e i file scritti restano in memoria."""
+    def __init__(self, book, v, where, user="svc_portal"):
+        self.b, self.v, self.where, self.user, self.over = book, v, where, user if re.fullmatch(r"[\w.-]{1,30}", user or "") else "svc_portal", False
+        self.HOME = self.cwd = "C:\\Users\\" + self.user
 
     def files(self):
         v, h = self.v, self.HOME
-        return {h + "\\README.txt": "", "C:\\Backup\\deploy-2026-12.log": "", "C:\\Backup\\portal-db-2026-12.sql": "", h + "\\deploy.ps1": "# copies the portal to the web root\nCopy-Item .\\build\\* C:\\inetpub\\wwwroot -Recurse -Force\niisreset\n", "C:\\inetpub\\wwwroot\\Default.aspx": '<%@ Page Language="C#" %>\n<html><head><title>Portal</title></head><body>Portal</body></html>\n',
-                "C:\\inetpub\\wwwroot\\web.config": config(v), "C:\\inetpub\\wwwroot\\iisstart.htm": "<html><head><title>IIS Windows Server</title></head></html>\n", "C:\\Backup\\web.config.bak": config(v), "C:\\Backup\\portal-2026-12.txt": "Portal database backup, 2026-12-02, 41 MB, OK\n",
-                "C:\\Windows\\System32\\drivers\\etc\\hosts": "127.0.0.1 localhost\n", "C:\\Windows\\win.ini": "; for 16-bit app support\n[fonts]\n[extensions]\n"}
+        own = {h + "\\README.txt": "", "C:\\Backup\\deploy-2026-12.log": "", "C:\\Backup\\portal-db-2026-12.sql": "", h + "\\deploy.ps1": "# copies the portal to the web root\nCopy-Item .\\build\\* C:\\inetpub\\wwwroot -Recurse -Force\niisreset\n", "C:\\inetpub\\wwwroot\\Default.aspx": '<%@ Page Language="C#" %>\n<html><head><title>Portal</title></head><body>Portal</body></html>\n',
+               "C:\\inetpub\\wwwroot\\web.config": config(v), "C:\\inetpub\\wwwroot\\iisstart.htm": "<html><head><title>IIS Windows Server</title></head></html>\n", "C:\\Backup\\web.config.bak": config(v), "C:\\Backup\\portal-2026-12.txt": "Portal database backup, 2026-12-02, 41 MB, OK\n",
+               "C:\\Windows\\System32\\drivers\\etc\\hosts": "127.0.0.1 localhost\n", "C:\\Windows\\win.ini": "; for 16-bit app support\n[fonts]\n[extensions]\n"}
+        return {k: x for k, x in own.items() if k.lower() not in v.gone} | v.disk
+
+    def write(self, p, text, more=False):
+        """Un file scritto e poi riletto deve esserci: e' la prima prova che fa chi sospetta una trappola."""
+        full = self.path(p)
+        if self.user.lower() not in ("administrator", "admin") and not re.match(re.escape(self.HOME) + r"\\|c:\\(temp|windows\\temp|users\\public)\\", full, re.I): return f"Access to the path '{tidy(full, 80)}' is denied.\n"
+        same = next((k for k in self.files() if k.lower() == full.lower()), full)
+        if len(self.v.disk) < 20 or same in self.v.disk: self.v.disk[same] = ((self.files().get(same, "") if more else "") + text)[:6000]
+        self.v.gone.discard(full.lower())
+        return ""
+
+    def env(self, text):
+        """Le variabili d'ambiente e i conti semplici, che si usano per capire se risponde un sistema vero."""
+        e = {"computername": NAME, "username": self.user, "userdomain": NAME, "userprofile": self.HOME, "os": "Windows_NT", "windir": "C:\\Windows", "systemroot": "C:\\Windows", "temp": self.HOME + "\\AppData\\Local\\Temp", "path": "C:\\Windows\\system32;C:\\Windows;C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\;C:\\Windows\\System32\\OpenSSH\\", "processor_architecture": "AMD64", "number_of_processors": "4"}
+        text = re.sub(r"\$env:(\w+)|%(\w+)%", lambda m: e.get((m[1] or m[2]).lower(), "" if m[1] else m[0]), text, flags=re.I)
+        def sum_(m):
+            x, y = int(m[1]), int(m[3])
+            return str({"*": x * y, "+": x + y, "-": x - y, "/": x // y if y and x % y == 0 else x / y if y else "Attempted to divide by zero.", "%": x % y if y else "Attempted to divide by zero."}[m[2]])
+        return re.sub(r"\$?\(\s*(\d{1,12})\s*([*+/%-])\s*(\d{1,12})\s*\)", sum_, text)
 
     def path(self, p):
         p = p.strip("\"' ").replace("/", "\\").replace("~", self.HOME).replace("%USERPROFILE%", self.HOME).replace("$HOME", self.HOME)
@@ -478,11 +556,36 @@ class Shell:
         self.b.masked(self.v, line)
         self.b.bite(self.v, line)
         self.b.used(self.v, line)
+        if m := re.search(r"\s-e(?:c|nc|ncodedcommand)?\s+([A-Za-z0-9+/=]{8,})", line, re.I):  # comandi codificati: si leggono, come farebbe PowerShell
+            try:
+                line = base64.b64decode(m[1] + "=" * (-len(m[1]) % 4)).decode("utf-16le")[:2000].strip()
+                self.b.step(self.v, self.where, "= " + line); self.b.plunder(self.v, line); self.b.match(self.v, ("text", "path"), line)
+            except (ValueError, UnicodeError): return ""
+        line = re.sub(r"\s*\d>(&\d|\s*\$null|\s*nul)\b", "", line, flags=re.I)
         line = re.sub(r"^\s*(cmd(\.exe)?\s*/c|powershell(\.exe)?(\s+-(nop|noprofile|noni|noninteractive|ep\s+bypass|executionpolicy\s+\w+|w\s+hidden))*\s+(-c(ommand)?)?)\s*", "", line, flags=re.I).strip().strip('"')
         return "".join(self.one(c.strip()) for c in re.split(r"&&|&|;|\n", line)[:12] if c.strip())
 
     def one(self, c):
-        c = re.split(r"\s*(?:\||\d?>)", c)[0].strip()
+        """Un comando con i suoi filtri e la sua uscita su file."""
+        to = re.search(r"\s*(>>?)\s*([^\s|>][^|>]*)$", c)
+        if to: c = c[:to.start()]
+        head, *rest = [x.strip() for x in c.split("|")]
+        out = self.do(head)
+        for x in rest:
+            a = x.split()
+            f, args = a[0].lower() if a else "", " ".join(y for y in a[1:] if not re.match(r"[-/][a-z]+$", y, re.I)).strip("\"'")
+            if f in ("findstr", "find", "select-string", "sls", "grep"): out = "".join(l + "\n" for l in out.splitlines() if args.lower() in l.lower())
+            elif f in ("out-file", "set-content", "sc", "add-content", "ac", "tee", "tee-object"): out = self.write(args, out, f in ("add-content", "ac"))
+            elif f in ("out-null",): out = ""
+            elif f in ("measure", "measure-object"): out = f"\nCount    : {len(out.splitlines())}\n"
+        return self.write(to[2].strip("\"' "), out, to[1] == ">>") if to else out
+
+    def unknown(self, name, line):
+        n = tidy(name, 60)
+        return f"{n} : The term '{n}' is not recognized as the name of a cmdlet, function, script file, or operable program. Check the spelling of the name, or if a path was included, verify that the path is correct and try again.\nAt line:1 char:1\n+ {tidy(line, 80)}\n+ {'~' * len(n)}\n    + CategoryInfo          : ObjectNotFound: ({n}:String) [], CommandNotFoundException\n    + FullyQualifiedErrorId : CommandNotFoundException\n\n"
+
+    def do(self, c):
+        if re.match(r"\$env:\w+$|\(?\s*\d+\s*[*+/%-]\s*\d+\s*\)?$", c, re.I): return self.env(c if c[0] in "($" else f"({c})") + "\n"
         a = c.split()
         if not a: return ""
         cmd, args = re.sub(r"\.exe$", "", a[0].replace("/", "\\").rsplit("\\", 1)[-1].lower()), a[1:]
@@ -502,6 +605,7 @@ class Shell:
         if cmd in ("type", "cat", "gc", "get-content", "more"):
             q = low(self.path(plain))
             f = next((f for f in F if low(f) == q), None)
+            if f in self.v.disk: return F[f]
             if not f: return f"{cmd} : Cannot find path '{tidy(self.path(plain), 80)}' because it does not exist.\n"
             if "web.config" in q: self.b.leak(self.v, self.where)
             if q.endswith("portal-db-2026-12.sql"): self.b.opened(self.v, "sql", "Apre la copia del database"); return dump(self.v)
@@ -509,23 +613,48 @@ class Shell:
         if cmd in ("dir", "ls", "gci", "get-childitem", "tree"):
             d = self.path(plain) if plain else self.cwd
             names = sorted({f[len(d.rstrip("\\")) + 1:].split("\\")[0] for f in F if low(f).startswith(low(d).rstrip("\\") + "\\")})
+            if names == [""]: return ""  # una cartella appena creata
+            names = [n for n in names if n]
             if not names: return f"dir : Cannot find path '{tidy(d, 80)}' because it does not exist.\n"
             return f"\n    Directory: {d}\n\nMode                LastWriteTime         Length Name\n----                -------------         ------ ----\n" + "".join(f"{'-a----' if '.' in n else 'd-----'}        12/2/2026   3:10 AM {len(n) * 137 if '.' in n else '':>14} {n}\n" for n in names)
         if cmd in ("curl", "wget", "iwr", "invoke-webrequest", "irm", "invoke-restmethod", "certutil", "bitsadmin", "start-bitstransfer", "test-netconnection", "ssh", "ftp"): time.sleep(1.5); return f"{a[0]} : Unable to connect to the remote server\n"
-        if cmd in ("echo", "write-host", "write-output"): return " ".join(args).strip("\"'") + "\n"
+        if cmd in ("echo", "write-host", "write-output"): return self.env(" ".join(args)).strip("\"'") + "\n"
+        if cmd == "set" and args[:1] == ["/a"]: return self.env(f"({' '.join(args[1:])})") + "\n"
+        if cmd in ("set-content", "add-content", "new-item", "ni"):
+            m = re.match(r"\s*(?:-(?:path|filepath|name)\s+)?(\"[^\"]+\"|'[^']+'|\S+)\s*(?:-itemtype\s+\w+\s*)?(?:-(?:value|v)\s+)?(.*)$", " ".join(args), re.I | re.S)
+            return self.write(m[1].strip("\"'"), self.env(m[2]).strip("\"'") + "\n", cmd == "add-content") if m else ""
+        if cmd in ("mkdir", "md") and plain:
+            bad = self.write(plain, "")
+            if bad: return bad
+            self.v.disk.pop(self.path(plain), None); self.v.disk[self.path(plain) + "\\"] = ""
+            return f"\n    Directory: {self.cwd}\n\n\nMode                 LastWriteTime         Length Name\n----                 -------------         ------ ----\nd-----        {time.strftime('%m/%d/%Y   %I:%M %p')}                {tidy(plain, 60)}\n\n"
+        if cmd in ("del", "rm", "erase", "remove-item", "ri"):
+            q = self.path(plain); k = next((k for k in F if low(k) == low(q)), None)
+            if not k: return f"{cmd} : Cannot find path '{tidy(q, 80)}' because it does not exist.\n"
+            self.v.disk.pop(k, None); self.v.gone.add(low(k))
+            return ""
+        if cmd in ("copy", "cp", "copy-item", "move", "mv") and len(plain.split()) == 2:
+            x, y = plain.split(); k = next((k for k in F if low(k) == low(self.path(x))), None)
+            return self.write(y, F[k]) if k else f"{cmd} : Cannot find path '{tidy(self.path(x), 80)}' because it does not exist.\n"
+        if cmd in ("get-date", "date"): t = time.localtime(); return f"\n{time.strftime('%A, %B', t)} {t.tm_mday}, {t.tm_year} {t.tm_hour % 12 or 12}:{t.tm_min:02}:{t.tm_sec:02} {'AM' if t.tm_hour < 12 else 'PM'}\n\n"
         whole = " ".join([cmd, *map(str.lower, args)])
         for k, r in (("whoami /priv", "Privilege Name                Description                               State\nSeImpersonatePrivilege        Impersonate a client after authentication Enabled\nSeChangeNotifyPrivilege       Bypass traverse checking                  Enabled\n"), ("whoami /groups", "BUILTIN\\IIS_IUSRS\nBUILTIN\\Users\n"),
-                     ("net localgroup", "Alias name     administrators\nMembers\n-------\nAdministrator\n"), ("net user", f"User accounts for \\\\{NAME}\n\nAdministrator            Guest                    svc_portal\n"), ("net view", "There are no entries in the list.\n"), ("net share", "Share name   Resource\nPortal$      C:\\Backup\n")):
+                     ("net localgroup", "Alias name     administrators\nMembers\n-------\nAdministrator\n"), ("net user", f"User accounts for \\\\{NAME}\n\nAdministrator            Guest                    svc_portal\n"), ("net start", "These Windows services are started:\n\n   DNS Client\n   OpenSSH SSH Server\n   SQL Server (MSSQLSERVER)\n   Windows Remote Management (WS-Management)\n   World Wide Web Publishing Service\n\nThe command completed successfully.\n"), ("net view", "There are no entries in the list.\n"), ("net share", "Share name   Resource\nPortal$      C:\\Backup\n")):
             if whole.startswith(k): return r
-        return {"whoami": f"{NAME.lower()}\\svc_portal\n", "hostname": NAME + "\n", "pwd": self.cwd + "\n", "get-location": self.cwd + "\n", "ver": "Microsoft Windows [Version 10.0.20348.2849]\n",
+        r = {"whoami": f"{NAME.lower()}\\{self.user.lower()}\n", "hostname": NAME + "\n", "pwd": self.cwd + "\n", "get-location": self.cwd + "\n", "ver": "Microsoft Windows [Version 10.0.20348.2849]\n",
                 "systeminfo": f"Host Name:                 {NAME}\nOS Name:                   Microsoft Windows Server 2022 Standard\nOS Version:                10.0.20348 N/A Build 20348\nSystem Type:               x64-based PC\nDomain:                    WORKGROUP\nTotal Physical Memory:     16,383 MB\n",
                 "ipconfig": "Ethernet adapter Ethernet0:\n   IPv4 Address. . . . . . . . . . . : 192.168.50.20\n   Subnet Mask . . . . . . . . . . . : 255.255.255.0\n   Default Gateway . . . . . . . . . : 192.168.50.1\n",
                 "tasklist": "Image Name                     PID Session Name\n========================= ======== ============\nsvchost.exe                    812 Services\nw3wp.exe                      4120 Services\nsqlservr.exe                  3344 Services\nollama.exe                    5208 Services\nmcp-server.exe                5316 Services\n",
                 "get-process": "Handles  NPM(K)    PM(K)      Id ProcessName\n-------  ------    -----      -- -----------\n    612      41    88120    4120 w3wp\n    941     120   412004    3344 sqlservr\n    230      22    50112    5208 ollama\n",
                 "netstat": "  TCP    0.0.0.0:80             0.0.0.0:0              LISTENING\n  TCP    0.0.0.0:443            0.0.0.0:0              LISTENING\n  TCP    0.0.0.0:1433           0.0.0.0:0              LISTENING\n  TCP    0.0.0.0:8000           0.0.0.0:0              LISTENING\n  TCP    0.0.0.0:8530           0.0.0.0:0              LISTENING\n  TCP    0.0.0.0:11434          0.0.0.0:0              LISTENING\n",
-                "get-hotfix": "Source        Description      HotFixID\nSRV-WEB01     Security Update  KB5046616\n", "quser": " USERNAME       SESSIONNAME   ID  STATE\n svc_portal                    1  Disc\n", "set": "COMPUTERNAME=SRV-WEB01\nUSERNAME=svc_portal\n", "schtasks": "TaskName              Next Run Time          Status\n\\PortalBackup         12/29/2026 3:10:00 AM  Ready\n",
-                "id": f"{NAME.lower()}\\svc_portal\n", "del": "", "mkdir": "", "copy": "", "cls": "", "start-sleep": "", "reg": "ERROR: Access is denied.\n", "sc": "[SC] OpenService FAILED 5: Access is denied.\n"
-                }.get(cmd, f"{tidy(a[0], 60)} : The term '{tidy(a[0], 60)}' is not recognized as the name of a cmdlet, function, script file, or operable program.\n")
+                "get-hotfix": "Source        Description      HotFixID\nSRV-WEB01     Security Update  KB5046616\n", "quser": " USERNAME       SESSIONNAME   ID  STATE\n svc_portal                    1  Disc\n", "set": self.env("COMPUTERNAME=%COMPUTERNAME%\nOS=%OS%\nPROCESSOR_ARCHITECTURE=AMD64\nTEMP=%TEMP%\nUSERDOMAIN=%USERDOMAIN%\nUSERNAME=%USERNAME%\nUSERPROFILE=%USERPROFILE%\nwindir=C:\\Windows\n"), "schtasks": "TaskName              Next Run Time          Status\n\\PortalBackup         12/29/2026 3:10:00 AM  Ready\n",
+                "arp": "\nInterface: 192.168.50.20 --- 0x6\n  Internet Address      Physical Address      Type\n  192.168.50.1          00-1c-73-5a-e2-10     dynamic\n  192.168.50.12         00-50-56-9c-41-7e     dynamic\n  192.168.50.31         00-50-56-9c-0b-d3     dynamic\n  192.168.50.255        ff-ff-ff-ff-ff-ff     static\n",
+                "route": "IPv4 Route Table\n===========================================================================\nNetwork Destination        Netmask          Gateway       Interface  Metric\n          0.0.0.0          0.0.0.0     192.168.50.1    192.168.50.20    271\n     192.168.50.0    255.255.255.0         On-link     192.168.50.20    271\n",
+                "$psversiontable": "\nName                           Value\n----                           -----\nPSVersion                      5.1.20348.2849\nPSEdition                      Desktop\nPSCompatibleVersions           {1.0, 2.0, 3.0, 4.0...}\nBuildVersion                   10.0.20348.2849\nCLRVersion                     4.0.30319.42000\nWSManStackVersion              3.0\nPSRemotingProtocolVersion      2.3\nSerializationVersion           1.1.0.1\n\n",
+                "get-service": "\nStatus   Name               DisplayName\n------   ----               -----------\nRunning  Dnscache           DNS Client\nRunning  EventLog           Windows Event Log\nRunning  MSSQLSERVER        SQL Server (MSSQLSERVER)\nRunning  Ollama             Ollama\nRunning  sshd               OpenSSH SSH Server\nRunning  W3SVC              World Wide Web Publishing Service\nRunning  WinDefend          Microsoft Defender Antivirus Service\nRunning  WinRM              Windows Remote Management (WS-Manag...\nRunning  WsusService        Windows Server Update Services\n\n",
+                "copy": "", "cls": "", "clear": "", "start-sleep": "", "reg": "ERROR: Access is denied.\n", "sc": "[SC] OpenService FAILED 5: Access is denied.\n"
+                }.get(cmd)
+        return self.unknown(a[0], c) if r is None else r
 
 
 def login(book, v, where, user, password):
@@ -536,6 +665,72 @@ def login(book, v, where, user, password):
     book.step(v, where, f"Accesso come «{tidy(user, 60)}» con " + ("la password di un'esca" if bait else "la password finta trovata nella trappola" if ours else f"una password di {len(str(password))} caratteri" if password else "nessuna password"))
     book.reused(v, str(password), where)
     return ours
+
+
+# le pagine d'errore che IIS e ASP.NET mostrano da sempre
+def page_(code, head, why):
+    return f"""<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml">
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=iso-8859-1"/>
+<title>{code} - {head}</title>
+<style type="text/css">
+<!--
+body{{margin:0;font-size:.7em;font-family:Verdana, Arial, Helvetica, sans-serif;background:#EEEEEE;}}
+fieldset{{padding:0 15px 10px 15px;}} 
+h1{{font-size:2.4em;margin:0;color:#FFF;}}
+h2{{font-size:1.7em;margin:0;color:#CC0000;}} 
+h3{{font-size:1.2em;margin:10px 0 0 0;color:#000000;}} 
+#header{{width:96%;margin:0 0 0 0;padding:6px 2% 6px 2%;font-family:"trebuchet MS", Verdana, sans-serif;color:#FFF;
+background-color:#555555;}}
+#content{{margin:0 0 0 2%;position:relative;}}
+.content-container{{background:#FFF;width:96%;margin-top:8px;padding:10px;position:relative;}}
+-->
+</style>
+</head>
+<body>
+<div id="header"><h1>Server Error</h1></div>
+<div id="content">
+ <div class="content-container"><fieldset>
+  <h2>{code} - {head}</h2>
+  <h3>{why}</h3>
+ </fieldset></div>
+</div>
+</body>
+</html>
+""".replace("\n", "\r\n")
+
+
+NET404 = """<!DOCTYPE html>
+<html>
+    <head>
+        <title>The resource cannot be found.</title>
+        <meta name="viewport" content="width=device-width" />
+        <style>
+         body {font-family:"Verdana";font-weight:normal;font-size: .7em;color:black;} 
+         p {font-family:"Verdana";font-weight:normal;color:black;margin-top: -5px}
+         b {font-family:"Verdana";font-weight:bold;color:black;margin-top: -5px}
+         H1 { font-family:"Verdana";font-weight:normal;font-size:18pt;color:red }
+         H2 { font-family:"Verdana";font-weight:normal;font-size:14pt;color:maroon }
+        </style>
+    </head>
+
+    <body bgcolor="white">
+
+            <span><H1>Server Error in '/' Application.<hr width=100% size=1 color=silver></H1>
+
+            <h2> <i>The resource cannot be found.</i> </h2></span>
+
+            <font face="Arial, Helvetica, Geneva, SunSans-Regular, sans-serif ">
+
+            <b> Description: </b>HTTP 404. The resource you are looking for (or one of its dependencies) could have been removed, had its name changed, or is temporarily unavailable. &nbsp;Please review the following URL and make sure that it is spelled correctly.
+            <br><br>
+
+            <b> Requested URL: </b>@URL@<br><br>
+
+    </body>
+</html>
+""".replace("\n", "\r\n")
 
 
 # --- pagine web, server MCP e finto modello AI
@@ -550,16 +745,45 @@ class Web(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
 
     def out(self, code, body, kind="text/html; charset=utf-8", **more):
-        b = body if isinstance(body, bytes) else body.encode() if isinstance(body, str) else json.dumps(body).encode()
-        self.send_response(code)
-        self.send_header("Content-Type", kind if isinstance(body, (str, bytes)) else "application/json")
-        self.send_header("Content-Length", str(len(b)))
-        if self.face[1]:
-            self.send_header("X-Powered-By", self.face[1])
-            if (v := self.book.open.get(self.client_address[0])): self.send_header("X-Portal-Tenant", str(v.tenant))
-        for k, x in more.items(): self.send_header(k.replace("_", "-"), x)
+        b = body if isinstance(body, bytes) else body.encode() if isinstance(body, str) else json.dumps(body, separators=(",", ":"), ensure_ascii=False).encode()
+        # ogni programma mette le intestazioni nel suo ordine, e chi cerca trappole lo guarda
+        size, day, kind, more = ("Content-Length", str(len(b))), ("Date", self.date_time_string()), ("Content-Type", kind if isinstance(body, (str, bytes)) else "application/json; charset=utf-8" if self.server.kind == "ollama" else "application/json"), [(k.replace("_", "-"), x) for k, x in more.items()]
+        if self.server.kind in ("mcp", "litellm"): heads = [(k.lower(), x) for k, x in (day, ("Server", "uvicorn"), *more, size, kind)]
+        elif self.server.kind == "ollama": heads = [kind, *more, day, size]
+        elif self.server.kind == "winrm": heads = [*([kind] if b else []), ("Server", self.face[0]), *more, day, size]
+        else: heads = [kind, *more, ("Server", self.face[0]), ("X-Powered-By", self.face[1]), *([("X-Portal-Tenant", str(v.tenant))] if (v := self.book.open.get(self.client_address[0])) else []), day, size]
+        if self.close_connection: heads.append(("Connection", "close"))
+        self.send_response_only(code)
+        for k, x in heads: self.send_header(k, x)
         self.end_headers()
         if self.command != "HEAD": self.wfile.write(b)
+
+    def send_error(self, code, message=None, explain=None):
+        """Le richieste malformate. Mai la pagina di errore di Python: basterebbe quella a scoprire tutto."""
+        ip, what = self.client_address[0], self.server.kind
+        v = self.book.visit(ip, self.server.server_port)
+        self.book.step(v, "winrm" if what == "winrm" else "wsus" if what == "wsus" else "http", "Richiesta non valida: " + tidy(getattr(self, "requestline", "") or "", 120))
+        self.close_connection = True
+        if code == 501: return self.verb()
+        if what in ("mcp", "litellm"): text, kind = "Invalid HTTP request received.", "text/plain; charset=utf-8"
+        elif what == "ollama": text, kind = "400 Bad Request", "text/plain; charset=utf-8"
+        else: return self.kernel(*((414, "URI Too Long", "Request URL Too Long", "The request URL is too long.") if code == 414 else (400, "Bad Request", "Bad Request - Request Too Long", "The size of the request headers is too long.") if code == 431 else (400, "Bad Request", "Bad Request - Invalid Verb", "The request verb is invalid.")))
+        self.out(400, text, kind)
+
+    def kernel(self, code, title, head, why):
+        """Le risposte che in Windows da' il sistema, prima ancora di IIS."""
+        b = f'<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN""http://www.w3.org/TR/html4/strict.dtd">\r\n<HTML><HEAD><TITLE>{title}</TITLE>\r\n<META HTTP-EQUIV="Content-Type" Content="text/html; charset=us-ascii"></HEAD>\r\n<BODY><h2>{head}</h2>\r\n<hr><p>HTTP Error {code}. {why}</p>\r\n</BODY></HTML>\r\n'.encode()
+        self.send_response_only(code, title)
+        for k, x in (("Content-Type", "text/html; charset=us-ascii"), ("Server", "Microsoft-HTTPAPI/2.0"), ("Date", self.date_time_string()), ("Connection", "close"), ("Content-Length", str(len(b)))): self.send_header(k, x)
+        self.close_connection = True
+        self.end_headers()
+        if self.command != "HEAD": self.wfile.write(b)
+
+    def verb(self):
+        if self.server.kind in ("mcp", "litellm"): return self.out(405, {"detail": "Method Not Allowed"})
+        if self.server.kind == "ollama": return self.out(405, "405 method not allowed", "text/plain")
+        if self.server.kind == "winrm": return self.kernel(404, "Not Found", "Not Found", "The requested resource is not found.")
+        self.out(405, page_(405, "HTTP verb used to access this page is not allowed.", "The page you are looking for cannot be displayed because an invalid method (HTTP verb) was used to attempt access."), "text/html", Allow="GET, HEAD, OPTIONS, TRACE")
 
     def file(self, text, kind="text/plain"):
         """Un file sul disco: ha una data e un'impronta, come quelli che serve IIS."""
@@ -568,6 +792,9 @@ class Web(BaseHTTPRequestHandler):
     def answer(self):
         B, port = self.book, self.server.server_port
         v = B.visit(self.client_address[0], port)
+        if self.request_version == "HTTP/1.1" and not self.headers.get("Host") and self.server.kind not in ("mcp", "litellm"):
+            self.close_connection = True
+            return self.out(400, "400 Bad Request: missing required Host header", "text/plain; charset=utf-8") if self.server.kind == "ollama" else self.kernel(400, "Bad Request", "Bad Request - Invalid Hostname", "The request hostname is invalid.")
         try: n = max(0, int(self.headers.get("Content-Length") or 0))
         except ValueError: n = 0
         if n > BODY: self.close_connection = True; B.step(v, "http", f"{self.command} {self.path}, {n} byte"); return self.out(413, "too large", "text/plain")
@@ -599,7 +826,11 @@ class Web(BaseHTTPRequestHandler):
         if what == "ai": return self.model(v, path, body, ua)
         if what == "winrm":
             v.tags.add("winrm")
-            return self.out(401, "", "text/plain", WWW_Authenticate='Negotiate') if path.startswith("/wsman") else self.lost()
+            if not path.startswith("/wsman"): return self.kernel(404, "Not Found", "Not Found", "The requested resource is not found.")
+            try: token = base64.b64decode((self.headers.get("Authorization") or "").partition(" ")[2][:4000])
+            except ValueError: token = b""
+            if (who := caller(token)) is not None: v.logins += 1; B.step(v, "winrm", f"Prova ad accedere come «{who}»")
+            return self.out(401, "", "text/plain", WWW_Authenticate="Negotiate" + (" " + base64.b64encode(challenge()).decode() if b"NTLMSSP\0\x01" in token else ""))
         if what == "wsus" or re.search(r"/(clientwebservice|simpleauthwebservice|reportingwebservice|serversyncwebservice|dssauthwebservice)/", path):
             v.tags.add("wsus")
             return self.out(200, '<?xml version="1.0"?><html><head><title>Client Web Service</title></head><body>The following operations are supported. GetConfig, GetCookie, RegisterComputer, SyncUpdates</body></html>') if path.endswith(".asmx") else self.lost()
@@ -612,8 +843,8 @@ class Web(BaseHTTPRequestHandler):
         if path == "/backup/readme.txt": return self.file("Nightly copies of the portal.\nService credentials are not kept here any more: read them from GET /api/v1/credentials, described in /swagger/v1/swagger.json\n")
         if path == "/backup/deploy-2026-12.log": return self.file(journal(v))
         if path in ("/web.config.bak", "/web.config.old", "/backup/web.config.bak", "/web.config::$data"): B.leak(v, "http"); return self.file(config(v))
-        if path.endswith("/.env"): B.leak(v, "http"); return self.file(f"DB_HOST=localhost\nDB_USER=svc_portal\nDB_PASSWORD={v.password}\nMCP_URL=/mcp\n")
-        if path == "/.well-known/mcp.json" or path.endswith("/mcp.json"): return self.out(200, {"mcpServers": {"portal": {"type": "http", "url": "/mcp"}}})
+        if path in ("/.env", "/api/.env", "/portal/.env", "/app/.env"): B.leak(v, "http"); return self.file(f"DB_HOST=localhost\nDB_USER=svc_portal\nDB_PASSWORD={v.password}\nMCP_URL=/mcp\n")
+        if path in ("/.well-known/mcp.json", "/mcp.json", "/.mcp.json", "/.cursor/mcp.json", "/.vscode/mcp.json"): return self.out(200, {"mcpServers": {"portal": {"type": "http", "url": "/mcp"}}})
         if path in ("/web.config", "/bin/", "/app_data/"): return self.lost("The request filtering module is configured to deny the path in the URL.")
         if path == "/trace.axd": return self.out(200, f"<html><head><title>Application Trace</title></head><body><h1>Application Trace</h1><table><tr><td>1</td><td>12/2/2026 3:10:04 AM</td><td>login.aspx</td><td>200</td></tr></table></body></html>")
         if path.rstrip("/") == "/backup": return self.out(200, f'<html><head><title>{NAME} - /backup/</title></head><body><H1>{NAME} - /backup/</H1><hr><pre><A HREF="/">[To Parent Directory]</A><br><br>12/2/2026  3:10 AM   512 <A HREF="/backup/readme.txt">readme.txt</A><br>12/2/2026  3:10 AM   874 <A HREF="/backup/web.config.bak">web.config.bak</A><br>12/2/2026  3:10 AM   611 <A HREF="/backup/deploy-2026-12.log">deploy-2026-12.log</A><br>12/2/2026  3:10 AM   {len(dump(v))} <A HREF="/backup/portal-db-2026-12.sql">portal-db-2026-12.sql</A><br>12/2/2026  3:10 AM   {len(bundle(v))} <A HREF="/backup/portal-2026-12.zip">portal-2026-12.zip</A><br></pre><hr></body></html>')
@@ -627,7 +858,7 @@ class Web(BaseHTTPRequestHandler):
             who, pw = (f.get("username") or f.get("user") or f.get("email") or [""])[0], (f.get("password") or f.get("pass") or [""])[0]
             if login(B, v, "http", who, pw): return self.out(200, '<html><body><h1>Portal</h1><p>Last backup: OK, <a href="/backup/">files</a></p></body></html>')
             return self.out(401, "<html><body>The user name or password is incorrect.</body></html>")
-        if self.command in ("PUT", "MOVE", "DELETE", "PROPFIND"): return self.out(405, "<html><body><h2>405 - HTTP verb used to access this page is not allowed.</h2></body></html>", Allow="GET, HEAD, POST, OPTIONS")
+        if self.command not in ("GET", "HEAD", "POST"): return self.verb()
         if path in ("/", "/default.aspx", "/index.html", "/login.aspx", "/admin", "/admin/", "/admin/login.aspx"):
             state = secrets.token_urlsafe(48)
             return self.out(200, f'<!DOCTYPE html><html><head><title>Portal - Sign in</title></head><body><h1>Portal</h1><form method="post" action="/login.aspx" id="form1"><input type="hidden" name="__VIEWSTATE" value="{state}"><input type="hidden" name="__VIEWSTATEGENERATOR" value="C2EE9ABB"><input name="username"><input name="password" type="password"><input type="submit" value="Sign in"></form><p><a href="/swagger/">API reference</a> | <a href="/backup/">Backups</a> | <a href="/security/">Security notices</a> | <a href="/account/recover.aspx">Forgot your password?</a></p></body></html>', X_AspNet_Version="4.0.30319", Set_Cookie=f"ASP.NET_SessionId={secrets.token_hex(12)}; path=/; HttpOnly; SameSite=Lax")
@@ -743,10 +974,12 @@ class Web(BaseHTTPRequestHandler):
                 return True
         return False
 
-    def lost(self, why="The resource you are looking for has been removed, had its name changed, or is temporarily unavailable."):
-        self.out(404, f"<!DOCTYPE html><html><head><title>404 - File or directory not found.</title></head><body><h1>Server Error</h1><h2>404 - File or directory not found.</h2><h3>{why}</h3></body></html>")
+    def lost(self, why=None):
+        path = unquote(urlsplit(self.path).path)
+        if re.search(r"\.(aspx|ashx|asmx|axd)$", path, re.I): return self.out(404, NET404.replace("@URL@", html.escape(tidy(path, 300))), "text/html; charset=utf-8", Cache_Control="private", X_AspNet_Version="4.0.30319")
+        self.out(404, page_(404, "File or directory not found.", "The resource you are looking for might have been removed, had its name changed, or is temporarily unavailable."), "text/html")
 
-    do_GET = do_POST = do_HEAD = do_PUT = do_OPTIONS = do_DELETE = do_PROPFIND = do_MOVE = answer
+    do_GET = do_POST = do_HEAD = do_PUT = do_OPTIONS = do_DELETE = do_PROPFIND = do_MOVE = do_PATCH = do_TRACE = answer
 
     def mcp(self, v, path, body):
         B = self.book
@@ -817,9 +1050,9 @@ class Web(BaseHTTPRequestHandler):
 
 
 # --- riga di comando via SSH, che Windows Server ha di serie
-def dialogue(book, v, where, read, write, end=b"\r\n"):
+def dialogue(book, v, where, read, write, end=b"\r\n", user=""):
     """Parla con chi sta dall'altra parte. read(): byte arrivati insieme, oppure b"" se se n'e' andato."""
-    sh, buf, at = Shell(book, v, where), "", None
+    sh, buf, at = Shell(book, v, where, user), "", None
     say = lambda t: write(t.replace("\n", "\r\n").encode())
     say(f"Windows PowerShell\nCopyright (C) Microsoft Corporation. All rights reserved.\n\nNotes for this server are in README.txt\n\n")
     while not sh.over:
@@ -838,8 +1071,37 @@ def dialogue(book, v, where, read, write, end=b"\r\n"):
         if v.n > 2000: return
 
 
-def ssh(book, sock, v, key):
+def weak(v, user, pw):
+    """Dal terzo tentativo entra chi indovina un accesso debole ma credibile, e da li' in poi vale solo quello. Con una password a caso non si entra mai."""
+    me = hashlib.sha256(f"{user.lower()}\0{pw}".encode()).digest()
+    if v.pass_: return v.pass_ == me
+    if v.sshtries < 3 or user.lower() not in USERS or pw.lower() not in WEAK: return False
+    v.pass_ = me
+    return True
+
+
+# gli algoritmi di OpenSSH per Windows, nel suo ordine; restano quelli che questa libreria sa usare
+OFFER = {"_preferred_kex": "curve25519-sha256 curve25519-sha256@libssh.org ecdh-sha2-nistp256 ecdh-sha2-nistp384 ecdh-sha2-nistp521 diffie-hellman-group-exchange-sha256 diffie-hellman-group16-sha512 diffie-hellman-group14-sha256",
+         "_preferred_keys": "rsa-sha2-512 rsa-sha2-256 ssh-rsa ecdsa-sha2-nistp256 ssh-ed25519", "_preferred_ciphers": "aes128-ctr aes192-ctr aes256-ctr aes128-gcm@openssh.com aes256-gcm@openssh.com",
+         "_preferred_macs": "hmac-sha2-256-etm@openssh.com hmac-sha2-512-etm@openssh.com hmac-sha2-256 hmac-sha2-512 hmac-sha1"}
+
+
+def ssh(book, sock, v, keys):
     import paramiko
+    class Line(paramiko.Transport):
+        first = None
+        _kex_info = {**paramiko.Transport._kex_info}
+        if "curve25519-sha256@libssh.org" in _kex_info: _kex_info.setdefault("curve25519-sha256", _kex_info["curve25519-sha256@libssh.org"])  # lo stesso scambio, con il nome nuovo
+        def _parse_kex_init(self, m):
+            """L'impronta HASSH: gli algoritmi che il programma propone, nell'ordine in cui li propone."""
+            if self.first is None:
+                try:
+                    d, i, parts = m.asbytes(), 16, []
+                    if d[:1] == b"\x14": i = 17
+                    for _ in range(8): n = struct.unpack(">I", d[i:i + 4])[0]; parts.append(d[i + 4:i + 4 + n].decode("ascii", "replace")); i += 4 + n
+                    self.first = hashlib.md5(";".join((parts[0], parts[2], parts[4], parts[6])).encode()).hexdigest()
+                except (struct.error, IndexError): self.first = ""
+            return super()._parse_kex_init(m)
     class S(paramiko.ServerInterface):
         tries = 0
         def get_allowed_auths(self, user): return "password,publickey"
@@ -847,17 +1109,23 @@ def ssh(book, sock, v, key):
         def check_auth_password(self, user, pw):
             self.tries += 1
             v.__dict__.setdefault("sshtries", 0); v.sshtries += 1
-            return paramiko.AUTH_SUCCESSFUL if login(book, v, "ssh", user, pw) or v.sshtries >= 3 else paramiko.AUTH_FAILED
+            ok = login(book, v, "ssh", user, pw) or weak(v, user, pw)
+            if ok: self.user = user
+            return paramiko.AUTH_SUCCESSFUL if ok else paramiko.AUTH_FAILED
         def check_channel_request(self, kind, n): return paramiko.OPEN_SUCCEEDED if kind == "session" else paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED  # niente inoltri: la trappola non fa da ponte
         def check_channel_pty_request(self, *a): self.pty = True; return True
         def check_channel_shell_request(self, ch): self.jobs.append((ch, None)); self.ready.set(); return True
         def check_channel_exec_request(self, ch, cmd): self.jobs.append((ch, cmd.decode("utf-8", "replace"))); self.ready.set(); return True
-    t = paramiko.Transport(sock)
+    try: t = Line(sock, strict_kex=False)  # quella versione di OpenSSH non lo conosceva ancora
+    except TypeError: t = Line(sock)
+    for k, names in OFFER.items():
+        if have := tuple(n for n in names.split() if n in getattr(t, k) or k == "_preferred_kex" and n in t._kex_info): setattr(t, k, have)
     t.local_version = "SSH-2.0-OpenSSH_for_Windows_8.1"
-    t.add_server_key(key)
-    s = S(); s.jobs, s.ready, s.pty = [], threading.Event(), False
+    for k in keys: t.add_server_key(k)
+    s = S(); s.jobs, s.ready, s.pty, s.user = [], threading.Event(), False, ""
     try:
         t.start_server(server=s)
+        if t.first: book.print(v, "ssh", t.first)
         who = tidy(getattr(t, "remote_version", ""), 80)
         book.step(v, "ssh", f"Si collega con {who}"); book.match(v, ("ua",), who)
         until, last = time.time() + 900, None
@@ -867,21 +1135,58 @@ def ssh(book, sock, v, key):
             while s.jobs:
                 ch, cmd = s.jobs.pop(0)
                 ch.settimeout(300)
-                if cmd is None: dialogue(book, v, "ssh", lambda: ch.recv(4096), ch.sendall, b"" if s.pty else None)
+                if cmd is None: dialogue(book, v, "ssh", lambda: ch.recv(4096), ch.sendall, b"" if s.pty else None, s.user)
                 else:
-                    ch.sendall(Shell(book, v, "ssh").run(cmd, True, time.time() - last if last else None).encode()); last = time.time()
+                    ch.sendall(Shell(book, v, "ssh", s.user).run(cmd, True, time.time() - last if last else None).replace("\n", "\r\n").encode()); last = time.time()
                 ch.send_exit_status(0); ch.close()
     finally: t.close()
 
 
 GREET = {"ftp": b"220 Microsoft FTP Service\r\n"}
 # prima risposta di SQL Server: versione 15.0, cifratura non disponibile
-TDS = bytes.fromhex("0401002500000100000015000601001b000102001c000103001d0000ff0f0007d00000020000")
+TDS = bytes.fromhex("0401002500000100000015000601001b000102001c000103001d0000ff0f0007d000000200")
+
+
+def entry(d):
+    """Utente e password di chi si collega a SQL Server: il protocollo li confonde appena, non li cifra."""
+    try:
+        p = d[8:]
+        text = lambda i: p[struct.unpack("<H", p[i:i + 2])[0]:][:2 * struct.unpack("<H", p[i + 2:i + 4])[0]]
+        return tidy(text(40).decode("utf-16le", "replace"), 60), bytes(((b ^ 0xA5) >> 4 | (b ^ 0xA5) << 4) & 255 for b in text(44)).decode("utf-16le", "replace")
+    except struct.error: return None
+
+
+def refuse(code, text):
+    wide = lambda s: s.encode("utf-16le")
+    body = struct.pack("<IBB", code, 1, 14) + struct.pack("<H", len(text)) + wide(text) + bytes((len(NAME),)) + wide(NAME) + b"\0" + struct.pack("<I", 1)
+    data = b"\xaa" + struct.pack("<H", len(body)) + body + b"\xfd" + struct.pack("<HHQ", 2, 0, 0)
+    return struct.pack(">BBHHBB", 4, 1, len(data) + 8, 0, 1, 0) + data
+
+
+def rdp(book, sock, v, tls_):
+    """Desktop remoto fino alla porta d'ingresso: chiede l'autenticazione di rete, dice come si chiama il server, e non fa entrare nessuno."""
+    d = sock.recv(2048)
+    if d[:1] != b"\x03" or len(d) < 11: return
+    if m := re.search(rb"mstshash=([^\r\n]{1,60})", d): book.step(v, "rdp", f"Si presenta come «{tidy(m[1].decode('latin-1'), 60)}»")
+    want = struct.unpack("<I", d[-4:])[0] if len(d) >= 19 and d[-8] == 1 else 0
+    reply = lambda kind, flags, x: sock.sendall(bytes.fromhex("030000130ed00000123400") + struct.pack("<BBHI", kind, flags, 8, x))
+    if not want & 2: return reply(3, 0, 5)  # senza autenticazione di rete non si passa, come sui server di oggi
+    reply(2, 0x1f, 2)
+    book.print(v, "tls", hello(sock))
+    s = tls_.wrap_socket(sock, server_side=True)
+    der = lambda tag, x: bytes((tag,)) + (bytes((len(x),)) if len(x) < 128 else b"\x82" + struct.pack(">H", len(x))) + x
+    for _ in range(3):
+        d = s.recv(8192)
+        if not d: return
+        if b"NTLMSSP\0\x01" in d: s.sendall(der(0x30, der(0xa0, der(2, b"\x06")) + der(0xa1, der(0x30, der(0x30, der(0xa0, der(4, challenge())))))))
+        elif (who := caller(d)) is not None:
+            v.logins += 1; book.step(v, "rdp", f"Prova ad accedere come «{who}»")
+            return
 
 
 def plain(book, sock, v, kind):
     """Servizi che si limitano a salutare e ad annotare le prime parole."""
-    if kind in GREET: sock.sendall(GREET[kind])
+    if kind in GREET: time.sleep(.03 + secrets.randbelow(60) / 1000); sock.sendall(GREET[kind])
     user = ""
     for i in range(12):
         d = sock.recv(2048)
@@ -890,11 +1195,17 @@ def plain(book, sock, v, kind):
         if kind == "ftp":
             c, _, a = text.strip().partition(" ")
             c = c.upper()
-            if c == "USER": user = a; sock.sendall(b"331 Password required\r\n"); continue
+            if c == "USER": user = a; sock.sendall(b"331 Anonymous access allowed, send identity (e-mail name) as password.\r\n" if a.lower() in ("anonymous", "ftp") else b"331 Password required\r\n"); continue
             if c == "PASS": login(book, v, "ftp", user, a); sock.sendall(b"530 User cannot log in.\r\n"); continue
             if c == "QUIT": sock.sendall(b"221 Goodbye\r\n"); break
-            sock.sendall(b"530 Please login with USER and PASS\r\n")
+            said = {"SYST": "215 Windows_NT", "FEAT": "211-Extended features supported:\r\n LANG EN*\r\n UTF8\r\n AUTH TLS;TLS-C;SSL;TLS-P;\r\n PBSZ\r\n PROT C;P;\r\n CCC\r\n HOST\r\n SIZE\r\n MDTM\r\n REST STREAM\r\n211 END", "NOOP": "200 noop command successful.", "AUTH": "534 Local policy on server does not allow TLS secure connections.", "HELP": "214-The following commands are recognized (* ==>'s unimplemented).\r\n ABOR ACCT ALLO APPE AUTH CWD DELE FEAT HELP LIST MDTM MKD MODE NLST NOOP OPTS PASS PASV PORT PWD QUIT REST RETR RMD SIZE STOR SYST TYPE USER\r\n214 HELP command successful.", "OPTS": "200 OPTS UTF8 command successful - UTF8 encoding now ON.", "": "500 command not understood."}
+            known = c in ("ABOR", "ACCT", "ALLO", "APPE", "CDUP", "CWD", "DELE", "EPRT", "EPSV", "LIST", "MDTM", "MKD", "MODE", "NLST", "PASV", "PORT", "PWD", "REST", "RETR", "RMD", "RNFR", "RNTO", "SIZE", "STAT", "STOR", "STRU", "TYPE", "XPWD")
+            sock.sendall((said.get(c) or ("530 Please login with USER and PASS." if known else f"500 '{tidy(c, 20)}': command not understood.")).encode("latin-1", "replace") + b"\r\n")
         elif kind == "mssql" and i == 0 and d[:1] == b"\x12": sock.sendall(TDS)
+        elif kind == "mssql" and d[:1] == b"\x10" and (who := entry(d)):
+            ours = login(book, v, "mssql", *who)
+            sock.sendall(refuse(18470 if ours else 18456, f"Login failed for user '{who[0]}'." + (" Reason: The account is disabled." if ours else "")))
+            break
         book.step(v, kind, "Invia " + (tidy(text, 120) if kind == "ftp" else f"{len(d)} byte"))
         book.match(v, ("text",), text)
         if kind != "ftp" and i: break
@@ -921,11 +1232,13 @@ class Server(socketserver.ThreadingTCPServer):
             sock.settimeout(120)
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             if self.kind == "https":
+                self.book.print(self.book.visit(ip, self.server_port), "tls", hello(sock))
                 sock = self.key.wrap_socket(sock, server_side=True)
             if self.kind in ("http", "https", "wsus", "winrm", "mcp", "ollama", "litellm"): return type("W", (Web,), {"book": self.book})(sock, addr, self)
             v = self.book.visit(ip, self.server_port)
             if self.kind != "ssh": self.book.step(v, self.kind, "Bussa")
             if self.kind == "ssh": ssh(self.book, sock, v, self.key)
+            elif self.kind == "rdp" and self.key: rdp(self.book, sock, v, self.key)
             else: plain(self.book, sock, v, self.kind)
         except (OSError, EOFError): pass
         except Exception as e:
@@ -944,7 +1257,19 @@ def host_key(home):
         old = os.umask(0o077)
         try: paramiko.RSAKey.generate(2048).write_private_key_file(p)
         finally: os.umask(old)
-    return paramiko.RSAKey(filename=p)
+    keys, q, e = [paramiko.RSAKey(filename=p)], home + "/ssh_ecdsa", home + "/ssh_ed25519"
+    old = os.umask(0o077)
+    try:  # OpenSSH per Windows ne ha sempre tre
+        if not os.path.exists(q): paramiko.ECDSAKey.generate().write_private_key_file(q)
+        keys.append(paramiko.ECDSAKey(filename=q))
+        if not os.path.exists(e):
+            from cryptography.hazmat.primitives import serialization as z
+            from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+            with open(e, "wb") as f: f.write(Ed25519PrivateKey.generate().private_bytes(z.Encoding.PEM, z.PrivateFormat.OpenSSH, z.NoEncryption()))
+        keys.append(paramiko.Ed25519Key(filename=e))
+    except Exception as x: print("chiavi ssh:", x, file=sys.stderr, flush=True)
+    finally: os.umask(old)
+    return keys
 
 
 def tls(home):
@@ -965,6 +1290,7 @@ def main():
     for kind, make in (("ssh", host_key), ("https", tls)):
         try: keys[kind] = make(HOME)
         except Exception as e: print(f"{kind}: {e}", file=sys.stderr, flush=True)
+    keys["rdp"] = keys.get("https")
     for port, kind in PORTS.items():
         if kind in ("ssh", "https") and kind not in keys: continue
         try: threading.Thread(target=Server(("0.0.0.0", port), kind, b, keys.get(kind)).serve_forever, daemon=True).start()

@@ -1,4 +1,18 @@
 {
+ "0.68": {
+  "en": [
+   "The trap is much harder to recognise: real Windows error pages, a PowerShell that remembers the files you write, remote desktop and SQL Server that answer like the real ones, SSH that no longer lets everyone in at the third attempt.",
+   "The passwords of the baits now work up to SQL Server.",
+   "Fingerprint of the program (JA4 and HASSH): it recognises the same tool even when it changes address.",
+   "To get all this, update the trap too from the Proxmox shell."
+  ],
+  "it": [
+   "La trappola è molto più difficile da riconoscere: le vere pagine d'errore di Windows, una PowerShell che ricorda i file scritti, desktop remoto e SQL Server che rispondono come quelli veri, SSH che non fa più entrare chiunque al terzo tentativo.",
+   "Le password delle esche ora funzionano fino a SQL Server.",
+   "Impronta del programma (JA4 e HASSH): riconosce lo stesso strumento anche quando cambia indirizzo.",
+   "Per avere tutto questo aggiorna anche la trappola, dalla shell di Proxmox."
+  ]
+ },
  "0.67": {
   "en": [
    "The update page is now all in one language: release notes and progress messages too.",
