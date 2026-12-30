@@ -72,7 +72,7 @@ A simple app to see and govern your network with [OPNsense](https://opnsense.org
 - **Smooth line** even during downloads, **slow line** instead of the pause, **emergency access** and **safe search**.
 - **Network scan:** open ports and services of all devices, with an alert when a new one appears.
 - **Security check** of a device with Nuclei: known flaws and factory passwords, optional.
-- **Optional plugin: event log**, with search: blocks, alarms and changes of the last few months.
+- **Optional plugin: event log**, light with VictoriaLogs or full with Splunk, with search: blocks, alarms and changes of the last few months.
 - **Optional plugin: apps used** by each device and person ([screen](docs/app.png)).
 - **Notifications** on your phone with ntfy, **Home Assistant and Alexa**, **Claude** through MCP, **SIEM** in ECS, CEF or syslog.
 
@@ -340,7 +340,8 @@ Without the menu, add for example ` -- install logs trap`, ` -- update trap` or 
 | Plugin | What it adds | Memory |
 | --- | --- | --- |
 | [`trap`](#plugin-trap) | A fake server that exposes attackers | 384 MB |
-| [`logs`](#plugin-event-log) | Event log with search | 512 MB |
+| [`logs`](#plugin-event-log) | Event log with search, light: VictoriaLogs | 512 MB |
+| [`splunk`](#plugin-event-log-in-splunk) | Event log with search, full: Splunk instead of VictoriaLogs | 6 GB |
 | [`ntopng`](#plugin-app-usage) | Apps used by each device | 2 GB |
 | [`gluetun`](#plugin-vpn) | VPN for the devices you choose | 512 MB |
 
@@ -364,6 +365,21 @@ Removing it first frees OPNsense, then deletes the container.
 It keeps firewall blocks, alarms and changes for months, and lets you search them from the app by word, name, address and period. It is the simplest choice if you do not already have a SIEM.
 
 It uses [VictoriaLogs](https://github.com/VictoriaMetrics/VictoriaLogs) (Apache 2.0), closed in a service container (1 core, 512 MB of memory, 8 GB of disk) without a site of its own: it answers only EzyOpn, with its own certificate and token. It keeps 90 days and 4 GB at most; from the app you choose from 30 days to a year, or delete everything. If the container stops, events wait in EzyOpn. Visited sites and site alerts do not enter it; the text of a change may however mention a site you blocked. If Claude is connected, it can search blocks and alarms, not changes. EzyOpn sends to one place only: the plugin or a SIEM of yours.
+
+If you want to write your own searches, alerts and dashboards, or to learn Splunk, choose [Splunk](#plugin-event-log-in-splunk) instead: only one of the two is used.
+
+### Plugin: event log in Splunk
+
+It keeps firewall blocks, alarms and changes for months in [Splunk Enterprise](https://www.splunk.com/en_us/products/splunk-enterprise.html). You search them from the app by word, name, address and period, and in Splunk you can add your own searches, alerts and dashboards. [Guide and exercises](docs/splunk.md).
+
+- **Needs:** a container with up to 6 GB of memory and 50 GB of disk, an Intel or AMD processor, a free account on splunk.com. The script asks for the download link that Splunk gives you, checks the fingerprint of the file and never asks for your Splunk account.
+- **License:** Splunk is not open source and its license is between you and Splunk. A full 60-day trial starts; after that you choose another one, otherwise searches stop. EzyOpn reminds you two weeks before.
+- **Keeps:** 90 days and 10 GB at most; from the app you choose from 30 days to a year, or delete everything. If Splunk stops, events wait in EzyOpn.
+- **Leaves out:** visited sites and site alerts. The text of a change may however mention a site you blocked.
+- **Who gets in:** EzyOpn reads with a user that sees only its own index, through a small agent with its own certificate and token. You open Splunk at `https://ADDRESS:8000`. Never open it to the Internet.
+- **Claude:** if connected to EzyOpn, it can search blocks and alarms, not changes.
+
+EzyOpn sends to one place only: VictoriaLogs, Splunk or a SIEM of yours. **If you already have the log with VictoriaLogs**, the script copies its events, up to the daily limit of the trial, and offers to delete the old container at the end. To go back, remove Splunk and install `logs`: the events collected in Splunk are lost.
 
 ### Plugin: app usage
 

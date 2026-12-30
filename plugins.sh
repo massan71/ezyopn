@@ -2,11 +2,11 @@
 # EzyOpn plugins and extras: one command, one menu. Run it in the shell of the Proxmox node.
 #   menu:             bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins.sh)"
 #   Italian:          add  -- it
-#   without the menu: add  -- install|update|remove PLUGIN...     (trap logs ntopng gluetun)
+#   without the menu: add  -- install|update|remove PLUGIN...     (trap logs splunk ntopng gluetun)
 # Each plugin keeps its own script in plugins/: this one shows what is installed and runs them, always from the latest release.
 set -euo pipefail
 
-REPO=massan71/ezyopn PLUGINS=(trap logs ntopng gluetun)
+REPO=massan71/ezyopn PLUGINS=(trap logs splunk ntopng gluetun)
 t() { if [ "${EZYOPN_LANG:-en}" = it ]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
 say() { t "$1" "$2"; echo; }
 die() { echo "$(t "Error" "Errore"): $(t "$1" "$2")" >&2; exit 1; }
@@ -28,7 +28,8 @@ if [ -z "${EZYOPN_LANG:-}" ]; then EZYOPN_LANG=$(ezy --lang 2>/dev/null </dev/nu
 about() {
   case "$1" in
     trap) t "Trap: a fake server that exposes attackers (384 MB)" "Trappola: un finto server che scopre chi attacca (384 MB)" ;;
-    logs) t "Event log with search (512 MB)" "Registro degli eventi, con ricerca (512 MB)" ;;
+    logs) t "Event log, light: VictoriaLogs (512 MB)" "Registro degli eventi, leggero: VictoriaLogs (512 MB)" ;;
+    splunk) t "Event log, full: Splunk instead of VictoriaLogs (6 GB)" "Registro degli eventi, completo: Splunk al posto di VictoriaLogs (6 GB)" ;;
     ntopng) t "App usage per device, with ntopng (2 GB)" "App usate da ogni dispositivo, con ntopng (2 GB)" ;;
     gluetun) t "VPN for the devices you choose, with gluetun (512 MB)" "VPN per i dispositivi che scegli, con gluetun (512 MB)" ;;
     # extras: nothing new on Proxmox, only a guided setup inside EzyOpn
@@ -80,12 +81,16 @@ run() { # run install|update|remove PLUGIN: a failure does not stop the others
   s=$(fetch "$2") || { say "The script was not downloaded: try again later." "Lo script non si scarica: riprova più tardi."; return; }
   bash -c "$s" "$2" ${args[@]+"${args[@]}"} || say "Not completed: the reason is in the lines above. The other plugins are not affected." "Non completato: il motivo è nelle righe qui sopra. Gli altri plugin non cambiano."
 }
+one() { # il registro e' uno solo
+  if [[ " $1 " == *" logs "* && " $1 " == *" splunk "* ]]; then say "Choose only one event log: VictoriaLogs or Splunk." "Scegli un solo registro degli eventi: VictoriaLogs o Splunk."; return 1; fi
+}
 pause() { read -rp "$(t "Press Enter to go back to the menu. " "Premi Invio per tornare al menu. ")" _; }
 
 if [ $# -gt 0 ]; then
   do=$1; shift
-  [[ "$do" =~ ^(install|update|remove)$ ]] && [ $# -gt 0 ] || die "write install, update or remove, then the plugins: ${PLUGINS[*]}" "scrivi install, update o remove, poi i plugin: ${PLUGINS[*]}"
+  [[ "$do" =~ ^(install|update|remove|copy)$ ]] && [ $# -gt 0 ] || die "write install, update or remove, then the plugins: ${PLUGINS[*]}" "scrivi install, update o remove, poi i plugin: ${PLUGINS[*]}"
   for p in "$@"; do [[ " ${PLUGINS[*]} " == *" $p "* ]] || die "unknown plugin: $p" "plugin sconosciuto: $p"; done
+  [ "$do" != install ] || one "$*" || exit 1
   for p in "$@"; do run "$do" "$p"; done
   exit
 fi
@@ -93,11 +98,12 @@ fi
 while :; do
   look; IN=() OUT=() state=
   for p in "${PLUGINS[@]}"; do
-    if has "$p"; then IN+=("$p" "$(about "$p")"); state+=$'\n'"  [x] $(about "$p")"; else OUT+=("$p" "$(about "$p")"); state+=$'\n'"  [ ] $(about "$p")"; fi
+    if has "$p"; then IN+=("$p" "$(about "$p")"); state+=$'\n'"  [x] $(about "$p")"; elif [ "$p" = logs ] && has splunk; then :; else OUT+=("$p" "$(about "$p")"); state+=$'\n'"  [ ] $(about "$p")"; fi
   done
   items=()
   if [ ${#OUT[@]} -gt 0 ]; then items+=(install "$(t "Install plugins" "Installa plugin")"); fi
   if [ ${#IN[@]} -gt 0 ]; then items+=(update "$(t "Update plugins" "Aggiorna plugin")" remove "$(t "Remove plugins" "Togli plugin")"); fi
+  if has logs && has splunk; then items+=(copy "$(t "Finish the move from the old log to Splunk" "Finisci il passaggio dal vecchio registro a Splunk")"); fi
   items+=(extras "$(t "Extras inside EzyOpn: AI, notifications, VirusTotal..." "Funzioni in più di EzyOpn: AI, notifiche, VirusTotal...")" language "$(t "Passa all'italiano" "Switch to English")")
   clear 2>/dev/null || true
   do=$(pick one "EzyOpn, container $EZY$state"$'\n\n'"$(t "What do you want to do?" "Cosa vuoi fare?")" "${items[@]}")
@@ -105,6 +111,7 @@ while :; do
     install) list=$(pick many "$(t "Which plugins do you want to install?" "Quali plugin vuoi installare?")" "${OUT[@]}") ;;
     update) list=$(pick many "$(t "Which plugins do you want to update?" "Quali plugin vuoi aggiornare?")" "${IN[@]}") ;;
     remove) list=$(pick many "$(t "Which plugins do you want to remove?" "Quali plugin vuoi togliere?")" "${IN[@]}") ;;
+    copy) list=splunk ;;
     extras)
       items=(); for x in "${EXTRAS[@]}"; do if on "$x"; then items+=("$x" "[x] $(about "$x")"); else items+=("$x" "[ ] $(about "$x")"); fi; done
       x=$(pick one "$(t "[x] is on. Choose one to set it up, change it or turn it off." "[x] è accesa. Scegline una per configurarla, cambiarla o spegnerla.")" "${items[@]}")
@@ -120,6 +127,7 @@ while :; do
     *) exit 0 ;;
   esac
   [ -n "$list" ] || continue
+  if [ "$do" = install ] && ! one "$(tr '\n' ' ' <<<"$list")"; then pause; continue; fi
   for p in $list; do run "$do" "$p"; done
   pause
 done

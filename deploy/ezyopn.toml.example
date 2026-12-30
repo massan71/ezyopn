@@ -21,7 +21,7 @@ include_pass = false           # true = allowed connections too (many events)
 enabled = false                # true to send the events
 host = "siem.example.lan"
 port = 6514
-protocol = "tls"               # tls, tcp, udp; "plugin" is set by plugins/logs.sh
+protocol = "tls"               # tls, tcp, udp; "plugin" is set by plugins/logs.sh or plugins/splunk.sh
 format = "ecs"                 # ecs (one JSON per line), cef, syslog
 framing = "newline"            # newline or octet (RFC 5425)
 ca_file = ""                   # the SIEM's CA, if private

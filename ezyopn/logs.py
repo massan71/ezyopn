@@ -1,4 +1,4 @@
-"""Registro degli eventi: gli eventi del SIEM conservati in casa, nel plugin con VictoriaLogs, e la ricerca per l'app e per Claude."""
+"""Registro degli eventi: gli eventi del SIEM conservati in casa, nel plugin con VictoriaLogs o con Splunk, e la ricerca per l'app e per Claude."""
 import time
 from datetime import datetime, timedelta
 from .apps import Plugin, PluginError  # noqa: F401
@@ -18,6 +18,18 @@ class Logs(Plugin):
         except PluginError as e: raise RuleError(f"Il registro non risponde: {e}") from None
 
     def insert(self, events): return self.call("/insert", {"events": events}, wait=30)
+
+    def licence(self, now=None):
+        """(stato, spiegazione, rimedio) della licenza di Splunk, per la pagina Stato."""
+        s, now = self.status(), now or time.time()
+        fix = "Le possibilità sono nella guida di Splunk, su GitHub: docs/splunk.it.md"
+        if "licence" not in s: return None  # VictoriaLogs non ne ha bisogno
+        if s["licence"] == "Free": return "warn", "Licenza Free: chi è in casa apre Splunk senza password", fix
+        if not s.get("until"): return "ok", "", ""
+        left = int((s["until"] - now) // 86400)
+        if left < 0: return "bad", "La prova di Splunk è finita: le ricerche si fermano finché non cambi licenza", fix
+        return ("warn" if left < 14 else "ok"), f"La prova di Splunk finisce tra {left} giorni" if left != 1 else "La prova di Splunk finisce domani", fix
+
     def keep(self, days): return self.call("/days", {"days": days})
     def wipe(self): return self.call("/wipe")
 

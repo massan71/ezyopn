@@ -7,6 +7,7 @@ const groupState = g => g.paused ? (g.slowed ? "Linea lenta, " : "In pausa, ") +
 const back = (t, href) => el("a", { class: "back", href }, t);
 // Torna alla sezione di cui la pagina fa parte.
 const up = () => { const k = sectionOf((location.hash.slice(1) || "home").split("/")[0]); return k ? back(SECTIONS[k][0], "#" + k) : back("Home", "#home"); };
+const CMD = 'bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins.sh)" -- ';
 const saying = () => el("div", { class: "mute", role: "alert" });
 let form = null; // ciò che si sta modificando: resta anche quando la pagina si ridisegna
 
@@ -908,8 +909,9 @@ Object.assign(pages, {
   async logs(mac) {
     await getCaps();
     const top = [el("h1", {}, "Registro")];
-    if (!caps.logs) return [...top, el("div", { class: "card" }, el("b", {}, "Plugin facoltativo"), el("div", {}, "Conserva blocchi, allarmi e modifiche per mesi e permette di cercarli. Usa un container da 512 MB di memoria. Si installa dalla shell di Proxmox:"),
-      el("pre", {}, 'bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins.sh)" -- install logs'))];
+    if (!caps.logs) return [...top, el("div", { class: "card" }, el("b", {}, "Plugin facoltativo"), el("div", {}, "Conserva blocchi, allarmi e modifiche per mesi e permette di cercarli. Si installa dalla shell di Proxmox, in uno di questi due modi."),
+      el("b", {}, "Leggero, con VictoriaLogs"), el("div", {}, "Usa 512 MB di memoria e si apre solo da qui."), el("pre", {}, CMD + "install logs"),
+      el("b", {}, "Completo, con Splunk"), el("div", {}, "Usa 6 GB di memoria e serve un account su splunk.com. In più puoi scrivere ricerche, avvisi e cruscotti tuoi."), el("pre", {}, CMD + "install splunk"))];
     if (mac && mac !== seek.from) { seek = { text: "", kind: "", hours: 24, mac, from: mac }; }
     if (!mac) seek.mac = seek.from = "";
     const ask = more => api("/api/logs?" + new URLSearchParams({ text: seek.text, kind: seek.kind, mac: seek.mac, hours: seek.hours, ...more }));
@@ -919,6 +921,8 @@ Object.assign(pages, {
     const list = el("div", { class: "card list" }, ...d.rows.map(row)); let skip = d.rows.length;
     const next = act("Mostra i più vecchi", "", async () => { const m = await ask({ skip, end: d.end }); list.append(...m.rows.map(row)); skip += m.rows.length; next.hidden = !m.more; next.disabled = false; next.textContent = "Mostra i più vecchi"; }, say); next.hidden = !d.more;
     const box = el("input", { type: "search", "aria-label": "Cerca nel registro", placeholder: "Nome, indirizzo, porta o parola", value: seek.text, autocapitalize: "none", autocomplete: "off", spellcheck: "false" });
+    const big = "licence" in i; // Splunk ci mette minuti a riavviarsi, VictoriaLogs un attimo
+    const restarting = async () => { if (!big) return show(); say.className = "mute"; say.textContent = "Fatto. Splunk si riavvia: per un paio di minuti il registro non risponde, e gli eventi nuovi aspettano."; say.scrollIntoView({ block: "center" }); };
     const who = seek.mac && (d.rows.find(r => r.mac === seek.mac)?.name || "Dispositivo");
     return [seek.mac ? back(who, "#device/" + encodeURIComponent(seek.mac)) : null, ...top, seek.mac ? el("div", { class: "mute" }, "Solo " + who) : null,
       d.error ? el("div", { class: "warn" }, `Gli eventi nuovi non arrivano: ${d.error}. ${num(d.queued)} in coda.`) : null,
@@ -927,11 +931,11 @@ Object.assign(pages, {
         opts([[1, "1 ora"], [24, "24 ore"], [168, "7 giorni"], [720, "30 giorni"], [2160, "90 giorni"], ...(i.days > 90 ? [[8760, "1 anno"]] : [])], seek.hours, v => { seek.text = box.value.trim(); seek.hours = v; })),
       c?.total ? el("div", { class: "card" }, plot({ kind: "stack", xs: c.times, step: c.step, stamp: c.step >= 86400 ? day : hour, total: "Totale del periodo", series: [{ name: "Firewall", cls: "c1", values: c.blocks }, { name: "Allarmi", cls: "c2", values: c.alarms }, { name: "Modifiche", cls: "c3", values: c.changes }].filter(s => s.values.some(Boolean)), show: num, label: "Eventi nel tempo" })) : null,
       d.rows.length ? list : el("div", { class: "card" }, seek.text || seek.kind || seek.mac ? "Nessun evento con questa ricerca." : "Ancora nessun evento: il registro raccoglie da quando è installato."), next, say,
-      el("details", { class: "card" }, el("summary", {}, el("b", {}, "Conservazione e plugin")), el("div", {}, info("Spazio usato", "Al massimo 4 GB: oltre, si cancellano i giorni più vecchi", size(i.size)), info("Memoria usata", "", num(i.memory) + " MB"), info("VictoriaLogs", "", i.version || "n.d."),
+      el("details", { class: "card" }, el("summary", {}, el("b", {}, "Conservazione e plugin")), el("div", {}, info("Spazio usato", big ? "Al massimo 10 GB: oltre, si cancellano i giorni più vecchi" : "Al massimo 4 GB: oltre, si cancellano i giorni più vecchi", size(i.size)), info("Memoria usata", "", num(i.memory) + " MB"), info(big ? "Splunk" : "VictoriaLogs", "", i.version || "n.d."), i.licence ? info("Licenza", i.until ? "La prova finisce il " + new Date(i.until * 1000).toLocaleDateString(LOC, { day: "numeric", month: "long" }) : i.licence === "Free" ? "Splunk si apre senza password" : "", i.licence === "Trial" ? "Prova di 60 giorni" : i.licence) : null,
         el("b", {}, "Conserva per"),
-        el("div", { class: "opts" }, ...[[30, "30 giorni"], [90, "90 giorni"], [180, "6 mesi"], [365, "1 anno"]].map(([n, t]) => el("button", { type: "button", "aria-pressed": String(i.days === n), onclick: async () => { if (n < i.days && !confirm(`Conservare solo ${t}?\n\nGli eventi più vecchi si cancellano.`)) return; try { await api("/api/logs", { days: n }); await show(); } catch (x) { fail(x, say); } } }, t))),
-        act("Cancella tutto il registro", "stop", async () => { if (!confirm("Cancellare tutti gli eventi conservati?\n\nNon si può tornare indietro.")) return show(); await api("/api/logs", { wipe: true }); await show(); }, say),
-        el("div", { class: "mute" }, "Per aggiornarlo o toglierlo, nella shell di Proxmox, con update oppure remove:"), el("pre", {}, 'bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins.sh)" -- update logs'))),
+        el("div", { class: "opts" }, ...[[30, "30 giorni"], [90, "90 giorni"], [180, "6 mesi"], [365, "1 anno"]].map(([n, t]) => el("button", { type: "button", "aria-pressed": String(i.days === n), onclick: async () => { if (n < i.days && !confirm(`Conservare solo ${t}?\n\nGli eventi più vecchi si cancellano.`)) return; try { await api("/api/logs", { days: n }); await restarting(); } catch (x) { fail(x, say); } } }, t))),
+        act("Cancella tutto il registro", "stop", async () => { if (!confirm("Cancellare tutti gli eventi conservati?\n\nNon si può tornare indietro.")) return show(); await api("/api/logs", { wipe: true }); await restarting(); }, say),
+        el("div", { class: "mute" }, "Per aggiornarlo o toglierlo, nella shell di Proxmox, con update oppure remove:"), el("pre", {}, CMD + (big ? "update splunk" : "update logs")))),
       el("div", { class: "mute" }, "I siti visitati e gli avvisi sui siti non entrano nel registro.")];
   },
   async line() {

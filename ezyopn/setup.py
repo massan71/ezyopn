@@ -756,16 +756,18 @@ def enable_logs(config):
 Il registro degli eventi è facoltativo. Si installa dalla shell del nodo Proxmox, e si collega da solo:
 
   bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins.sh)" -- install logs
+
+Con Splunk al posto di VictoriaLogs: scrivi splunk invece di logs.
 """)
     if c["siem"].get("enabled") and c["siem"].get("protocol") != "plugin": raise SystemExit("EzyOpn invia già gli eventi a un SIEM: togli prima quello dalla configurazione.")
     try:
         x = json.load(sys.stdin)
         set_secrets("", {"K": x["token"]})
         p = Logs(x, x["token"])
-        for i in range(10):  # VictoriaLogs e' appena partito
+        for i in range(10):  # e' appena partito
             if p.status().get("on"): break
-            time.sleep(2)
-        else: raise PluginError("VictoriaLogs non è partito")
+            time.sleep(3)
+        else: raise PluginError("il registro non è partito")
     except (PluginError, ValueError, KeyError) as e: raise SystemExit(f"Il plugin non è utilizzabile: {e}")
     _store(config, set_values(text, {"siem": {"enabled": True, "protocol": "plugin"}}), "logs", {"enabled": True, "url": x["url"], "fingerprint": x["fingerprint"], "mac": x.get("mac", "")}, {"EZYOPN_LOGS_TOKEN": x["token"]})
     print("Plugin collegato a EzyOpn.")

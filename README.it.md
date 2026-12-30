@@ -72,7 +72,7 @@ Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsen
 - **Linea fluida** anche durante i download, **linea lenta** al posto della pausa, **accesso d'emergenza** e **ricerca sicura**.
 - **Scansione della rete:** porte aperte e servizi di tutti i dispositivi, con un avviso quando ne compare una nuova.
 - **Controllo di sicurezza** di un dispositivo con Nuclei: falle note e password di fabbrica, facoltativo.
-- **Plugin facoltativo: registro degli eventi**, con ricerca: blocchi, allarmi e modifiche degli ultimi mesi.
+- **Plugin facoltativo: registro degli eventi**, leggero con VictoriaLogs o completo con Splunk, con ricerca: blocchi, allarmi e modifiche degli ultimi mesi.
 - **Plugin facoltativo: app usate** da ogni dispositivo e persona ([schermata](docs/app.png)).
 - **Notifiche** sul telefono con ntfy, **Home Assistant e Alexa**, **Claude** tramite MCP, **SIEM** in ECS, CEF o syslog.
 
@@ -365,6 +365,25 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plu
 ```
 
 Usa [VictoriaLogs](https://github.com/VictoriaMetrics/VictoriaLogs) (Apache 2.0), chiuso in un container di servizio (1 core, 512 MB di memoria, 8 GB di disco) senza un suo sito: risponde solo a EzyOpn, con certificato e token propri. Conserva 90 giorni e al massimo 4 GB; dall'app scegli da 30 giorni a un anno, oppure cancelli tutto. Se il container si ferma, gli eventi aspettano in EzyOpn. I siti visitati e gli avvisi sui siti non ci entrano; il testo di una modifica può però citare un sito che hai bloccato tu. Se Claude è collegato, può cercare tra blocchi e allarmi, non tra le modifiche. EzyOpn invia a un posto solo: il plugin oppure un SIEM tuo. Per aggiornarlo o toglierlo aggiungi in fondo al comando ` -- update` oppure ` -- remove`.
+
+Se vuoi scrivere ricerche, avvisi e cruscotti tuoi, o imparare Splunk, scegli invece [Splunk](#plugin-registro-degli-eventi-in-splunk): se ne usa uno solo.
+
+### Plugin: registro degli eventi in Splunk
+
+Conserva per mesi blocchi del firewall, allarmi e modifiche in [Splunk Enterprise](https://www.splunk.com/en_us/products/splunk-enterprise.html). Li cerchi dall'app per parola, nome, indirizzo e periodo, e in Splunk puoi aggiungere ricerche, avvisi e cruscotti tuoi. [Guida ed esercizi](docs/splunk.it.md).
+
+```bash
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins/splunk.sh)"
+```
+
+- **Serve:** un container con fino a 6 GB di memoria e 50 GB di disco, un processore Intel o AMD, un account gratuito su splunk.com. Lo script chiede il collegamento che ti dà Splunk, verifica l'impronta del file e non chiede mai il tuo account Splunk.
+- **Licenza:** Splunk non è open source, e la licenza è tra te e Splunk. Parte una prova completa di 60 giorni; poi ne scegli un'altra, altrimenti le ricerche si fermano. EzyOpn te lo ricorda due settimane prima.
+- **Conserva:** 90 giorni e al massimo 10 GB; dall'app scegli da 30 giorni a un anno, o cancelli tutto. Se Splunk si ferma, gli eventi aspettano in EzyOpn.
+- **Lascia fuori:** i siti visitati e gli avvisi sui siti. Il testo di una modifica può però citare un sito che hai bloccato.
+- **Chi entra:** EzyOpn legge con un'utenza che vede solo il suo indice, tramite un piccolo agente con certificato e token propri. Splunk lo apri a `https://INDIRIZZO:8000`. Non aprirlo mai verso Internet.
+- **Claude:** se è collegato a EzyOpn, può cercare blocchi e allarmi, non le modifiche.
+
+EzyOpn invia a un posto solo: VictoriaLogs, Splunk o un tuo SIEM. **Se hai già il registro con VictoriaLogs**, lo script copia i suoi eventi, fino al limite giornaliero della prova, e alla fine propone di eliminare il vecchio container. Per tornare indietro togli Splunk e installa `logs`: gli eventi raccolti in Splunk si perdono.
 
 ### Plugin: app usate
 

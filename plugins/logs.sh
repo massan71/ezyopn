@@ -56,12 +56,13 @@ if [ "${1:-}" = remove ] || [ "${1:-}" = update ]; then
   if [ "$1" = update ]; then pieces; say "Done: plugin updated, the log is kept." "Fatto: plugin aggiornato, il registro resta."; exit; fi
   say "Removing the log: container and collected events. EzyOpn and OPNsense stay as they are." "Tolgo il registro: container ed eventi raccolti. EzyOpn e OPNsense restano come sono."
   yes "Go ahead?" "Procedo?" || exit 0
-  [ -z "$EZY" ] || ezy --disable-logs || true
+  [ -z "$EZY" ] || [ -e /etc/ezyopn-splunk.conf ] || ezy --disable-logs || true # se ora il registro e' in Splunk, quello resta collegato
   pct stop "$CT" 2>/dev/null || true; pct destroy "$CT"; rm -f "$CONF"
   say "Done." "Fatto."; exit
 fi
 
 [ ! -e "$CONF" ] || die "the plugin is already installed. Add at the end of the command: -- update to update it, -- remove to remove it" "il plugin è già installato. In fondo al comando aggiungi: -- update per aggiornarlo, -- remove per toglierlo"
+[ ! -e /etc/ezyopn-splunk.conf ] || die "the log is already in Splunk, and EzyOpn uses only one. To go back to VictoriaLogs remove Splunk first" "il registro è già in Splunk, ed EzyOpn ne usa uno solo. Per tornare a VictoriaLogs togli prima Splunk"
 [ -n "$EZY" ] || die "no running container with EzyOpn found" "non trovo un container acceso con EzyOpn"
 [[ "$(ezy --help)" == *enable-logs* ]] || die "update EzyOpn first, from the app" "aggiorna prima EzyOpn, dall'app"
 ARCH=$(dpkg --print-architecture); [[ "$ARCH" =~ ^(amd64|arm64)$ ]] || die "unsupported processor: $ARCH" "processore non supportato: $ARCH"

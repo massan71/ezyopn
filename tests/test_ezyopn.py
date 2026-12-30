@@ -1257,7 +1257,7 @@ class EndToEnd(unittest.TestCase):
             if real: self.assertEqual([len(s.logs_view({"text": x})["rows"]) for x in ("203.0.113.5", "203.0.113", "MALEVOLO", "malevolo 93.184.216.70", "niente")], [1, 2, 1, 1, 0]); self.assertEqual(len(s.logs_view({"mac": self.CAM})["rows"]), 0); self.assertEqual(len(s.logs_view({"mac": self.TV, "kind": "blocks", "skip": "1"})["rows"]), 1)
             # Claude cerca, ma non vede le modifiche
             m = mcp.Server(s); self.assertIn("leggi_registro", m.tools); text, bad = m._run("leggi_registro", {}); self.assertFalse(bad, text); self.assertIn("malevolo", text); self.assertNotIn("nascosto.example", text); self.assertTrue(m._run("leggi_registro", {"dispositivo": 999})[1])
-            self.assertEqual(L.status()["days"], 90); s.logs_save({"days": 30}); self.assertEqual(L.status()["days"], 30); self.assertRaises(rules.RuleError, s.logs_save, {"days": 7}); s.logs_save({"wipe": True}); self.assertEqual(os.listdir(G.DATA), []); self.assertIn("systemctl restart victoria-logs", cmds)
+            self.assertEqual(L.status()["days"], 90); self.assertIsNone(L.licence()); s.logs_save({"days": 30}); self.assertEqual(L.status()["days"], 30); self.assertRaises(rules.RuleError, s.logs_save, {"days": 7}); s.logs_save({"wipe": True}); self.assertEqual(os.listdir(G.DATA), []); self.assertIn("systemctl restart victoria-logs", cmds)
             # plugin fermo: gli eventi aspettano, e l'app lo dice
             srv.shutdown(); srv.server_close(); s.store.push([F("203.0.113.7")]); self.assertTrue(wait(lambda: s.sender.error, 25)); self.assertGreaterEqual(s.store.queued(), 1); self.assertRaisesRegex(rules.RuleError, "non risponde", s.logs_view, {}); self.assertEqual(next(x for x in s.health.view()["parts"] if x["key"] == "siem")["state"], "bad")
         finally:
@@ -1266,6 +1266,90 @@ class EndToEnd(unittest.TestCase):
         from zoneinfo import ZoneInfo
         rome = ZoneInfo("Europe/Rome"); end = datetime(2026, 10, 27, 12, tzinfo=rome).timestamp(); c = logs.chart({"ezyopn.alarm": [["2026-10-24T22:30:00Z", 3], ["2026-10-25T23:30:00.123456789Z", 4]]}, 168, end, rome); at = lambda t: datetime.fromtimestamp(t, rome).strftime("%d/%H")
         self.assertEqual([at(t) for t in c["times"]], [f"{x}/00" for x in range(20, 28)]); self.assertEqual({at(t): n for t, n in zip(c["times"], c["alarms"]) if n}, {"25/00": 3, "26/00": 4}); c = logs.chart({}, 8760, end, rome); self.assertTrue(52 <= len(c["times"]) <= 54); self.assertEqual({datetime.fromtimestamp(t, rome).weekday() for t in c["times"]}, {0})
+
+    def test_splunk(self):
+        # l'agente vero davanti a uno Splunk simulato, che esegue davvero le espressioni scritte dall'agente
+        from http.server import ThreadingHTTPServer
+        from urllib.parse import parse_qs
+        import base64, importlib.util, re, xml.dom.minidom
+        spec = importlib.util.spec_from_file_location("splunk_agent", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "plugins", "splunk-agent.py")); G = importlib.util.module_from_spec(spec); spec.loader.exec_module(G)
+        kept, asked, cmds, users, d, free = [], [], [], {}, self.d + "/logs", [False]; G.HERE, G.SPLUNK = d, d + "/opt"; os.makedirs(d); os.makedirs(G.SPLUNK + "/etc")
+        with open(G.SPLUNK + "/etc/splunk.version", "w") as f: f.write("VERSION=10.9.0\nBUILD=x\n")
+        G.save(d + "/installed", str(int(time.time())))
+        class V(BaseHTTPRequestHandler):
+            def reply(s, code, x): b = json.dumps(x).encode(); s.send_response(code); s.send_header("Content-Length", str(len(b))); s.end_headers(); s.wfile.write(b)
+            def allowed(s):
+                h = s.headers.get("Authorization") or ""
+                if free[0]: return not h
+                u, _, p = base64.b64decode(h.partition(" ")[2] or b"").decode().partition(":"); return {"admin": "scelta:da me", **users}.get(u) == p and bool(p)
+            def do_GET(s):
+                if s.path.startswith("/services/collector/health"): return s.reply(200, {"text": "HEC is healthy", "code": 17})
+                if not s.allowed(): return s.reply(401, {"messages": [{"type": "WARN", "text": "call not properly authenticated"}]})
+                s.reply(200, {"entry": [{"content": {"version": "10.9.0", "isFree": free[0], "isTrial": not free[0], "activeLicenseGroup": "Free" if free[0] else "Trial"}}]})
+            def do_POST(s):
+                b = s.rfile.read(int(s.headers["Content-Length"])).decode()
+                if s.path == "/services/collector/event":
+                    if s.headers["Authorization"] != "Splunk " + G.read("hec"): return s.reply(403, {"text": "Invalid token", "code": 4})
+                    kept.extend(json.loads(l) for l in b.splitlines()); return s.reply(200, {"text": "Success", "code": 0})
+                if not s.allowed(): return s.reply(401, {"messages": [{"type": "WARN", "text": "call not properly authenticated"}]})
+                q = {k: v[0] for k, v in parse_qs(b).items()}
+                if "/users" in s.path:
+                    if s.path.startswith("/services/authentication/users?") and q["name"] in users: return s.reply(400, {"messages": [{"type": "ERROR", "text": "exists"}]})
+                    users["ezyopn"] = q["password"]; return s.reply(201, {})
+                spl = q["search"]; asked.append(spl); kind = re.search(r"kind(?:::|=)(\w+)", spl); mac = re.search(r"mac(?:::|=)([\w-]+)", spl); found = []
+                for e in reversed(kept):
+                    raw = json.dumps(e["event"], ensure_ascii=False); x = {f: G.flat(e["event"]).get(f, "") for f in G.FIELDS}; t = " ".join(map(str, x.values())); tokens = {w.lower() for w in re.findall(r"\w+", raw)}
+                    if kind and e["fields"]["kind"] != kind[1] or mac and mac[1] not in e["fields"].get("mac", []): continue
+                    if not all(re.search(r, t) for r in re.findall(r'regex t="([^"]*)"', spl)): continue
+                    if not all(any(k.startswith(w[:-1].lower()) if w.endswith("*") else k == w.lower() for k in tokens) for w in re.findall(r'"([^"]*)"', spl.split("|")[0])): continue
+                    if float(q["earliest_time"]) <= e["time"] < float(q["latest_time"]): found.append((e, raw))
+                if "count as c" in spl:
+                    n = {}
+                    for e, _ in found: k = (int(e["time"]) // 3600 * 3600, e["fields"]["kind"]); n[k] = n.get(k, 0) + 1
+                    return s.reply(200, {"messages": [], "results": [{"s": str(a), "kind": b, "c": str(c)} for (a, b), c in n.items()]})
+                m = re.search(r"head (\d+) .* n>(\d+)", spl); s.reply(200, {"messages": [{"type": "INFO", "text": "ok"}], "results": [{"_raw": raw} for _, raw in found[int(m[2]):int(m[1])]]})
+            def log_message(s, *a): pass
+        ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH); ctx.load_cert_chain(self.cert, self.pk); sp = ThreadingHTTPServer(("127.0.0.1", 0), V); sp.socket = ctx.wrap_socket(sp.socket, server_side=True); sp.handle_error = lambda *a: None; threading.Thread(target=sp.serve_forever, daemon=True).start(); G.HEC = G.API = ("127.0.0.1", sp.server_port)
+        G.sh = lambda *a, wait=0: cmds.append(" ".join(a)) or subprocess.CompletedProcess(a, 0, "23416832", "")
+        for a, b in ((self.cert, "cert.pem"), (self.pk, "key.pem")): shutil.copy(a, d + "/" + b)
+        with open(d + "/token", "w") as f: f.write("n" * 32)
+        # cio' che EzyOpn mette in Splunk: indice con la durata scelta, utenza che legge soltanto, cruscotto ben formato
+        G.app(); conf = lambda n: open(f"{G.SPLUNK}/etc/apps/ezyopn/{n}").read(); hec = G.read("hec"); self.assertIn("token = " + hec, conf("default/inputs.conf")); self.assertIn(f"frozenTimePeriodInSecs = {90 * 86400}", conf("default/indexes.conf")); xml.dom.minidom.parseString(conf("default/data/ui/views/ezyopn.xml")); xml.dom.minidom.parseString(conf("default/data/ui/nav/default.xml"))
+        self.assertRaisesRegex(ValueError, "401", G.account, "sbagliata"); G.account("scelta:da me"); one = G.read("reader"); G.account("scelta:da me"); self.assertNotEqual(one, G.read("reader")); self.assertEqual(users["ezyopn"], G.read("reader"))
+        srv = G.server(("127.0.0.1", 0), d); threading.Thread(target=srv.serve_forever, daemon=True).start(); cfg = {"url": f"https://127.0.0.1:{srv.server_port}", "fingerprint": self.fp}
+        L = logs.Logs(cfg, "n" * 32); self.assertRaises(apps.PluginError, logs.Logs(cfg, "x" * 32).status)
+        # cio' che si scrive nella ricerca non diventa mai un comando
+        for w in ('a" | delete', "x\\", "[search *]", "`macro`", "$t$", "|rest", 'perché"', "*", "(a|b)"):
+            at, words, text = G.query({"text": w}); self.assertRegex(" ".join(words), r'^("[A-Za-z0-9]+\*?" ?)*$')
+            for r in re.findall(r'regex t="([^"]*)"', text): re.compile(r); self.assertNotRegex(r.replace("(?<![A-Za-z0-9_])", "").replace("(?![0-9A-Za-z])", "").replace("(?i)", ""), r'["|`$\\()*]')
+            self.assertEqual(text.count(" | "), text.count(" | regex"))
+        for bad in ({"mac": '" OR *'}, {"kind": "x"}): self.assertRaises(ValueError, G.query, bad)
+        for bad in ({"start": 0, "end": 10**9}, {"start": 5, "end": 6, "step": 1}): self.assertRaises(ValueError, G.search, bad)
+        with unittest.mock.patch.dict(os.environ, {"EZYOPN_LOGS_TOKEN": "n" * 32}): s, th = self.controlled(siem={"enabled": True, "protocol": "plugin"}, logs={"enabled": True, **cfg})
+        try:
+            self.assertTrue(s.caps(None)["logs"]); tv = s.by_ip["192.168.1.42"]; F = lambda dst: events.firewall({"src": "192.168.1.42", "dst": dst, "action": "block", "proto": "tcp", "dport": 443, "direction": "in", "interface": "igb1", "tracker": "t", "rule": "1", "ipver": 4}, {"192.168.1.42": {**tv, "name": tv.get("name") or "TV"}}, "Casa")
+            s.store.push([F("203.0.113.5"), F("203.0.113.50")]); s.protect.record("malware", self.TV, "93.184.216.70", "Contatta un indirizzo segnalato come malevolo", port=4444); s.alarm("site", self.TV, "Adulti: ha chiesto segreto.example"); s.audit("Consentito il sito nascosto.example", "app")
+            self.assertTrue(wait(lambda: s.sender.sent >= 4 and not s.store.queued(), 25))
+            v = s.logs_view({}); texts = [r["text"] for r in v["rows"]]; self.assertTrue(any("malevolo" in t for t in texts)); self.assertNotIn("segreto", json.dumps(v)); r = next(r for r in v["rows"] if "203.0.113.50" in r["text"]); self.assertEqual((r["kind"], r["mac"]), ("blocks", self.TV)); self.assertIn(": bloccato tcp verso", r["text"]); self.assertLess(abs(r["ts"] - time.time()), 60)
+            self.assertEqual((v["chart"]["step"], len(v["chart"]["times"]) in (24, 25), sum(v["chart"]["alarms"]), sum(v["chart"]["blocks"])), (3600, True, 1, 2)); self.assertTrue(asked[-1].startswith("| tstats")); self.assertEqual({r["kind"] for r in s.logs_view({"kind": "alarms", "hours": "168"})["rows"]}, {"alarms"})
+            self.assertEqual([len(s.logs_view({"text": x})["rows"]) for x in ("203.0.113.5", "203.0.113", "MALEVOLO", "malevolo 93.184.216.70", "niente", "alevolo", "dataset")], [1, 2, 1, 1, 0, 0, 0]); self.assertEqual(sum(s.logs_view({"text": "203.0.113"})["chart"]["blocks"]), 2)
+            self.assertEqual(len(s.logs_view({"mac": self.CAM})["rows"]), 0); self.assertEqual(len(s.logs_view({"mac": self.TV, "kind": "blocks", "skip": "1"})["rows"]), 1)
+            # Claude cerca, ma non vede le modifiche
+            m = mcp.Server(s); self.assertIn("leggi_registro", m.tools); text, bad = m._run("leggi_registro", {}); self.assertFalse(bad, text); self.assertIn("malevolo", text); self.assertNotIn("nascosto.example", text); self.assertTrue(m._run("leggi_registro", {"dispositivo": 999})[1])
+            # la licenza: prova, prova che finisce, Free senza utenze
+            i = L.status(); self.assertEqual((i["version"], i["licence"], i["days"], i["on"]), ("10.9.0", "Trial", 90, True)); self.assertEqual([L.licence(time.time() + n * 86400)[0] for n in (0, 50, 61)], ["ok", "warn", "bad"])
+            free[0] = True; self.assertEqual(L.licence()[0], "warn"); self.assertTrue(s.logs_view({})["rows"]); s.health.look(); self.assertEqual(next(x for x in s.health.view()["parts"] if x["key"] == "licence")["state"], "warn"); free[0] = False
+            # durata e cancellazione riavviano Splunk, una volta sola
+            s.logs_save({"days": 30}); self.assertTrue(wait(lambda: not G.work.locked())); self.assertEqual(L.status()["days"], 30); self.assertIn(f"frozenTimePeriodInSecs = {30 * 86400}", conf("default/indexes.conf")); self.assertEqual(G.read("hec"), hec); self.assertRaises(rules.RuleError, s.logs_save, {"days": 7})
+            s.logs_save({"wipe": True}); self.assertTrue(wait(lambda: not G.work.locked())); self.assertTrue(any("clean eventdata -index ezyopn -f" in c for c in cmds)); self.assertEqual(cmds[-1], "systemctl restart splunk")
+            with G.work: self.assertRaisesRegex(rules.RuleError, "riavviando", s.logs_save, {"wipe": True})
+            # gli eventi del vecchio registro tornano com'erano
+            old = F("203.0.113.9"); row = lambda e: json.dumps({"_time": e["@timestamp"][:-1] + "123Z", "_msg": e["message"], "_stream": "{}", **{k: v if isinstance(v, str) else json.dumps(v) for k, v in G.flat(e).items() if k not in ("@timestamp", "message")}}); n = len(kept)
+            self.assertGreater(G.copy([row(old), "\n", row(old)]), 500); self.assertEqual(len(kept), n + 2); self.assertEqual({k: v for k, v in kept[-1]["event"].items() if k != "@timestamp"}, {k: v for k, v in old.items() if k != "@timestamp"}); self.assertEqual(kept[-1]["fields"]["kind"], "blocks"); self.assertEqual(G.copy([]), 0)
+            # plugin fermo: gli eventi aspettano, e l'app lo dice
+            srv.shutdown(); srv.server_close(); s.store.push([F("203.0.113.7")]); self.assertTrue(wait(lambda: s.sender.error, 25)); self.assertGreaterEqual(s.store.queued(), 1); self.assertRaisesRegex(rules.RuleError, "non risponde", s.logs_view, {}); self.assertEqual(next(x for x in s.health.view()["parts"] if x["key"] == "siem")["state"], "bad")
+        finally:
+            s.stop.set(); th.join(20); sp.shutdown(); sp.server_close()
 
     def test_where(self):
         s, th = self.controlled(); T, tv = s.traffic, "192.168.1.42"; ip = lambda i: f"151.101.{i // 250}.{i % 250 + 1}"

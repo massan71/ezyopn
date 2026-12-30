@@ -1,5 +1,6 @@
 """Stato di ogni parte di EzyOpn: accesa, spenta o ferma, con il motivo e il rimedio. Avvisa se qualcosa resta ferma."""
 import logging, os, shutil, subprocess, threading, time
+from .apps import PluginError
 from .inventory import plain
 from .tunnel import NAME
 
@@ -101,7 +102,9 @@ class Health(threading.Thread):
             if not on: add(k, name, "off", "", "", page)
             elif not x: add(k, name, "wait", "Lo controllo tra poco", "", page)
             else: add(k, name, *x, page)
-        if s.logs: part("siem", "Registro degli eventi", True, s.sender and s.sender.error, "logs", fix="Sul nodo Proxmox controlla che il container ezyopn-logs sia acceso. Intanto gli eventi restano in coda")
+        if s.logs:
+            part("siem", "Registro degli eventi", True, s.sender and s.sender.error, "logs", fix="Sul nodo Proxmox controlla che il container del registro (ezyopn-logs o ezyopn-splunk) sia acceso. Intanto gli eventi restano in coda")
+            if "licence" in self.slow: add("licence", "Licenza di Splunk", *self.slow["licence"], "logs")
         elif s.siem_on: part("siem", "Invio al SIEM", True, s.sender.error, "", fix="Gli eventi restano in coda e partono appena torna")
         else: add("siem", "Registro degli eventi", "off", "Facoltativo, non installato", "", "logs")
         # se stesso
@@ -123,6 +126,11 @@ class Health(threading.Thread):
         if s.ettore and s.ettore.auto:
             try: self.slow["ai"] = ("ok", "", "") if s.ettore.model in s.ettore.models() else ("bad", f"Ollama non ha più il modello «{s.ettore.model}»", "Scaricalo di nuovo, o ripeti ezyopn --enable-ai")
             except Exception as e: self.slow["ai"] = ("bad", str(e), "Controlla che il computer con Ollama sia acceso")
+        if s.logs:
+            self.slow.pop("licence", None)
+            try:
+                if x := s.logs.licence(): self.slow["licence"] = x
+            except PluginError: pass  # che non risponda lo dice gia' la riga del registro
         if s.claude_ai:
             v = s.claude_ai.view()
             self.slow["claude"] = ("bad", v["error"], "") if v["error"] else ("warn", "Il tetto di spesa del mese è quasi finito", "") if v["spent"]["usd"] > v["limit"] * .9 else ("ok", "", "")

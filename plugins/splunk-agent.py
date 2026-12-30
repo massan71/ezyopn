@@ -1,0 +1,365 @@
+#!/usr/bin/python3
+"""Plugin di EzyOpn: sta accanto a Splunk, gli passa gli eventi e cerca per conto dell'app, con poche richieste fisse.
+
+Le ricerche le scrive questo programma: da fuori arrivano solo parole, date e un tipo di evento.
+  agent.py                 risponde a EzyOpn
+  agent.py --app           scrive in Splunk indice, ricezione e cruscotto
+  agent.py --account       crea l'utenza che legge soltanto; la password di admin arriva da stdin
+  agent.py --import        copia in Splunk gli eventi di VictoriaLogs, da stdin; stampa i byte inviati
+"""
+import base64, hmac, http.client, json, os, re, secrets, shutil, ssl, subprocess, sys, threading, time, uuid
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlencode
+
+PROTO, PORT, HERE = 1, 3002, "/etc/ezyopn-plugin"
+HEC, API = ("127.0.0.1", 8088), ("127.0.0.1", 8089)
+SPLUNK, UNIT, INDEX, USER = "/opt/splunk", "splunk", "ezyopn", "ezyopn"
+SETS = {"opnsense.firewall": "blocks", "ezyopn.alarm": "alarms", "ezyopn.audit": "changes"}
+KINDS = {"blocks": "opnsense.firewall", "passes": "opnsense.firewall", "alarms": "ezyopn.alarm", "changes": "ezyopn.audit"}
+FIELDS = ("message", "source.ip", "destination.ip", "source.domain", "destination.domain")
+DAYS, MOST, TRIAL = (30, 90, 180, 365), 20_000_000, 60 * 86400
+work = threading.Lock()
+
+
+def sh(*a, wait=600): return subprocess.run(a, capture_output=True, text=True, timeout=wait, env={**os.environ, "LC_ALL": "C"})
+
+
+def read(name, default=""):
+    try:
+        with open(f"{HERE}/{name}") as f: return f.read().strip()
+    except OSError: return default
+
+
+def ask(where, method, path, body=None, auth=None, wait=55):
+    """Splunk e' in questo stesso container, e il suo certificato lo ha fatto lui: qui non c'e' una rete da cui difendersi."""
+    c = http.client.HTTPSConnection(*where, timeout=wait, context=ssl._create_unverified_context())
+    try:
+        c.request(method, path, body, {**({"Authorization": auth} if auth else {}), **({"Content-Type": "application/x-www-form-urlencoded"} if isinstance(body, str) else {})})
+        r = c.getresponse()
+        return r.status, r.read(MOST)
+    finally: c.close()
+
+
+def basic(user, password): return "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
+
+
+def why(data):
+    """Il motivo, dalla risposta di Splunk."""
+    try: x = json.loads(data)
+    except ValueError: return data[:150].decode("utf-8", "replace").strip()
+    m = x.get("messages") or []
+    return str(m[0].get("text") if m and isinstance(m[0], dict) else x.get("text", ""))[:150]
+
+
+def api(method, path, body=None):
+    s, data = ask(API, method, path, body, basic(USER, read("reader")))
+    if s == 401: s, data = ask(API, method, path, body)  # con la licenza Free Splunk non ha piu' utenze
+    if s not in (200, 201): raise ValueError(f"Splunk ha risposto {s}: {why(data)}")
+    return json.loads(data)
+
+
+# --- eventi in arrivo
+
+def epoch(t):
+    head, _, rest = str(t).rstrip("Z").partition(".")
+    return round(datetime.fromisoformat(head + "+00:00").timestamp() + float("0." + (rest[:6] or "0")), 3)
+
+
+def pack(e):
+    """Tipo e dispositivi vanno nell'indice: cosi' i conteggi su mesi di eventi restano immediati."""
+    x, macs = e.get("event") or {}, []
+    kind = SETS.get(x.get("dataset"), "other")
+    if kind == "blocks" and x.get("action") == "pass": kind = "passes"
+    for side in ("source", "destination"):
+        m = (e.get(side) or {}).get("mac")
+        if m and m not in macs: macs.append(m)
+    return json.dumps({"time": epoch(e["@timestamp"]), "host": "ezyopn", "source": "ezyopn", "sourcetype": "ezyopn:event", "index": INDEX, "event": e, "fields": {"kind": kind, **({"mac": macs} if macs else {})}}, ensure_ascii=False)
+
+
+def insert(events):
+    if not isinstance(events, list) or not all(isinstance(e, dict) for e in events): raise ValueError("eventi non validi")
+    if not events: return {"ok": True, "bytes": 0}
+    data = "\n".join(map(pack, events)).encode()
+    s, r = ask(HEC, "POST", "/services/collector/event", data, "Splunk " + read("hec"), 30)
+    if s != 200: raise ValueError(f"Splunk ha risposto {s}: {why(r)}")
+    return {"ok": True, "bytes": sum(len(json.dumps(e, ensure_ascii=False).encode()) for e in events)}
+
+
+def unfold(row):
+    """VictoriaLogs appiattisce i campi in testo: qui tornano annidati come in origine."""
+    e = {"@timestamp": row["_time"], "message": row.get("_msg", "")}
+    for k, v in row.items():
+        if k.startswith("_"): continue
+        *path, last = k.split(".")
+        d = e
+        for p in path: d = d.setdefault(p, {})
+        if last == "port" and str(v).isdigit(): v = int(v)
+        elif str(v).startswith("["):
+            try: v = json.loads(v)
+            except ValueError: pass
+        d[last] = v
+    return e
+
+
+def copy(lines):
+    batch, sent = [], 0
+    def go():
+        for i in range(30):  # subito dopo l'avvio, o sotto carico, Splunk chiede di aspettare
+            try: return insert(batch)["bytes"]
+            except (ValueError, OSError, http.client.HTTPException):
+                if i == 29: raise
+                time.sleep(2)
+    for l in lines:
+        if not l.strip(): continue
+        batch.append(unfold(json.loads(l)))
+        if len(batch) == 500: sent += go(); batch = []
+    return sent + (go() if batch else 0)
+
+
+# --- ricerche
+
+def pattern(w):
+    """Una parola come espressione regolare fatta solo di lettere, cifre e classi fisse: niente di cio' che arriva puo' diventare un comando di Splunk."""
+    word = lambda c: c.isascii() and (c.isalnum() or c == "_")
+    out = "".join(c if word(c) else f"[{c}]" if c in "-.:/@" else "." if c.isascii() else "[^ ]{1,4}" for c in w)
+    return "(?i)" + ("(?<![A-Za-z0-9_])" if word(w[0]) else "") + out + ("(?![0-9A-Za-z])" if w[-1].isdigit() else "")  # 192.168.1.5 non deve trovare anche 192.168.1.50
+
+
+def terms(w):
+    """Le stesse parole per l'indice, che scarta subito quasi tutto. Con accenti e simboli si rinuncia: decide solo l'espressione."""
+    if not re.fullmatch(r"[A-Za-z0-9.:/@-]+", w): return []
+    x = re.findall(r"[A-Za-z0-9]+", w)
+    return [f'"{t}"' if i < len(x) - 1 or w[-1].isdigit() or not w[-1].isalnum() else f'"{t}*"' for i, t in enumerate(x)]
+
+
+def query(b):
+    """(filtro sull'indice, filtro sui testi). Le parole si cercano tutte, maiuscole o no, nel testo, negli indirizzi e nei nomi."""
+    at, words, regex = [], [], []
+    if b.get("kind"):
+        if b["kind"] not in KINDS: raise ValueError("tipo di evento non valido")
+        at.append(f"kind::{b['kind']}")
+    if b.get("mac"):
+        m = str(b["mac"]).upper().replace(":", "-")
+        if not re.fullmatch(r"([0-9A-F]{2}-){5}[0-9A-F]{2}", m): raise ValueError("dispositivo non valido")
+        at.append(f"mac::{m}")
+    for w in str(b.get("text") or "")[:200].replace("*", " ").split()[:8]:
+        words += terms(w)
+        regex.append(pattern(w))
+    text = ""
+    if regex:
+        text = "| eval t=" + ".\" \".".join(f'coalesce(json_extract(_raw,"{f}"),"")' for f in FIELDS) + "".join(f' | regex t="{r}"' for r in regex)
+    return at, words, text
+
+
+def run(spl, start, end):
+    x = api("POST", "/services/search/jobs", urlencode({"search": spl, "exec_mode": "oneshot", "output_mode": "json", "count": 0, "earliest_time": start, "latest_time": end, "max_time": 45}))
+    for m in x.get("messages") or []:
+        if str(m.get("type", "")).upper() in ("ERROR", "FATAL"): raise ValueError("Splunk: " + str(m.get("text"))[:150])
+    return x.get("results") or []
+
+
+def flat(x, p=""): return {k: v for a, b in x.items() for k, v in (flat(b, p + a + ".") if isinstance(b, dict) else {p + a: b}).items()}
+
+
+def search(b):
+    (at, words, text), start, end = query(b), int(b["start"]), int(b["end"])
+    limit, skip = min(200, max(1, int(b.get("limit", 100)))), min(10_000, max(0, int(b.get("skip", 0))))
+    step = int(b.get("step", 3600))
+    if step not in (300, 3600) or not 0 < end - start <= 400 * 86400: raise ValueError("periodo non valido")
+    base = " ".join(["search", f"index={INDEX}", *at, *words, text]).strip()
+    keep, rows = ("message", "event.dataset", "event.action", "source.mac", "source.ip", "destination.mac", "destination.ip"), []
+    for r in run(f"{base} | head {skip + limit} | streamstats count as n | where n>{skip} | fields _raw | fields - _time", start, end):
+        try: e = flat(json.loads(r["_raw"]))
+        except (ValueError, KeyError): continue
+        rows.append({"_time": e["@timestamp"], "_msg": e.get("message", ""), **{k: e[k] for k in keep[1:] if e.get(k)}})
+    out = {"rows": sorted(rows, key=lambda r: epoch(r["_time"]), reverse=True)}
+    if b.get("count"):
+        if text: found = run(f"{base} | bin _time span={step}s | eval s=floor(_time) | stats count as c by s kind | fields s kind c", start, end)
+        else:  # solo dall'indice, senza leggere gli eventi
+            found = run(f"| tstats count as c where index={INDEX} {' '.join(x.replace('::', '=') for x in at)} by _time span={step}s kind | eval s=floor(_time) | fields s kind c | fields - _time", start, end)
+        hits = {}
+        for r in found:
+            if r.get("kind") in KINDS: hits.setdefault(KINDS[r["kind"]], []).append([time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(float(r["s"])))), int(r["c"])])
+        out["hits"] = hits
+    return out
+
+
+# --- stato e conservazione
+
+def days():
+    try: return int(read("days", "90"))
+    except ValueError: return 90
+
+
+def running():
+    try: return ask(HEC, "GET", "/services/collector/health", wait=8)[0] == 200
+    except (OSError, http.client.HTTPException): return False
+
+
+def licence():
+    """(tipo, fine della prova). Finita la prova Splunk smette di cercare finche' non si cambia licenza."""
+    try: x = api("GET", "/services/server/info?output_mode=json")["entry"][0]["content"]
+    except (OSError, ValueError, KeyError, IndexError, http.client.HTTPException): return "", None
+    kind = "Free" if x.get("isFree") in (True, 1, "1") else "Trial" if x.get("isTrial") in (True, 1, "1") else str(x.get("activeLicenseGroup") or "")[:20]
+    return kind, int(read("installed", "0") or 0) + TRIAL if kind == "Trial" and read("installed") else None
+
+
+def size():
+    n = 0
+    for d, _, files in os.walk(f"{SPLUNK}/var/lib/splunk/{INDEX}"):
+        for f in files:
+            try: n += os.lstat(os.path.join(d, f)).st_size
+            except OSError: pass
+    return n
+
+
+def status():
+    mem = sh("systemctl", "show", "-p", "MemoryCurrent", "--value", UNIT).stdout.strip()
+    try:
+        with open(SPLUNK + "/etc/splunk.version") as f: version = re.search(r"^VERSION=([\w.]+)", f.read(), re.M)[1][:20]
+    except (OSError, TypeError): version = ""
+    on = running()
+    kind, until = licence() if on else ("", None)
+    d = shutil.disk_usage("/")
+    return {"proto": PROTO, "on": on, "busy": work.locked(), "version": version, "days": days(), "size": size(), "memory": int(mem) // 1_000_000 if mem.isdigit() else 0, "disk": round(100 * d.used / d.total), "licence": kind, "until": until}
+
+
+def restart(wipe=False):
+    """Splunk ci mette minuti a ripartire: si risponde subito, e il lavoro continua dietro."""
+    if not work.acquire(blocking=False): raise ValueError("Splunk si sta già riavviando: riprova tra un paio di minuti")
+    def go():
+        try:
+            if wipe:
+                sh("systemctl", "stop", UNIT)
+                r = sh("runuser", "-u", "splunk", "--", SPLUNK + "/bin/splunk", "clean", "eventdata", "-index", INDEX, "-f")
+                if r.returncode: print("cancellazione non riuscita:", (r.stderr or r.stdout).strip()[-200:], flush=True)
+            sh("systemctl", "restart", UNIT)
+        except (OSError, subprocess.SubprocessError) as e: print("riavvio non riuscito:", e, flush=True)
+        finally: work.release()
+    threading.Thread(target=go, daemon=True).start()
+    return {"ok": True}
+
+
+def keep(n):
+    if n not in DAYS: raise ValueError("durata non valida")
+    if work.locked(): raise ValueError("Splunk si sta già riavviando: riprova tra un paio di minuti")
+    save(HERE + "/days", f"{n}\n")
+    app()
+    return restart()
+
+
+# --- cio' che EzyOpn aggiunge a Splunk
+
+def save(path, text, mode=0o600):
+    with open(os.open(path + ".nuovo", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode), "w") as f: f.write(text)
+    os.chmod(path + ".nuovo", mode)
+    os.replace(path + ".nuovo", path)
+
+
+def app():
+    """Un'app di Splunk tutta di EzyOpn: indice, ricezione, utenza che legge soltanto, cruscotto."""
+    if not re.fullmatch(r"[0-9a-f-]{36}", read("hec")): save(HERE + "/hec", str(uuid.uuid4()))
+    root = f"{SPLUNK}/etc/apps/ezyopn"
+    files = {
+        "default/app.conf": "[install]\nis_configured = 1\n\n[ui]\nis_visible = 1\nlabel = EzyOpn\n\n[launcher]\nauthor = EzyOpn\ndescription = Firewall blocks, alarms and changes of your home network\nversion = 1.0.0\n",
+        # un secchio al giorno, altrimenti Splunk cancella solo a blocchi di mesi; i registri interni di Splunk restano piccoli
+        "default/indexes.conf": f"[{INDEX}]\nhomePath = $SPLUNK_DB/{INDEX}/db\ncoldPath = $SPLUNK_DB/{INDEX}/colddb\nthawedPath = $SPLUNK_DB/{INDEX}/thaweddb\nmaxHotSpanSecs = 86400\nfrozenTimePeriodInSecs = {days() * 86400}\nmaxTotalDataSizeMB = 10240\n\n"
+                                + "".join(f"[{i}]\nfrozenTimePeriodInSecs = {7 * 86400}\nmaxTotalDataSizeMB = 2048\n\n" for i in ("_internal", "_introspection", "_metrics")),
+        "default/inputs.conf": f"[http]\ndisabled = 0\nport = {HEC[1]}\nenableSSL = 1\n\n[http://ezyopn]\ndisabled = 0\ntoken = {read('hec')}\nindex = {INDEX}\nindexes = {INDEX}\nsourcetype = ezyopn:event\n",
+        "default/props.conf": "[ezyopn:event]\nKV_MODE = json\nSHOULD_LINEMERGE = false\nTRUNCATE = 100000\n",
+        "default/fields.conf": "[kind]\nINDEXED = true\n\n[mac]\nINDEXED = true\n",
+        "default/authorize.conf": f"[role_ezyopn_reader]\nsearch = enabled\nrest_properties_get = enabled\nsrchIndexesAllowed = {INDEX}\nsrchIndexesDefault = {INDEX}\nsrchJobsQuota = 6\nsrchDiskQuota = 200\n",
+        "default/web.conf": "[settings]\nenableSplunkWebSSL = 1\n",
+        "default/data/ui/nav/default.xml": '<nav search_view="search">\n  <view name="ezyopn" default="true"/>\n  <view name="search"/>\n  <view name="alerts"/>\n  <view name="dashboards"/>\n</nav>\n',
+        "default/data/ui/views/ezyopn.xml": BOARD,
+        "metadata/default.meta": "[]\naccess = read : [ * ], write : [ admin ]\nexport = system\n"}
+    for name, text in files.items():
+        os.makedirs(os.path.dirname(f"{root}/{name}"), mode=0o750, exist_ok=True)
+        save(f"{root}/{name}", text, 0o640)
+    sh("chown", "-R", "splunk:splunk", root)
+
+
+def panel(title, spl, kind="table", **opt):
+    spl = spl.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return f"<panel><title>{title}</title><{kind}><search><query>{spl}</query><earliest>$when.earliest$</earliest><latest>$when.latest$</latest></search>" + "".join(f'<option name="{k.replace("__", ".")}">{v}</option>' for k, v in opt.items()) + f"</{kind}></panel>"
+
+
+HOME = 'where NOT (cidrmatch("10.0.0.0/8",ip) OR cidrmatch("172.16.0.0/12",ip) OR cidrmatch("192.168.0.0/16",ip))'
+BOARD = '<form version="1.1">\n<label>Home network</label>\n<description>What EzyOpn collects: firewall blocks, alarms and changes. Open any panel in Search to see how it is written.</description>\n' \
+    '<fieldset submitButton="false"><input type="time" token="when"><label>Period</label><default><earliest>-24h@h</earliest><latest>now</latest></default></input></fieldset>\n<row>' + "</row>\n<row>".join((
+        panel("Events over time", f"| tstats count where index={INDEX} by _time span=1h kind | timechart span=1h sum(count) by kind", "chart", charting__chart="column", charting__chart__stackMode="stacked"),
+        panel("Outside addresses that insist the most", f'index={INDEX} kind=blocks | rename source.ip as ip, destination.port as port | {HOME} | stats count, dc(port) as ports, min(_time) as first, max(_time) as last by ip | sort - count | head 20 | convert ctime(first) ctime(last)')
+        + panel("Devices blocked the most", f"index={INDEX} kind=blocks source.domain=* | stats count, dc(destination.ip) as destinations by source.domain | sort - count | head 20"),
+        panel("Ports knocked on from outside", f'index={INDEX} kind=blocks | rename source.ip as ip, destination.port as port | {HOME} | top limit=15 port', "chart", charting__chart="bar")
+        + panel("Latest alarms", f"index={INDEX} kind=alarms | table _time message source.ip | sort - _time | head 20"))) + "</row>\n</form>\n"
+
+
+def account(password):
+    """L'utenza di EzyOpn legge solo il suo indice. La password di admin serve adesso e non si conserva."""
+    me, new = basic("admin", password), secrets.token_urlsafe(32)
+    s, data = ask(API, "POST", "/services/authentication/users?output_mode=json", urlencode({"name": USER, "password": new, "roles": "ezyopn_reader"}), me)
+    if s in (400, 409): s, data = ask(API, "POST", f"/services/authentication/users/{USER}?output_mode=json", urlencode({"password": new}), me)  # c'era gia'
+    if s not in (200, 201): raise ValueError(f"Splunk ha risposto {s}: {why(data)}")
+    save(HERE + "/reader", new)
+
+
+def handler(token):
+    class H(BaseHTTPRequestHandler):
+        protocol_version, timeout = "HTTP/1.1", 90
+        def out(self, code, x):
+            b = json.dumps(x, ensure_ascii=False).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+
+        def do_POST(self):
+            try: n = int(self.headers.get("Content-Length", ""))
+            except ValueError: n = -1
+            if not hmac.compare_digest(self.headers.get("Authorization", "").encode(), b"Bearer " + token.encode()) or not 0 <= n <= 4_000_000:
+                self.close_connection = True
+                return self.out(401, {"error": "non autorizzato"})
+            try:
+                b = json.loads(self.rfile.read(n) or b"{}")
+                if self.path == "/status": return self.out(200, status())
+                if self.path == "/insert": return self.out(200, insert(b["events"]))
+                if self.path == "/search": return self.out(200, search(b))
+                if self.path == "/days": return self.out(200, keep(b["days"]))
+                if self.path == "/wipe": return self.out(200, restart(True))
+                self.out(404, {"error": "richiesta sconosciuta"})
+            except (ValueError, KeyError, TypeError, AttributeError) as e: self.out(422, {"error": str(e)[:200]})
+            except (OSError, http.client.HTTPException, subprocess.SubprocessError) as e: self.out(503, {"error": "Splunk si sta riavviando: ci vogliono un paio di minuti" if work.locked() else f"Splunk non risponde ({e})"[:200]})
+
+        def do_GET(self):
+            self.close_connection = True
+            self.out(404, {"error": "questo è un plugin: si usa dall'app di EzyOpn"})
+
+        def log_message(self, *a): pass
+    return H
+
+
+def server(bind=("0.0.0.0", PORT), folder=None):
+    folder = folder or HERE
+    with open(folder + "/token") as f: token = f.read().strip()
+    if len(token) < 32: sys.exit("token troppo corto")
+    ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+    ctx.load_cert_chain(folder + "/cert.pem", folder + "/key.pem")
+    s = ThreadingHTTPServer(bind, handler(token))
+    s.daemon_threads = True
+    s.socket = ctx.wrap_socket(s.socket, server_side=True, do_handshake_on_connect=False)
+    s.handle_error = lambda *a: None
+    return s
+
+
+if __name__ == "__main__":
+    do = sys.argv[1] if len(sys.argv) > 1 else ""
+    try:
+        if do == "--app": app()
+        elif do == "--account": account(sys.stdin.readline().rstrip("\n"))
+        elif do == "--import": print(copy(sys.stdin))
+        else:
+            print("plugin pronto", flush=True)
+            server().serve_forever()
+    except (ValueError, OSError, http.client.HTTPException) as e: sys.exit(str(e))
