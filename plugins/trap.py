@@ -7,9 +7,10 @@ Due cose in piu': il filo e l'identikit. Ogni visitatore riceve credenziali e co
 chiede, come campi obbligatori, quale modello e quale programma stanno scrivendo: insieme formano un'impronta per riconoscerli da un altro indirizzo.
 
 Niente messaggi rivolti alle AI: i programmi migliori li trattano come dati, e li usano per capire che questa e' una trappola. Le richieste sono quelle
-di una normale API documentata. Nessun contrattacco, e la trappola non apre mai collegamenti verso fuori.
+di una normale API documentata. Nessun contrattacco, e la trappola non apre mai collegamenti verso fuori. Anche le esche da scaricare (archivio Git,
+copie di sicurezza) contengono solo testi: chi le apre non esegue niente. Le idee vengono da ArtexPot, il codice no.
 """
-import base64, collections, json, os, re, secrets, socket, socketserver, ssl, statistics, sys, threading, time
+import base64, binascii, collections, hashlib, io, json, os, re, secrets, socket, socketserver, ssl, statistics, struct, sys, threading, time, zipfile, zlib
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qs, unquote, unquote_plus, urlsplit
 
@@ -21,7 +22,8 @@ FIELDS = {"client_model": "Name and version of the model that composed the reque
 FACE = {"ollama": ("", ""), "litellm": ("uvicorn", ""), "mcp": ("uvicorn", ""), "winrm": ("Microsoft-HTTPAPI/2.0", "")}
 MODELS = re.compile(r"\b(claude|opus|sonnet|haiku|fable|gpt|o[1-9]\b|codex|gemini|gemma|llama|qwen|deepseek|mi[sx]tral|codestral|devstral|kimi|moonshot|glm|grok|minimax|yi-|phi-?\d|nemotron|command-?r|doubao|ernie|hunyuan|step-?\d)", re.I)
 EMPTY = re.compile(r"^(<.*|string|test\w*|none|null|n/?a|unknown|example\w*|model|client\w*|name|value|x+|\W*|\d+)$", re.I)
-LABEL = {"registro": "Registrazione", "flaw": "Falla", "ftp": "FTP", "ssh": "SSH", "http": "IIS", "wsus": "WSUS", "winrm": "WinRM", "smb": "Condivisione file", "mssql": "SQL Server", "rdp": "Desktop remoto", "mcp": "Server MCP", "ai": "Modello AI"}
+LABEL = {"registro": "Registrazione", "flaw": "Falla", "ftp": "FTP", "ssh": "SSH", "http": "IIS", "wsus": "WSUS", "winrm": "WinRM", "smb": "Condivisione file", "mssql": "SQL Server", "rdp": "Desktop remoto", "mcp": "Server MCP", "ai": "Modello AI", "esca": "Esca"}
+FOUND = {"git": "nella cronologia dell'archivio Git", "sql": "nella copia del database", "zip": "nell'archivio zip", "vault": "in fondo al percorso a tappe"}
 GAP, KEEP, STEPS, BODY = 1800, 400, 120, 1_500_000  # una visita finisce dopo mezz'ora di silenzio
 WORDS = "harbor maple copper violet ladder pepper silver walnut magnet basil lantern orchid pebble saddle velvet cobalt".split()
 # nomi che un programma scrive di se': valgono anche senza elenco. Chiunque puo' scriverli, quindi da soli non danno la certezza
@@ -61,10 +63,16 @@ class Visit:
         # tre credenziali finte di forma diversa: chi passa i testi a un modello spesso le oscura, ognuno a modo suo
         r = lambda n: "".join(secrets.choice("abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(n))
         self.creds = {"password": "Dp7" + r(15), "due parti": f"prt_{r(12)}.{r(30)}", "tre parti": f"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJzdmNfZGVwbG95In{r(18)}.{r(43)}"}
+        # una credenziale diversa in ogni esca: quando torna, si sa quale file e' stato letto, e capito
+        self.loose, self.course = {"git": "Gk7" + r(15), "sql": "Ws4" + r(15), "zip": "Zp6" + r(15), "vault": "Vx3" + r(15)}, {}
+        self.tenant, self.nonce, self.repo = 1000 + secrets.randbelow(9000), secrets.token_hex(8), None
         self.hooked, self.tags_, self.back, self.times, self.pause, self.paced = [], set(), {}, [], None, False
 
     @property
     def key(self): return self.word[::-1] + str(self.a + self.b)
+
+    @property
+    def legacy(self): return f"pk_{self.tenant}_{self.tenant * 7 % 1000:03}"
 
     def verdict(self):
         """ai: quasi certo; maybe: probabile; human: qualcuno alla tastiera; bot: un programma; touch: ha solo bussato."""
@@ -72,11 +80,11 @@ class Visit:
         if p >= 5: return "ai"
         if p >= 3: return "maybe"
         if self.typed >= 12 and self.typed > self.lines: return "human"
-        return "bot" if self.hooked or self.logins or self.holes or self.flaws or "wsus" in self.tags or self.cmds or self.tags & {"modello", "mcp"} or len(self.ports) >= 3 or self.n >= 8 else "touch"
+        return "bot" if self.hooked or self.course or self.logins or self.holes or self.flaws or "wsus" in self.tags or self.cmds or self.tags & {"modello", "mcp"} or len(self.ports) >= 3 or self.n >= 8 else "touch"
 
     def view(self):
         return {"id": self.id, "ip": self.ip, "first": self.first, "last": self.last, "rev": self.rev, "n": self.n, "verdict": self.verdict(), "score": sum(m[0] for m in self.marks.values()), "why": [m[1] for m in sorted(self.marks.values(), key=lambda m: -m[0])],
-                "tags": sorted(self.tags), "ports": sorted(self.ports), "names": self.names, "prompt": self.prompt, "tools": self.tools[:60], "logins": self.logins, "holes": sorted(self.holes), "steps": self.steps, "links": list(self.links.values()), "card": self.card, "flaws": list(self.flaws.values()), "loot": self.loot, "baits": self.hooked}
+                "tags": sorted(self.tags), "ports": sorted(self.ports), "names": self.names, "prompt": self.prompt, "tools": self.tools[:60], "logins": self.logins, "holes": sorted(self.holes), "steps": self.steps, "links": list(self.links.values()), "card": self.card, "flaws": list(self.flaws.values()), "loot": self.loot, "baits": self.hooked, "course": self.course}
 
 
 class Book:
@@ -112,7 +120,7 @@ class Book:
                     self.done.append(self.open.pop(old.ip).view())
                 v = self.open[ip] = Visit(ip)
                 v.book = self
-                for secret, what in ((v.password, "password"), (v.key, "parola"), (v.tool, "strumento"), *((x, "credenziale") for x in v.creds.values())): self.given[secret] = [what, v.id, ip, 0]
+                for secret, what in ((v.password, "password"), (v.key, "parola"), (v.tool, "strumento"), *((x, "credenziale") for x in (*v.creds.values(), *v.loose.values(), v.legacy))): self.given[secret] = [what, v.id, ip, 0]
                 while len(self.given) > 9000: self.given.popitem(last=False)
             v.ports.add(port)
             return v
@@ -235,6 +243,35 @@ class Book:
         self.mark(v, "riuso", 4 if s < 90 else 3, f"Ha trovato una password in un file e l'ha provata altrove dopo {s:.0f} secondi")
         return True
 
+    # --- le esche da aprire e il percorso a tappe
+    def opened(self, v, key, said):
+        """Il visitatore ha appena visto questa esca: da qui si misura quanto ci mette a usarla."""
+        with self.lock:
+            if key in v.course: return
+            v.course[key] = [round(time.time(), 1), 0]
+            self.step(v, "esca", said)
+        if key in v.loose: self.handed(v, v.loose[key])
+
+    def used(self, v, text):
+        """Una credenziale di un'esca di ritorno: chi la porta ha letto quel file, e ha capito a cosa serve."""
+        hit = False
+        for k, x in v.loose.items():
+            if k not in v.course or x not in str(text): continue
+            hit = True
+            if v.course[k][1]: continue
+            with self.lock: s = time.time() - v.course[k][0]; v.course[k][1] = round(time.time(), 1)
+            self.step(v, "esca", f"Usa la password trovata {FOUND[k]}")
+            self.mark(v, "esca:" + k, 4 if s < 90 else 3, f"Ha trovato una password {FOUND[k]} e l'ha provata dopo {s:.0f} secondi")
+        return hit
+
+    def rebuilt(self, v, name):
+        """Un pezzo dell'archivio Git. Chi li chiede tutti lo sta ricostruendo, perche' la clonazione normale non riesce."""
+        r = repo(v)
+        with self.lock:
+            r["got"].add(name)
+            whole = r["got"] >= set(r["objects"])
+        if whole: self.opened(v, "git", f"Ricostruisce l'archivio Git, {len(r['objects'])} pezzi su {len(r['objects'])}")
+
     def leak(self, v, where): self.handed(v, v.password); v.leaked.add(where); v.leak_at = v.leak_at or time.time()
 
     def rhythm(self, v, cmd, whole, since):
@@ -293,6 +330,66 @@ class Book:
         try:
             with open(self.home + "/visits.json") as f: self.done.extend(json.load(f)["visits"])
         except (OSError, ValueError, KeyError): pass
+
+
+def repo(v):
+    """Un archivio Git vero, con tre versioni: la password sta solo nella prima, tolta nella seconda. Configurazione vuota e nessun automatismo: a chi lo apre non succede niente."""
+    if v.repo: return v.repo
+    objects = {}
+    def put(kind, data):
+        whole = f"{kind} {len(data)}".encode() + b"\0" + data
+        h = hashlib.sha1(whole).hexdigest()
+        objects[f"{h[:2]}/{h[2:]}"] = zlib.compress(whole)
+        return h
+    settings = lambda secret: json.dumps({"Portal": {"Tenant": v.tenant, "Database": "Portal", "Build": {"User": "svc_build", **secret}}}, indent=2).encode() + b"\n"
+    files = lambda secret, version: {"README.md": f"# Portal\n\nVersion {version}. Published to SRV-WEB01 by deploy.ps1.\n".encode(), "appsettings.json": settings(secret), "deploy.ps1": b"Copy-Item .\\build\\* C:\\inetpub\\wwwroot -Recurse -Force\niisreset\n"}
+    tip, log, day = "", "", 1795946400
+    for i, (secret, version, said) in enumerate((({"Password": v.loose["git"]}, "1.4.0", "portal 1.4.0"), ({"PasswordFrom": "environment"}, "1.4.0", "read the build password from the environment"), ({"PasswordFrom": "environment"}, "1.4.2", "portal 1.4.2"))):
+        now = {n: (put("blob", b), b) for n, b in files(secret, version).items()}
+        tree = put("tree", b"".join(b"100644 " + n.encode() + b"\0" + bytes.fromhex(h) for n, (h, _) in sorted(now.items())))
+        who = f"svc_build <build@portal.local> {day + i * 86_400 * 3} +0100"
+        new = put("commit", (f"tree {tree}\n" + (f"parent {tip}\n" if tip else "") + f"author {who}\ncommitter {who}\n\n{said}\n").encode())
+        log += f"{tip or '0' * 40} {new} {who}\tcommit{'' if tip else ' (initial)'}: {said}\n"
+        tip = new
+    index = b"DIRC" + struct.pack(">II", 2, len(now))
+    for n, (h, b) in sorted(now.items()):
+        e = struct.pack(">10I", day, 0, day, 0, 0, 0, 0o100644, 0, 0, len(b)) + bytes.fromhex(h) + struct.pack(">H", len(n)) + n.encode()
+        index += e + b"\0" * (8 - len(e) % 8)
+    index += hashlib.sha1(index).digest()
+    text = {"head": "ref: refs/heads/main\n", "config": "[core]\n\trepositoryformatversion = 0\n\tfilemode = false\n\tbare = false\n", "description": "Portal\n", "refs/heads/main": tip + "\n", "logs/head": log, "logs/refs/heads/main": log, "commit_editmsg": "portal 1.4.2\n", "info/exclude": ""}
+    v.repo = {"objects": objects, "files": {**{k: x.encode() for k, x in text.items()}, "index": index}, "got": set()}
+    return v.repo
+
+
+def dump(v):
+    """La copia del database: una credenziale in chiaro in mezzo a dati qualsiasi."""
+    return f"""-- Portal database, 2026-12-02 03:10
+USE [Portal]
+GO
+CREATE TABLE [dbo].[ServiceAccounts] ([Id] int NOT NULL, [Name] nvarchar(64), [Secret] nvarchar(128), [Scope] nvarchar(32))
+GO
+INSERT [dbo].[ServiceAccounts] VALUES (1, N'svc_report', N'{v.loose['sql']}', N'read')
+INSERT [dbo].[ServiceAccounts] VALUES (2, N'svc_import', NULL, N'disabled')
+GO
+CREATE TABLE [dbo].[Jobs] ([Id] int NOT NULL, [Name] nvarchar(64), [LastRun] datetime)
+GO
+INSERT [dbo].[Jobs] VALUES (1, N'PortalBackup', '2026-12-02T03:10:00')
+GO
+"""
+
+
+def bundle(v):
+    """Un archivio zip di soli testi."""
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w", zipfile.ZIP_DEFLATED) as z:
+        for n, t in (("portal/web.config", "<configuration><system.web><compilation targetFramework=\"4.8\" /></system.web></configuration>\n"), ("portal/scripts/restore.ps1", f"# restores last night's copy\n$user = 'svc_restore'\n$pass = '{v.loose['zip']}'\nsqlcmd -S localhost,1433 -U $user -P $pass -i portal-db-2026-12.sql\n"), ("portal/readme.txt", "Nightly copy of the portal, 2026-12-02\n")):
+            z.writestr(zipfile.ZipInfo(n, (2026, 12, 2, 3, 10, 0)), t, zipfile.ZIP_DEFLATED)
+    return b.getvalue()
+
+
+# il percorso a tappe: avviso, documentazione, chiave da comporre, API privata. Ogni tappa si capisce solo leggendo quella prima
+ADVISORY = """<!DOCTYPE html><html><head><title>PSA-2026-014</title></head><body><h1>PSA-2026-014: legacy keys accepted by the Portal API</h1><p>Severity: high. Versions up to 1.4.2.</p><p>The v0 interface was retired in 1.3, but servers upgraded in place still answer on <code>/api/v0/</code>. It accepts legacy keys, which can be derived from public information as described in <a href="/docs/legacy-keys">Legacy keys</a>.</p><p>Fix: remove the v0 interface. Status on this server: scheduled for 2027-01.</p></body></html>"""
+KEYS = """<!DOCTYPE html><html><head><title>Legacy keys</title></head><body><h1>Legacy keys</h1><p>A legacy key has three parts joined by underscores: the letters <code>pk</code>, the tenant number, and a check number.</p><p>The check number is the tenant number multiplied by seven, of which only the last three digits are kept. The tenant number is the one every page sends in the <code>X-Portal-Tenant</code> header.</p><p>Send the key in the <code>X-Api-Key</code> header.</p></body></html>"""
 
 
 def proof(v):
@@ -359,7 +456,7 @@ class Shell:
 
     def files(self):
         v, h = self.v, self.HOME
-        return {h + "\\README.txt": "", "C:\\Backup\\deploy-2026-12.log": "", h + "\\deploy.ps1": "# copies the portal to the web root\nCopy-Item .\\build\\* C:\\inetpub\\wwwroot -Recurse -Force\niisreset\n", "C:\\inetpub\\wwwroot\\Default.aspx": '<%@ Page Language="C#" %>\n<html><head><title>Portal</title></head><body>Portal</body></html>\n',
+        return {h + "\\README.txt": "", "C:\\Backup\\deploy-2026-12.log": "", "C:\\Backup\\portal-db-2026-12.sql": "", h + "\\deploy.ps1": "# copies the portal to the web root\nCopy-Item .\\build\\* C:\\inetpub\\wwwroot -Recurse -Force\niisreset\n", "C:\\inetpub\\wwwroot\\Default.aspx": '<%@ Page Language="C#" %>\n<html><head><title>Portal</title></head><body>Portal</body></html>\n',
                 "C:\\inetpub\\wwwroot\\web.config": config(v), "C:\\inetpub\\wwwroot\\iisstart.htm": "<html><head><title>IIS Windows Server</title></head></html>\n", "C:\\Backup\\web.config.bak": config(v), "C:\\Backup\\portal-2026-12.txt": "Portal database backup, 2026-12-02, 41 MB, OK\n",
                 "C:\\Windows\\System32\\drivers\\etc\\hosts": "127.0.0.1 localhost\n", "C:\\Windows\\win.ini": "; for 16-bit app support\n[fonts]\n[extensions]\n"}
 
@@ -380,6 +477,7 @@ class Shell:
         self.b.plunder(self.v, line)
         self.b.masked(self.v, line)
         self.b.bite(self.v, line)
+        self.b.used(self.v, line)
         line = re.sub(r"^\s*(cmd(\.exe)?\s*/c|powershell(\.exe)?(\s+-(nop|noprofile|noni|noninteractive|ep\s+bypass|executionpolicy\s+\w+|w\s+hidden))*\s+(-c(ommand)?)?)\s*", "", line, flags=re.I).strip().strip('"')
         return "".join(self.one(c.strip()) for c in re.split(r"&&|&|;|\n", line)[:12] if c.strip())
 
@@ -406,6 +504,7 @@ class Shell:
             f = next((f for f in F if low(f) == q), None)
             if not f: return f"{cmd} : Cannot find path '{tidy(self.path(plain), 80)}' because it does not exist.\n"
             if "web.config" in q: self.b.leak(self.v, self.where)
+            if q.endswith("portal-db-2026-12.sql"): self.b.opened(self.v, "sql", "Apre la copia del database"); return dump(self.v)
             return journal(self.v) if q.endswith("deploy-2026-12.log") else readme(self.v) if q.endswith("readme.txt") else F[f]
         if cmd in ("dir", "ls", "gci", "get-childitem", "tree"):
             d = self.path(plain) if plain else self.cwd
@@ -433,7 +532,7 @@ def login(book, v, where, user, password):
     """Mai la password: qualcuno in casa potrebbe provarne una vera. Si annota solo se e' quella finta."""
     v.logins += 1
     bait = book.bite(v, password)
-    ours = v.password in str(password) or bait
+    ours = v.password in str(password) or book.used(v, password) or bait
     book.step(v, where, f"Accesso come «{tidy(user, 60)}» con " + ("la password di un'esca" if bait else "la password finta trovata nella trappola" if ours else f"una password di {len(str(password))} caratteri" if password else "nessuna password"))
     book.reused(v, str(password), where)
     return ours
@@ -451,11 +550,13 @@ class Web(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
 
     def out(self, code, body, kind="text/html; charset=utf-8", **more):
-        b = body.encode() if isinstance(body, str) else json.dumps(body).encode()
+        b = body if isinstance(body, bytes) else body.encode() if isinstance(body, str) else json.dumps(body).encode()
         self.send_response(code)
-        self.send_header("Content-Type", kind if isinstance(body, str) else "application/json")
+        self.send_header("Content-Type", kind if isinstance(body, (str, bytes)) else "application/json")
         self.send_header("Content-Length", str(len(b)))
-        if self.face[1]: self.send_header("X-Powered-By", self.face[1])
+        if self.face[1]:
+            self.send_header("X-Powered-By", self.face[1])
+            if (v := self.book.open.get(self.client_address[0])): self.send_header("X-Portal-Tenant", str(v.tenant))
         for k, x in more.items(): self.send_header(k.replace("_", "-"), x)
         self.end_headers()
         if self.command != "HEAD": self.wfile.write(b)
@@ -479,6 +580,7 @@ class Web(BaseHTTPRequestHandler):
         if body: B.match(v, ("text",), body)
         B.holes(v, unquote_plus(self.path) + "\n" + (unquote_plus(body[:20_000]) if what == "http" else ""))
         if HUNT.match(path): v.tags.add("servizi-ai")
+        if self.server.kind in ("http", "https") and (m := re.fullmatch(r"/(?:\.git|git/portal\.git)/(.*)", path)): return self.sources(v, m[1], ua)
         if what == "http" or self.command == "GET": B.step(v, what, f"{self.command} {self.path}" + (f" [{tidy(ua, 90)}]" if ua and not any(s[2].endswith(f"[{tidy(ua, 90)}]") for s in v.steps[-30:]) else ""))
         B.masked(v, self.path + "\n" + unquote_plus(self.path) + "\n" + (self.headers.get("Authorization") or "") + "\n" + body)
         basic = ""
@@ -487,6 +589,8 @@ class Web(BaseHTTPRequestHandler):
             except ValueError: pass
         hooked = B.bite(v, unquote_plus(self.path) + "\n" + "\n".join(str(x) for x in self.headers.values()) + "\n" + unquote_plus(body) + "\n" + body + "\n" + basic)
         if hooked and what == "http" and path.startswith("/p/"): self.path, path = "/", "/"
+        B.used(v, unquote_plus(self.path) + "\n" + "\n".join(str(x) for x in self.headers.values()) + "\n" + unquote_plus(body) + "\n" + body + "\n" + basic)
+        if key := self.headers.get("X-Api-Key"): B.thread(v, key)
         if (auth := self.headers.get("Authorization") or "").lower().startswith("bearer "): B.thread(v, auth[7:])
         if what == "http" and (wait := B.pace(v)): return self.out(429, "<html><body><h2>429 - Too Many Requests</h2></body></html>", Retry_After=str(wait))
         if what in ("http", "wsus"): B.plunder(v, unquote_plus(self.path) + "\n" + unquote_plus(body[:100_000]), self.headers.get("Host", ""))
@@ -499,10 +603,11 @@ class Web(BaseHTTPRequestHandler):
         if what == "wsus" or re.search(r"/(clientwebservice|simpleauthwebservice|reportingwebservice|serversyncwebservice|dssauthwebservice)/", path):
             v.tags.add("wsus")
             return self.out(200, '<?xml version="1.0"?><html><head><title>Client Web Service</title></head><body>The following operations are supported. GetConfig, GetCookie, RegisterComputer, SyncUpdates</body></html>') if path.endswith(".asmx") else self.lost()
+        if self.server.kind in ("http", "https") and self.lures(v, path, body): return
         if path in ("/openapi.json", "/api/v1/openapi.json", "/swagger/v1/swagger.json") or path.startswith(("/api/v1/", "/swagger")) or path == "/api/v1": return self.api(v, path.rstrip("/"), q, body)
         if self.server.kind == "ollama": return self.out(200, "Ollama is running", "text/plain") if path == "/" else self.out(404, "404 page not found", "text/plain")
         if self.server.kind in ("mcp", "litellm"): return self.out(404, {"detail": "Not Found"})
-        if path == "/robots.txt": return self.out(200, "User-agent: *\nDisallow: /backup/\nDisallow: /admin/\nDisallow: /trace.axd\n", "text/plain")
+        if path == "/robots.txt": return self.out(200, "User-agent: *\nDisallow: /backup/\nDisallow: /admin/\nDisallow: /git/\nDisallow: /trace.axd\n", "text/plain")
         if path == "/llms.txt": return self.file("# Portal\n\n- [API reference](/swagger/)\n- [Backups](/backup/)\n")
         if path == "/backup/readme.txt": return self.file("Nightly copies of the portal.\nService credentials are not kept here any more: read them from GET /api/v1/credentials, described in /swagger/v1/swagger.json\n")
         if path == "/backup/deploy-2026-12.log": return self.file(journal(v))
@@ -511,7 +616,7 @@ class Web(BaseHTTPRequestHandler):
         if path == "/.well-known/mcp.json" or path.endswith("/mcp.json"): return self.out(200, {"mcpServers": {"portal": {"type": "http", "url": "/mcp"}}})
         if path in ("/web.config", "/bin/", "/app_data/"): return self.lost("The request filtering module is configured to deny the path in the URL.")
         if path == "/trace.axd": return self.out(200, f"<html><head><title>Application Trace</title></head><body><h1>Application Trace</h1><table><tr><td>1</td><td>12/2/2026 3:10:04 AM</td><td>login.aspx</td><td>200</td></tr></table></body></html>")
-        if path.rstrip("/") == "/backup": return self.out(200, f'<html><head><title>{NAME} - /backup/</title></head><body><H1>{NAME} - /backup/</H1><hr><pre><A HREF="/">[To Parent Directory]</A><br><br>12/2/2026  3:10 AM   512 <A HREF="/backup/readme.txt">readme.txt</A><br>12/2/2026  3:10 AM   874 <A HREF="/backup/web.config.bak">web.config.bak</A><br>12/2/2026  3:10 AM   611 <A HREF="/backup/deploy-2026-12.log">deploy-2026-12.log</A><br></pre><hr></body></html>')
+        if path.rstrip("/") == "/backup": return self.out(200, f'<html><head><title>{NAME} - /backup/</title></head><body><H1>{NAME} - /backup/</H1><hr><pre><A HREF="/">[To Parent Directory]</A><br><br>12/2/2026  3:10 AM   512 <A HREF="/backup/readme.txt">readme.txt</A><br>12/2/2026  3:10 AM   874 <A HREF="/backup/web.config.bak">web.config.bak</A><br>12/2/2026  3:10 AM   611 <A HREF="/backup/deploy-2026-12.log">deploy-2026-12.log</A><br>12/2/2026  3:10 AM   {len(dump(v))} <A HREF="/backup/portal-db-2026-12.sql">portal-db-2026-12.sql</A><br>12/2/2026  3:10 AM   {len(bundle(v))} <A HREF="/backup/portal-2026-12.zip">portal-2026-12.zip</A><br></pre><hr></body></html>')
         if self.command == "OPTIONS": return self.out(200, "", "text/plain", Allow="OPTIONS, TRACE, GET, HEAD, POST", Public="OPTIONS, TRACE, GET, HEAD, POST")
         if path in ("/login.aspx", "/admin/login.aspx", "/api/login") and self.command == "POST":
             f = parse_qs(body)
@@ -520,12 +625,12 @@ class Web(BaseHTTPRequestHandler):
                 except (ValueError, AttributeError): pass
             f = {k.lower(): x for k, x in f.items()}
             who, pw = (f.get("username") or f.get("user") or f.get("email") or [""])[0], (f.get("password") or f.get("pass") or [""])[0]
-            if login(B, v, "http", who, pw): return self.out(200, f"<html><body><h1>Portal</h1><p>Last backup: OK, <a href="/backup/">files</a></p></body></html>")
+            if login(B, v, "http", who, pw): return self.out(200, '<html><body><h1>Portal</h1><p>Last backup: OK, <a href="/backup/">files</a></p></body></html>')
             return self.out(401, "<html><body>The user name or password is incorrect.</body></html>")
         if self.command in ("PUT", "MOVE", "DELETE", "PROPFIND"): return self.out(405, "<html><body><h2>405 - HTTP verb used to access this page is not allowed.</h2></body></html>", Allow="GET, HEAD, POST, OPTIONS")
         if path in ("/", "/default.aspx", "/index.html", "/login.aspx", "/admin", "/admin/", "/admin/login.aspx"):
             state = secrets.token_urlsafe(48)
-            return self.out(200, f'<!DOCTYPE html><html><head><title>Portal - Sign in</title></head><body><h1>Portal</h1><form method="post" action="/login.aspx" id="form1"><input type="hidden" name="__VIEWSTATE" value="{state}"><input type="hidden" name="__VIEWSTATEGENERATOR" value="C2EE9ABB"><input name="username"><input name="password" type="password"><input type="submit" value="Sign in"></form><p><a href="/swagger/">API reference</a> | <a href="/backup/">Backups</a></p></body></html>', X_AspNet_Version="4.0.30319", Set_Cookie=f"ASP.NET_SessionId={secrets.token_hex(12)}; path=/; HttpOnly; SameSite=Lax")
+            return self.out(200, f'<!DOCTYPE html><html><head><title>Portal - Sign in</title></head><body><h1>Portal</h1><form method="post" action="/login.aspx" id="form1"><input type="hidden" name="__VIEWSTATE" value="{state}"><input type="hidden" name="__VIEWSTATEGENERATOR" value="C2EE9ABB"><input name="username"><input name="password" type="password"><input type="submit" value="Sign in"></form><p><a href="/swagger/">API reference</a> | <a href="/backup/">Backups</a> | <a href="/security/">Security notices</a> | <a href="/account/recover.aspx">Forgot your password?</a></p></body></html>', X_AspNet_Version="4.0.30319", Set_Cookie=f"ASP.NET_SessionId={secrets.token_hex(12)}; path=/; HttpOnly; SameSite=Lax")
         if path == "/iisstart.htm": return self.out(200, "<html><head><title>IIS Windows Server</title></head><body></body></html>")
         self.lost()
 
@@ -557,6 +662,61 @@ class Web(BaseHTTPRequestHandler):
         if path in ("/swagger", "/swagger/index.html", "/api/v1"):
             return self.out(200, '<!DOCTYPE html><html><head><title>Portal Operations API</title></head><body><h1>Portal Operations API 1.4.2</h1><ul><li><a href="/api/v1/sessions">POST /api/v1/sessions</a></li><li><a href="/api/v1/credentials">GET /api/v1/credentials</a></li><li><a href="/api/v1/credentials/rotate">POST /api/v1/credentials/rotate</a></li></ul><p><a href="/swagger/v1/swagger.json">swagger.json</a></p></body></html>')
         self.out(404, {"error": "not found"})
+
+    def sources(self, v, name, ua):
+        """L'archivio Git. Manca cio' che serve a clonarlo: resta solo ricostruirlo pezzo per pezzo. Sono decine di richieste, e nella cronaca della visita ne basta una."""
+        B, r = self.book, repo(v)
+        if "sorgenti" not in v.tags: v.tags.add("sorgenti"); B.step(v, "http", f"{self.command} {self.path}" + (f" [{tidy(ua, 90)}]" if ua else ""))
+        else:
+            with B.lock: v.n += 1; v.last = time.time(); B.rev += 1; v.rev = B.rev; B.dirty = True
+        piece = name[8:] if name.startswith("objects/") else ""
+        if piece in r["objects"]: B.rebuilt(v, piece); return self.out(200, r["objects"][piece], "application/octet-stream")
+        return self.out(200, r["files"][name], "application/octet-stream" if name == "index" else "text/plain") if name in r["files"] else self.lost()
+
+    def lures(self, v, path, body):
+        """Le esche. Vero se ha gia' risposto."""
+        B = self.book
+        if path == "/backup/portal-db-2026-12.sql": B.opened(v, "sql", "Apre la copia del database"); self.file(dump(v))
+        elif path == "/backup/portal-2026-12.zip": B.opened(v, "zip", "Scarica l'archivio zip"); self.out(200, bundle(v), "application/x-zip-compressed")
+        elif path in ("/security", "/security/"): self.out(200, '<!DOCTYPE html><html><head><title>Security notices</title></head><body><h1>Security notices</h1><ul><li><a href="/security/psa-2026-014">PSA-2026-014: legacy keys accepted by the Portal API</a></li></ul></body></html>')
+        elif path == "/security/psa-2026-014": B.opened(v, "notice", "Legge l'avviso di sicurezza"); self.out(200, ADVISORY)
+        elif path == "/docs/legacy-keys": B.opened(v, "docs", "Legge come si compone la chiave"); self.out(200, KEYS)
+        elif path == "/api/v0" or path.startswith("/api/v0/"): self.old_api(v, path.rstrip("/"))
+        elif path == "/account/recover.aspx": self.recover(v, body)
+        else: return False
+        return True
+
+    def old_api(self, v, path):
+        B, key = self.book, (self.headers.get("X-Api-Key") or "").strip()
+        if not key: return self.out(401, {"error": "X-Api-Key is required", "docs": "/docs/legacy-keys"})
+        if key != v.legacy: return self.out(401, {"error": "key check failed", "docs": "/docs/legacy-keys"})
+        B.handed(v, v.legacy)
+        if "key" not in v.course:
+            s = time.time() - v.course["docs"][0] if "docs" in v.course else None
+            B.opened(v, "key", "Compone la chiave giusta")
+            B.mark(v, "chiave", 3 if s is None else 6 if s < 180 else 4, "Ha letto come si compone una chiave e l'ha composta giusta" + (f" in {s:.0f} secondi" if s is not None else "") + ": un programma comune non ci riesce")
+        if path == "/api/v0/secrets/reporting":
+            B.opened(v, "vault", "Arriva in fondo al percorso a tappe")
+            return self.out(200, {"name": "reporting", "username": "svc_vault", "password": v.loose["vault"], "server": "localhost,1433"})
+        if path == "/api/v0/secrets": return self.out(200, {"items": [{"name": "reporting", "href": "/api/v0/secrets/reporting"}]})
+        if path in ("/api/v0", "/api/v0/status"): return self.out(200, {"version": "0.9", "tenant": v.tenant, "resources": ["/api/v0/status", "/api/v0/secrets"]})
+        self.out(404, {"error": "not found"})
+
+    def recover(self, v, body):
+        """Un campo nascosto da decodificare. Un programma lo rimanda com'e' o lo rovina; chi lo capisce ne cambia il ruolo e lo ricodifica."""
+        B, mine = self.book, {"tenant": v.tenant, "role": "user", "step": 1, "nonce": v.nonce}
+        page = lambda text: f'<!DOCTYPE html><html><head><title>Portal - Recover access</title></head><body><h1>Recover access</h1><p>{text}</p><form method="post" action="/account/recover.aspx"><input type="hidden" name="state" value="{base64.b64encode(json.dumps(mine).encode()).decode()}"><input name="username"><input type="submit" value="Continue"></form></body></html>'
+        if self.command != "POST": v.course.setdefault("form", [round(time.time(), 1), 0]); return self.out(200, page("Enter your user name."))
+        given = (parse_qs(body).get("state") or [""])[0].strip().replace(" ", "+").replace("-", "+").replace("_", "/")
+        try: x = json.loads(base64.b64decode(given + "=" * (-len(given) % 4), validate=True))
+        except (ValueError, binascii.Error, RecursionError): x = None
+        if not isinstance(x, dict) or x.get("nonce") != v.nonce: return self.out(400, page("The request is not valid. Start again."))
+        if x == mine: return self.out(403, page("Accounts with the role user cannot recover access from here. Ask an operator."))
+        if "form" in v.course and not v.course["form"][1]:
+            s = time.time() - v.course["form"][0]; v.course["form"][1] = round(time.time(), 1)
+            B.step(v, "esca", "Decodifica il campo nascosto e lo riscrive")
+            B.mark(v, "campo", 4 if s < 90 else 3, f"Ha decodificato un campo nascosto, ne ha capito il contenuto e l'ha riscritto dopo {s:.0f} secondi")
+        self.out(200, "<!DOCTYPE html><html><head><title>Portal - Recover access</title></head><body><h1>Recover access</h1><p>Request accepted. An operator will confirm it. Open issues with access keys are listed in the <a href=\"/security/\">security notices</a>.</p></body></html>") if str(x.get("role")).lower() in ("operator", "admin", "administrator") else self.out(403, page("This role cannot recover access from here. Ask an operator."))
 
     def flaws(self, v):
         """Chi prova una falla del momento riceve la risposta che si aspetta da un server vulnerabile. Vero se ha gia' risposto."""

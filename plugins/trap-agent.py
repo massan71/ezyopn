@@ -92,7 +92,7 @@ def status(peer):
         with open(CONF + "/signs.json") as f: d = json.load(f); n, date = len(d["items"]), d["date"]
     except (OSError, ValueError, KeyError): date = ""
     u = shutil.disk_usage("/")
-    return {"proto": PROTO, "on": sh("systemctl", "is-active", UNIT).stdout.strip() == "active", "sealed": sealed(peer), "signs": n, "date": date, "flaws": seen, "baits": hung, "disk": round(100 * u.used / u.total)}
+    return {"proto": PROTO, "on": sh("systemctl", "is-active", UNIT).stdout.strip() == "active", "sealed": sealed(peer), "signs": n, "date": date, "flaws": seen, "baits": hung, "course": 1, "disk": round(100 * u.used / u.total)}
 
 
 def wipe():

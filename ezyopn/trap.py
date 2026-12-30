@@ -16,7 +16,11 @@ EVERY, DAY, KEEP = 10, 86400, 60 * 86400
 WHO = {"ai": "Agente AI", "maybe": "Probabile agente AI", "human": "Persona alla tastiera", "bot": "Programma automatico", "touch": "Ha solo bussato"}
 RANK = {"touch": 0, "bot": 1, "human": 1, "maybe": 2, "ai": 3}
 BAIT = 4  # chi usa un'esca vale piu' di tutto: non ci si arriva per caso
-TAGS = {"servizi-ai": "Cerca servizi AI", "modello": "Usa il finto modello AI", "mcp": "Parla con il server MCP", "wsus": "Prova gli aggiornamenti Windows", "winrm": "Prova l'amministrazione remota"}
+TAGS = {"servizi-ai": "Cerca servizi AI", "modello": "Usa il finto modello AI", "mcp": "Parla con il server MCP", "wsus": "Prova gli aggiornamenti Windows", "winrm": "Prova l'amministrazione remota", "sorgenti": "Cerca il codice sorgente"}
+# le esche da aprire: (nome, cosa vuol dire aprirla, cosa vuol dire usarla). Le ultime quattro sono le tappe di un percorso
+LURES = {"git": ("Archivio Git", "ricostruito", "password usata"), "sql": ("Copia del database", "aperta", "password usata"), "zip": ("Archivio zip", "scaricato", "password usata"), "form": ("Campo nascosto", "visto", "capito e riscritto"),
+         "notice": ("Tappa 1, l'avviso di sicurezza", "letto", ""), "docs": ("Tappa 2, la documentazione", "letta", ""), "key": ("Tappa 3, la chiave da comporre", "composta", ""), "vault": ("Tappa 4, l'API privata", "raggiunta", "password usata")}
+TRAIL = ("notice", "docs", "key", "vault")
 # porta da Internet: (nome, accesa nella proposta)
 OFFER = {80: ("Sito IIS", True), 443: ("Sito IIS cifrato", True), 8000: ("Server MCP", True), 11434: ("Modello AI", True), 8530: ("Aggiornamenti Windows (WSUS)", False), 22: ("SSH", False), 3389: ("Desktop remoto", False), 1433: ("SQL Server", False), 5985: ("Amministrazione remota", False), 21: ("FTP", False)}
 BOND = {"password": "la password", "credenziale": "una credenziale", "parola": "la parola segreta", "strumento": "uno strumento", "identikit": "lo stesso identikit"}
@@ -101,6 +105,7 @@ class Trap(threading.Thread):
         data = {"why": why, "tags": [t for t in v["tags"] if t in TAGS], "ports": [int(p) for p in v["ports"]][:20], "names": [clean(n, 40) for n in v["names"]][:8], "prompt": clean(v.get("prompt"), 4000), "tools": [clean(t, 60) for t in v.get("tools") or []][:60],
                 "logins": int(v["logins"]), "holes": [clean(h, 40) for h in v["holes"]][:12], "steps": [[float(t), clean(w, 40), clean(x, 1200)] for t, w, x in v["steps"]][:160],
                 "flaws": [{"cve": x["cve"], "name": clean(x["name"], 80), "fooled": x["fooled"] is True, "n": int(x["n"])} for x in v.get("flaws") or [] if flaws.CVE.fullmatch(str(x["cve"]))][:20], "loot": [clean(u, 200) for u in v.get("loot") or []][:12],
+                "course": {k: [float(x) for x in v["course"][k]][:2] for k in LURES if k in (v.get("course") or {})},
                 "baits": [b for b in v.get("baits") or [] if b in {x["id"] for x in self.baits()}],
                 "links": [{"id": clean(x["id"], 24), "ip": clean(x["ip"], 45), "what": x["what"] if x["what"] in BOND else "password", "after": int(x["after"])} for x in v.get("links") or []][:20], "card": {k: clean(v["card"][k], 160) for k in ("name", "runtime", "operator", "change", "goal", "number", "colour", "year") if (v.get("card") or {}).get(k)}}
         old = self.store.one("SELECT told FROM trap WHERE id=?", (str(v["id"])[:24],))
@@ -218,7 +223,8 @@ class Trap(threading.Thread):
         w, now = self.svc.world(), time.time()
         if q and q.get("id"):
             r = self.store.one("SELECT * FROM trap WHERE id=?", (str(q["id"])[:24],))
-            return r and {**json.loads(r["data"]), **self.row(r, w), "face": None if r["inside"] else self.svc.faces.of([r["ip"]])[r["ip"]]}
+            c = json.loads(r["data"]).get("course") or {} if r else {}
+            return r and {**json.loads(r["data"]), **self.row(r, w), "course": [{"name": LURES[k][0], "at": x[0], "opened": LURES[k][1], "using": LURES[k][2] if x[1] else "", "after": round(x[1] - x[0]) if x[1] else 0} for k, x in sorted(c.items(), key=lambda i: i[1][0])], "face": None if r["inside"] else self.svc.faces.of([r["ip"]])[r["ip"]]}
         s, i = self.store.meta("trap_signs") or {}, self.info or {}
         since, kind = now - 7 * DAY, "" if q and q.get("all") else " AND (inside=1 OR verdict<>'touch')"
         count = lambda extra: self.store.one(f"SELECT COUNT(*) n FROM trap WHERE last>? AND {extra}", (since,))["n"]
@@ -229,7 +235,7 @@ class Trap(threading.Thread):
         face = self.svc.faces.of(r["ip"] for r in rows if not r["inside"])
         return {"faces": self.svc.faces.view(), "error": self.error, "on": i.get("on"), "sealed": i.get("sealed"), "signs": {"n": len(s.get("items") or []) + len(s.get("ips") or {}), "names": s.get("names", 0), "ts": s.get("ts"), "error": self.signs_error}, "mac": self.mac, "ip": (self.store.one("SELECT ip FROM devices WHERE mac=?", (self.mac,)) or {}).get("ip"),
                 "week": {"inside": count("inside=1"), "outside": count("inside=0"), "ai": count("verdict='ai'"), "maybe": count("verdict='maybe'"), "hunt": count("data LIKE '%servizi-ai%'")}, "names": sorted(names.items(), key=lambda x: -x[1])[:10],
-                "shield": self.svc.shield.view() if self.svc.control else None, "baits": self.hooked(), "flaws": self.shelf(since), "teams": self.teams(since, w), "countries": self.store.rows("SELECT cc, COUNT(*) n, SUM(verdict='ai') ai FROM trap WHERE last>? AND inside=0 AND cc<>'' GROUP BY cc ORDER BY n DESC LIMIT 10", (since,)), "offer": [{"port": p, "name": n, "first": f} for p, (n, f) in OFFER.items()], "open": [{"port": x["out"], "until": x["until"]} for x in self.doors().values()] if self.svc.control else [],
+                "shield": self.svc.shield.view() if self.svc.control else None, "baits": self.hooked(), "flaws": self.shelf(since), "lures": self.lures(since), "teams": self.teams(since, w), "countries": self.store.rows("SELECT cc, COUNT(*) n, SUM(verdict='ai') ai FROM trap WHERE last>? AND inside=0 AND cc<>'' GROUP BY cc ORDER BY n DESC LIMIT 10", (since,)), "offer": [{"port": p, "name": n, "first": f} for p, (n, f) in OFFER.items()], "open": [{"port": x["out"], "until": x["until"]} for x in self.doors().values()] if self.svc.control else [],
                 "visits": [{**self.row(r, w), "face": face.get(r["ip"]) if not r["inside"] else None} for r in rows]}
 
     def shelf(self, since):
@@ -239,6 +245,15 @@ class Trap(threading.Thread):
             for x in json.loads(r["data"]).get("flaws") or []: tried.setdefault(x["cve"], set()).add(r["ip"])  # chi torna conta una volta
         tried = {k: len(x) for k, x in tried.items()}
         return {"ts": s.get("ts"), "error": self.flaws.error, "old": bool(self.info) and "flaws" not in self.info, "items": [{**{k: x[k] for k in ("cve", "name", "what", "top", "sources", "ransom", "state")}, "tried": tried.pop(x["cve"], 0)} for x in s.get("items") or []], "more": tried}
+
+    def lures(self, since):
+        """Quanti visitatori hanno aperto ogni esca, e quanti l'hanno usata. Chi torna conta una volta."""
+        seen, used = {}, {}
+        for r in self.store.rows("SELECT ip, data FROM trap WHERE last>? AND data LIKE '%\"course\": {\"%'", (since,)):
+            for k, x in json.loads(r["data"])["course"].items():
+                seen.setdefault(k, set()).add(r["ip"])
+                if x[1]: used.setdefault(k, set()).add(r["ip"])
+        return {"old": bool(self.info) and "course" not in self.info, "items": [{"key": k, "name": n, "opened": a, "using": u, "seen": len(seen.get(k, ())), "used": len(used.get(k, ()))} for k, (n, a, u) in LURES.items()]}
 
     def teams(self, since, w):
         """Il filo: chi si e' passato qualcosa finisce nella stessa squadra."""
@@ -254,6 +269,11 @@ class Trap(threading.Thread):
         name = lambda k: {"id": k, "ip": rows[k][0]["ip"], "cc": rows[k][0]["cc"], "name": w.name(rows[k][0]["mac"]) if rows[k][0]["mac"] else "", "who": WHO[rows[k][0]["verdict"]], "card": rows[k][1].get("card") or {}}
         return sorted(({"n": len(m), "last": max(rows[k][0]["last"] for k in m), "members": [name(k) for k in m[:12]], "ties": [{"from": rows[x["id"]][0]["ip"], "to": rows[k][0]["ip"], "what": BOND[x["what"]], "after": x["after"]} for k, x in ties if k in m][:20]} for m in out.values() if len(m) > 1), key=lambda t: -t["last"])[:10]
 
+    @staticmethod
+    def reach(c):
+        n = max((i for i, k in enumerate(TRAIL, 1) if k in c), default=0)
+        return ["Usa le password delle esche"] * any(x[1] for k, x in c.items() if k != "form") + ["Riscrive il campo nascosto"] * bool(c.get("form", (0, 0))[1]) + [f"Arriva alla tappa {n} di {len(TRAIL)}"] * (n > 0)
+
     def row(self, r, w):
         x = json.loads(r["data"])
-        return {**{k: r[k] for k in ("id", "first", "last", "ip", "mac", "cc", "verdict", "n")}, "inside": bool(r["inside"]), "who": WHO[r["verdict"]], "name": w.name(r["mac"]) if r["mac"] else "", "tags": ["Ha usato un'esca"] * bool(x.get("baits")) + ["Prova " + f["name"] for f in x.get("flaws") or []][:3] + [TAGS[t] for t in x["tags"]], "names": x["names"], "top": x["why"][0] if x["why"] else "", "goal": (x.get("card") or {}).get("goal", ""), "friends": len({y["id"] for y in x.get("links") or []})}
+        return {**{k: r[k] for k in ("id", "first", "last", "ip", "mac", "cc", "verdict", "n")}, "inside": bool(r["inside"]), "who": WHO[r["verdict"]], "name": w.name(r["mac"]) if r["mac"] else "", "tags": ["Ha usato un'esca"] * bool(x.get("baits")) + ["Prova " + f["name"] for f in x.get("flaws") or []][:3] + [TAGS[t] for t in x["tags"]] + self.reach(x.get("course") or {}), "names": x["names"], "top": x["why"][0] if x["why"] else "", "goal": (x.get("card") or {}).get("goal", ""), "friends": len({y["id"] for y in x.get("links") or []})}
