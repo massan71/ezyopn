@@ -58,7 +58,7 @@ document.documentElement.lang = LANG;
 if (LANG !== "it") {
   const SAID = ["aria-label", "placeholder", "title", "alt"], mine = new WeakMap(), ask = window.confirm.bind(window);
   window.confirm = s => ask(T(s));
-  const text = n => { const s = n.data; if (mine.get(n) === s || n.parentElement?.closest("pre, textarea, script, style, #term")) return; const r = T(s); mine.set(n, r); if (r !== s) n.data = r; };
+  const text = n => { const s = n.data; if (mine.get(n) === s || n.parentElement?.closest("pre, textarea, script, style, #term, [translate=no]")) return; const r = T(s); mine.set(n, r); if (r !== s) n.data = r; };
   const says = e => { // what was written here is remembered: a second pass would translate a translation
     for (const k of SAID) {
       const s = e.getAttribute(k), was = mine.get(e) || {};

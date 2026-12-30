@@ -2225,12 +2225,36 @@ class EndToEnd(unittest.TestCase):
         finally:
             s.stop.set(); th.join(20)
 
+    def test_spoken(self):
+        """Ogni errore e ogni avanzamento scritto nel codice, anche nei servizi a parte e nei plugin, ha la sua traduzione."""
+        import ast, glob, re
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); bare = lambda s: s.strip(" .,:;")
+        with open(root + "/ezyopn/web/en.json") as f: have = {bare(k) for k in json.load(f)}
+        def said(n):
+            if isinstance(n, ast.IfExp): return said(n.body) + said(n.orelse)
+            if isinstance(n, ast.BinOp): return said(n.left) + said(n.right)
+            if isinstance(n, ast.BoolOp): return [x for v in n.values for x in said(v)]
+            if isinstance(n, ast.JoinedStr): return ["".join(v.value if isinstance(v, ast.Constant) else "{}" for v in n.values)]
+            return [n.value] if isinstance(n, ast.Constant) and isinstance(n.value, str) else []
+        lost = set()
+        for p in glob.glob(root + "/deploy/*.py") + glob.glob(root + "/plugins/*-agent.py") + glob.glob(root + "/ezyopn/*.py"):
+            with open(p) as f: tree = ast.parse(f.read())
+            for n in ast.walk(tree):
+                a = n.exc.args if isinstance(n, ast.Raise) and isinstance(n.exc, ast.Call) and getattr(n.exc.func, "id", "") != "KeyError" else n.args[1:2] if "/deploy/" in p and isinstance(n, ast.Call) and getattr(n.func, "id", "") == "say" else []
+                lost |= {f"{os.path.basename(p)}: {t}" for x in a for t in said(x) if re.search("[a-zà-ù]{3}", t) and bare(t) not in have}
+        self.assertEqual(lost - {"naming.py:  (Dnsmasq)", "omada.py: Omada: {} ({})", "protect.py: Suricata: {}", "splunk-agent.py: Splunk: "}, set())
+        with open(root + "/news.json") as f: news = json.load(f)
+        self.assertIn(update.VERSION, news); self.assertTrue(all(set(x) == {"en", "it"} and len(x["en"]) == len(x["it"]) for x in news.values()))
+
     def test_updates(self):
         import importlib.util
         d = self.d; B = "b" * 40
         rel = {"tag_name": "v99.1", "body": "Testo\n\n- **Nuova** cosa con [guida](https://x.it/a)\n- `altro`\n"}
         u = update.Updates(lambda p: [{"tag_name": "v0.2", "body": "- vecchia"}, rel, {"tag_name": "v100", "prerelease": True}, {"tag_name": "prova"}] if p == "/releases?per_page=30" else 1 / 0, d + "/req", d + "/state", d + "/unit", d)
         v = u.view(); self.assertEqual((v["available"], v["news"], v["ready"], v["busy"]), (True, ["Nuova cosa con guida", "altro"], False, False))
+        book = {"99.1": {"en": ["New thing"], "it": ["Cosa nuova"]}, "99.0": {"en": ["Older"], "it": ["Di prima"]}, "0.1": {"en": ["x"], "it": ["x"]}}; two = update.Updates(lambda p: {"content": base64.b64encode(json.dumps(book).encode()).decode()} if p == "/contents/news.json?ref=v99.1" else u.fetch(p), d + "/req", d + "/state", d + "/unit", d)
+        self.assertEqual(two.view()["news"], ["Cosa nuova", "Di prima"])
+        with unittest.mock.patch.object(lang, "current", "en"): self.assertEqual(two.view()["news"], ["New thing", "Older"])
         def seen(tag): rel["tag_name"] = tag; u.at = 0; v = u.view(); return v["available"], v["news"], bool(v["error"])
         self.assertEqual([seen(x) for x in ("v0.1", "v" + update.VERSION, "v0.9.9", "main")], [(False, [], False)] * 4)  # mai indietro, e solo versioni vere
         self.assertLess(update.number("0.9"), update.number("v0.24.1")); self.assertLess(update.number("0.24.1"), update.number("0.25"))

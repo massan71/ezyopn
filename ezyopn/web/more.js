@@ -614,7 +614,7 @@ Object.assign(pages, {
         f?.now ? el("div", { class: "mute" }, `Installata la ${f.now}` + (u.checked ? `, controllato ${when(u.checked)}` : "")) : null, f?.why ? el("div", { class: "mute" }, f.why) : null,
         f?.kind === "upgrade" ? el("div", {}, "È un salto di versione: fallo da OPNsense, in System, Firmware, leggendo prima le note.") : null,
         f?.kind === "update" ? el("div", {}, (f.count === 1 ? "Un pacchetto" : `${num(f.count)} pacchetti`) + (f.reboot ? ", con riavvio di OPNsense" : ", senza riavvio")) : null,
-        f?.kind === "update" ? el("button", { onclick: async ev => { const k = ev.currentTarget; k.disabled = true; try { const n = (await api("/api/opnsense", { news: true })).news; list.replaceChildren(...(n.length ? n.map(t => el("div", {}, t)) : [el("div", { class: "mute" }, "Note non disponibili.")])); k.remove(); } catch (x) { k.disabled = false; fail(x, say); } } }, "Cosa cambia") : null, list,
+        f?.kind === "update" ? el("button", { onclick: async ev => { const k = ev.currentTarget; k.disabled = true; try { const n = (await api("/api/opnsense", { news: true })).news; list.replaceChildren(...(n.length ? n.map(t => el("div", { translate: "no" }, t)) : [el("div", { class: "mute" }, "Note non disponibili.")])); k.remove(); } catch (x) { k.disabled = false; fail(x, say); } } }, "Cosa cambia") : null, list,
         f?.kind === "update" ? act("Aggiorna OPNsense", "main", go, say) : null, check, say),
       f?.kind === "update" && !u.snapshot ? el("div", { class: "warn" }, u.snapshot === null ? "Per il punto di ripristino aggiungi all'utente ezyopn il permesso «System: Snapshots»." : "Niente punto di ripristino: serve OPNsense installato su ZFS. Fai prima una copia della macchina in Proxmox.") : null,
       el("div", { class: "card row1" }, el("div", {}, el("b", {}, "Controlla ogni giorno"), el("div", { class: "mute" }, "Ti avviso quando c'è qualcosa. L'installazione parte solo da te")), el("button", { type: "button", role: "switch", class: "switch", "aria-checked": String(u.auto), "aria-label": "Controlla ogni giorno", onclick: async () => { try { await api("/api/opnsense", { auto: !u.auto }); await show(); } catch (x) { fail(x, say); } } })),
@@ -1309,7 +1309,7 @@ Object.assign(pages, {
       el("div", { class: "card" }, el("b", {}, u.error ? "Non riesco a controllare su GitHub" : u.available ? "C'è una nuova versione" : "Hai l'ultima versione"),
         el("div", { class: "mute" }, u.error || `Installata la ${u.version}` + (u.available ? `, disponibile la ${u.latest}` : "")),
         u.available ? el("a", { href: "https://github.com/massan71/ezyopn/releases", target: "_blank", rel: "noopener noreferrer" }, "Note della versione") : null,
-        u.news.length ? el("ul", {}, ...u.news.map(t => el("li", {}, t))) : null, say,
+        u.news.length ? el("ul", { translate: "no" }, ...u.news.map(t => el("li", {}, t))) : null, say,
         !u.ready ? el("div", { class: "mute" }, "Per attivare l'aggiornamento da qui, aggiorna una volta dalla shell di Proxmox.")
           : u.available ? act("Aggiorna adesso", "main", async () => { await api("/api/update", { ok: true }); await show(); }, say) : null,
         el("a", { href: "#update/now" }, "Controlla di nuovo")),

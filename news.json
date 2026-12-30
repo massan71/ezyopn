@@ -1,0 +1,44 @@
+{
+ "0.67": {
+  "en": [
+   "The update page is now all in one language: release notes and progress messages too.",
+   "If you skipped some versions, you see what changed in each of them.",
+   "The messages shown while changing the address of EzyOpn are translated too."
+  ],
+  "it": [
+   "La pagina di aggiornamento è tutta in una lingua sola, comprese le note della versione e i messaggi durante l'installazione.",
+   "Se hai saltato qualche versione, vedi le novità di ognuna.",
+   "Tradotti anche i messaggi del cambio di indirizzo di EzyOpn."
+  ]
+ },
+ "0.66": {
+  "en": [
+   "Four new baits in the trap, to tell an AI agent from an ordinary program: a Git repository to rebuild piece by piece, backups with a password each, a hidden field to decode, a path in four stages. To get them, update the trap too from the Proxmox shell.",
+   "The app shows which baits were opened, which were used and how long it took. They contain only text: nothing runs on the visitor's computer.",
+   "Fixed: after a login with the fake password the portal dropped the connection."
+  ],
+  "it": [
+   "Quattro esche nuove nella trappola, per distinguere un agente AI da un programma comune: un archivio Git da ricostruire pezzo per pezzo, copie di sicurezza con una password ciascuna, un campo nascosto da decodificare, un percorso in quattro tappe. Per averle aggiorna anche la trappola, dalla shell di Proxmox.",
+   "L'app mostra quali esche sono state aperte, quali usate e dopo quanto. Contengono solo testi: niente viene eseguito sul computer del visitatore.",
+   "Corretto: dopo un accesso con la password finta il portale chiudeva la connessione."
+  ]
+ },
+ "0.65": {
+  "en": [
+   "Fixed the last Italian texts in the English version, in the app, notifications and Claude connection."
+  ],
+  "it": [
+   "Corretti gli ultimi testi rimasti in italiano nella versione inglese: app, notifiche e collegamento con Claude."
+  ]
+ },
+ "0.64": {
+  "en": [
+   "Splunk as an option for the event log, instead of VictoriaLogs. You choose one of the two from the plugin menu, and the events already collected are copied.",
+   "Guide and ten exercises: docs/splunk.md"
+  ],
+  "it": [
+   "Splunk come alternativa a VictoriaLogs per il registro degli eventi. Ne scegli uno dal menu dei plugin, e gli eventi già raccolti vengono copiati.",
+   "Guida e dieci esercizi: docs/splunk.it.md"
+  ]
+ }
+}

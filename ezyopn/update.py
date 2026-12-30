@@ -1,5 +1,6 @@
 """Aggiornamenti: guarda se su GitHub c'e' una release piu' nuova e lascia la richiesta. Installa un servizio a parte, con i suoi permessi."""
-import json, logging, os, re, threading, time, urllib.error, urllib.request
+import base64, json, logging, os, re, threading, time, urllib.error, urllib.request
+from . import lang
 from .events import VERSION
 from .rules import RuleError
 
@@ -23,14 +24,20 @@ def number(text):
 
 def notes(body):
     """Le novita' della release: i punti elenco, senza formattazione."""
-    out = [re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", m[1]).replace("**", "").replace("`", "").strip()[:200] for m in re.finditer(r"^[-*] +(.+)$", str(body or ""), re.M)]
-    return [x for x in out if x][:12]
+    out = [re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", m[1]).replace("**", "").replace("`", "").strip() for m in re.finditer(r"^[-*] +(.+)$", str(body or ""), re.M)]
+    return [x if len(x) <= 400 else x[:400].rsplit(" ", 1)[0] + "…" for x in out if x][:12]
+
+
+def told(book):
+    """Le novita' nelle due lingue, da news.json: {lingua: [testo]}, dalla versione piu' nuova, comprese quelle saltate."""
+    new = sorted((v for v in book if number(v) and number(v) > number(VERSION)), key=number, reverse=True)[:8]
+    return {l: [str(t)[:600] for v in new for t in book[v][l]][:16] for l in lang.LANGS}
 
 
 class Updates:
     def __init__(self, fetch=fetch, request=REQUEST, state=STATE, unit=UNIT, here=HERE):
         self.fetch, self.request, self.state, self.unit, self.here = fetch, request, state, unit, here
-        self.latest, self.news, self.error, self.at, self.lock = None, [], None, 0, threading.Lock()
+        self.latest, self.news, self.book, self.error, self.at, self.lock = None, [], None, None, 0, threading.Lock()
 
     def check(self, force=False):
         with self.lock:
@@ -41,6 +48,10 @@ class Updates:
                 if not found: raise ValueError("nessuna release trovata")
                 r = max(found, key=lambda r: number(r["tag_name"]))  # la piu' alta, anche se GitHub ne segna un'altra come ultima
                 self.latest, self.news, self.error = r["tag_name"].lstrip("v"), notes(r.get("body")), None
+                self.book = None
+                if self.available():
+                    try: self.book = told(json.loads(base64.b64decode(self.fetch("/contents/news.json?ref=" + r["tag_name"])["content"])))
+                    except Exception as e: log.info("novità: %s", e)  # restano le note della release, in inglese
             except urllib.error.HTTPError as e:
                 self.error = None if e.code == 404 else str(e)  # 404: nessuna release
             except Exception as e:
@@ -59,7 +70,7 @@ class Updates:
         p = self.progress()
         waiting = os.path.exists(self.request) or os.path.exists(self.request.replace("update-", "rollback-"))
         busy = waiting or bool(p and p["step"] not in DONE and time.time() - p["ts"] < 900)
-        return {"latest": self.latest, "available": self.available(), "news": self.news if self.available() else [], "error": self.error, "checked": self.at,
+        return {"latest": self.latest, "available": self.available(), "news": ((self.book or {}).get(lang.current) or self.news) if self.available() else [], "error": self.error, "checked": self.at,
                 "version": VERSION, "previous": self.previous(), "ready": os.path.exists(self.unit), "busy": busy, "last": {"step": "wait", "text": "In attesa di partire"} if waiting else p}
 
     def previous(self):
