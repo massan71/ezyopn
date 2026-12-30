@@ -2,7 +2,7 @@ import ipaddress, base64, hashlib, http.client, io, json, os, re, shutil, socket
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from datetime import datetime
-from ezyopn import apps, auth, backup, census, cipher, clock, console, control, detective, dhcp, dns, fingerbank, fixed, doctor, ettore, habits, household, line, lookout, mcp, naming, notify, opnsense, omada, phone, protect, ready, reputation, rules, shaper, scanner, setup, signs, sites, speed, tunnel, update, events, filterlog, inventory, traffic, watch, upgrade, wifi, logs, trap
+from ezyopn import twofa, apps, auth, backup, census, cipher, clock, console, control, detective, dhcp, dns, fingerbank, fixed, doctor, ettore, habits, household, line, lookout, mcp, naming, notify, opnsense, omada, phone, protect, ready, reputation, rules, shaper, scanner, setup, signs, sites, speed, tunnel, update, events, filterlog, inventory, traffic, watch, upgrade, wifi, logs, trap
 from ezyopn.__main__ import Service
 from ezyopn.store import Store
 from ezyopn.opnsense import Opnsense, OpnError
@@ -434,6 +434,38 @@ class EndToEnd(unittest.TestCase):
         finally:
             s.stop.set(); th.join(20)
         self.assertFalse(th.is_alive())
+
+    def test_twofa(self):
+        self.assertEqual([twofa.code(b"12345678901234567890", t // 30) for t in (59, 1111111109, 1234567890, 2000000000)], ["287082", "081804", "005924", "279037"])  # gli esempi di RFC 6238
+        k = b"x" * 20; n = 5000; c = twofa.code(k, n); self.assertEqual([twofa.match(k, c, 0, (n + d) * 30) for d in (-2, -1, 0, 1, 2)], [None, n, n, n, None]); self.assertIsNone(twofa.match(k, c, n, n * 30)); self.assertIsNone(twofa.match(k, "è" * 6, 0, 900))
+        q = twofa.qr("https://ezyopn.example/prova"); self.assertEqual((len(q), {len(r) for r in q}, set("".join(q))), (29, {29}, {"0", "1"})); self.assertEqual(hashlib.sha256("".join(q).encode()).hexdigest()[:16], "77f41a3edcefc8b7")  # letto con ZXing prima di fissarlo
+        auth.write_password(self.d + "/pw", "password-di-prova"); P = "password-di-prova"; clock_ = [time.time()]
+        with unittest.mock.patch.object(twofa.time, "time", lambda: clock_[0]):
+            s, th = self.service(access={"enabled": True, "port": 0, "team": "t.cloudflareaccess.com", "aud": "aud1", "emails": ["max@esempio.it"]})
+            try:
+                port, tun = (w.server_port for w in s.web); L = s.login; go = lambda p, b, ck="", at=port: (lambda r: (r[0], r[1], r[2].get("Set-Cookie", "").split(";")[0]))(self.call(at, "POST", p, b, **({"Cookie": ck} if ck else {})))
+                other, mine = (go("/api/login", {"password": P})[2] for _ in range(2)); T = lambda b, ck=None: go("/api/twofa", b, mine if ck is None else ck)
+                self.assertEqual(T({"start": True, "password": P}, "")[0], 401); self.assertEqual([T(b)[0] for b in ({"start": True}, {"start": True, "password": "no"}, {"confirm": "123456"}, {}, {"off": True, "password": P})], [422, 422, 422, 400, 422])
+                d = T({"start": True, "password": P})[1]; secret = base64.b32decode(d["key"].replace(" ", "")); self.assertIn(d["key"].replace(" ", ""), d["uri"]); now = lambda: twofa.code(secret, int(clock_[0] // 30)); self.assertFalse(L.two.on())
+                self.assertEqual(T({"confirm": "000000" if now() != "000000" else "111111"})[0], 422); self.assertFalse(L.two.on()); used = now(); spare = T({"confirm": used[:3] + " " + used[3:]})[1]["spare"]; self.assertEqual((len(set(spare)), L.two.on()), (8, True))
+                self.assertEqual([self.call(port, "GET", "/api/home", Cookie=x)[0] for x in (other, mine)], [401, 200])  # chi era entrato con la sola password esce
+                # accesso: password giusta, poi codice; mai due volte lo stesso
+                st, j, ck = go("/api/login", {"password": P}); self.assertEqual((st, j["code"], j["wrong"], ck), (401, True, False, "")); self.assertNotIn("code", go("/api/login", {"password": "no", "code": now()})[1]); self.assertEqual(go("/api/login", {"password": P, "code": used})[0], 401)
+                clock_[0] += 60; c = now(); self.assertEqual([go("/api/login", {"password": P, "code": c})[0] for _ in range(2)], [200, 401]); self.assertEqual([go("/api/login", {"password": P, "code": x})[0] for x in (spare[0].upper(), spare[0])], [200, 401]); self.assertEqual(L.two.view()["spare"], 7)
+                # da fuori vale lo stesso; la conferma di una modifica chiede solo la password
+                with unittest.mock.patch.object(auth.Access, "email", lambda *a: "max@esempio.it"): self.assertTrue(go("/api/login", {"password": P}, at=tun)[1]["code"])
+                self.assertEqual(go("/api/reauth", {"password": P}, mine)[0], 200)
+                # tre codici sbagliati con la password giusta: qualcuno la conosce. Poi si aspetta
+                L.fails = L.wrong = 0; bad = [go("/api/login", {"password": P, "code": "abc"})[0] for _ in range(5)]; self.assertEqual(bad, [401] * 5); self.assertEqual(sum("conosce la password" in a["message"] for a in s.alarms(None)), 1); clock_[0] += 60; self.assertEqual(go("/api/login", {"password": P, "code": now()})[0], 429); L.until = L.fails = 0
+                # segreto e codici non escono: ne' dalle pagine, ne' dalle copie, ne' dal registro
+                seen = json.dumps([self.call(port, "GET", x, Cookie=mine)[1] for x in ("/api/twofa", "/api/settings", "/api/caps", "/api/status")]) + json.dumps(s.store.rows("SELECT * FROM audit")); self.assertNotIn(secret.hex(), seen); self.assertNotIn(d["key"], seen); self.assertIn("twofa", backup.HIDDEN)
+                # nuovi codici, poi spento: sempre con password e codice
+                self.assertEqual(T({"off": True, "password": P})[0], 422); self.assertTrue(L.two.on()); again = T({"spare": True, "password": P, "code": now()})[1]["spare"]; self.assertEqual(len(again), 8); self.assertEqual(go("/api/login", {"password": P, "code": spare[1]})[0], 401); self.assertEqual(T({"off": True, "password": P, "code": again[0]})[0], 200); self.assertEqual(go("/api/login", {"password": P})[0], 200)
+                # chi ha perso tutto passa dal container
+                s.store.set_meta(twofa.KEY, {"secret": "00" * 20, "spare": []}); self.assertTrue(L.two.on())
+                with unittest.mock.patch.object(setup, "_load", lambda c: ("", {"database": s.store.one("SELECT file FROM pragma_database_list")["file"]})), unittest.mock.patch("builtins.print"): setup.disable_2fa("x")
+                self.assertFalse(L.two.on())
+            finally: s.stop.set(); th.join(20)
 
     def test_setup(self):
         from unittest import mock
@@ -2344,6 +2376,8 @@ class EndToEnd(unittest.TestCase):
                 self.assertEqual(go("GET", "/api/console", **k).status, 200)
                 with unittest.mock.patch.object(auth.Access, "email", lambda *a: "max@esempio.it"):  # ingresso di Cloudflare: non esiste
                     for m, p in (("GET", "/console"), ("GET", "/xterm.js"), ("GET", "/api/console"), ("POST", "/api/console/open")): self.assertEqual(go(m, p, {"password": "password-di-prova"} if m == "POST" else None, tun, **k).status, 404, p)
+                s.store.set_meta(twofa.KEY, {"secret": "00" * 20, "spare": [twofa._hash("aaaabbbbcccc")], "last": 0}); self.assertTrue(json.loads(go("GET", "/api/console", **k).read())["twofa"])  # con la verifica accesa la console vuole anche il codice
+                r = go("POST", "/api/console/open", {"password": "password-di-prova"}, **k); self.assertEqual((r.status, "codice" in r.read().decode(), s.console.now), (422, True, None)); self.assertEqual(go("POST", "/api/console/open", {"password": "password-di-prova", "code": "aaaa-bbbb-cccc"}, **k).status, 200); s.console._end(s.console.now); s.store.write("DELETE FROM meta WHERE k='twofa'"); s.login.fails = 0
                 r = go("POST", "/api/console/open", {"password": "sbagliata"}, **k); self.assertEqual((r.status, "errata" in r.read().decode(), s.console.now), (422, True, None))
                 self.assertEqual(go("POST", "/api/console/open", {"password": "password-di-prova"}, **k, Origin="https://altro.it").status, 403)
                 x = json.loads(go("POST", "/api/console/open", {"password": "password-di-prova", "cols": 90, "rows": 30}, **k).read())["id"]

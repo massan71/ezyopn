@@ -1,9 +1,10 @@
 """Console di OPNsense nel browser, con il client ssh del container. Spenta finche' non si esegue «ezyopn --enable-console».
 
-Non c'e' nell'ingresso di Cloudflare. A ogni apertura serve la password dell'app; quella di OPNsense la chiede ssh e passa di qui senza
+Non c'e' nell'ingresso di Cloudflare. A ogni apertura serve la password dell'app, con il codice se la verifica in due passaggi e' accesa; quella di OPNsense la chiede ssh e passa di qui senza
 essere conservata ne' scritta nei registri. La chiave di OPNsense si conferma all'attivazione: se cambia, ssh si rifiuta di collegarsi.
 """
 import errno, fcntl, hmac, logging, os, re, secrets, select, signal, struct, subprocess, termios, threading, time
+from .auth import NeedCode
 from .rules import RuleError
 
 log = logging.getLogger("console")
@@ -79,10 +80,11 @@ class Console:
         if not s or not hmac.compare_digest(s.id.encode(), str(id).encode()): raise RuleError("La console è chiusa.")
         return s
 
-    def view(self): return {"user": self.user, "host": self.host, "port": self.port, "open": bool(self.now)}
+    def view(self): return {"user": self.user, "host": self.host, "port": self.port, "open": bool(self.now), "twofa": self.login.two.on()}
 
     def open(self, b, tok):
-        r = self.login.attempt(str(b.get("password", "")), tok)
+        try: r = self.login.attempt(str(b.get("password", "")), tok, b.get("code"))
+        except NeedCode as e: raise RuleError(str(e)) from None
         if r is None: raise RuleError("Password dell'app errata.")
         if type(r) is int: raise RuleError(f"Troppi tentativi. Riprova tra {r} secondi.")
         if (old := self.now): self._end(old, "Aperta da un'altra pagina.")

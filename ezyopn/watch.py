@@ -167,6 +167,10 @@ class Watch(threading.Thread):
             elif re.search("check for|verifica|controlla", t, re.I): add("ok", "Nessun aggiornamento noto per OPNsense", v)
             else: add("info", "Aggiornamenti di OPNsense", f"{v}. Controlla in Impostazioni, Aggiornamento di OPNsense.")
         optional("Aggiornamenti di OPNsense", "Lobby: Dashboard", updates)
+        two = self.svc.login.two.view()
+        if not two["on"]: add("info", "Si entra con la sola password", "Accendi la verifica in due passaggi in Impostazioni: serve anche un codice dal telefono.")
+        elif two["spare"] < 3: add("warn", "Codici di riserva quasi finiti", f"Ne restano {two['spare']}. Creane di nuovi in Impostazioni, Verifica in due passaggi.")
+        else: add("ok", "Verifica in due passaggi accesa")
         q = [w.name(m) for m, d in w.devices.items() if d.get("quarantine")]
         if q: add("warn", "Un dispositivo in quarantena" if len(q) == 1 else f"{len(q)} dispositivi in quarantena", ", ".join(q[:5]) + ". Decidi se accettare o lasciare isolato.")
         elif self.svc.control: add("ok" if self.svc.house.quarantine() else "info", "Quarantena dei nuovi dispositivi " + ("attiva" if self.svc.house.quarantine() else "spenta"), "" if self.svc.house.quarantine() else "Accendila in Impostazioni: chi arriva resta isolato finché non lo accetti.")

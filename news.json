@@ -1,4 +1,18 @@
 {
+ "0.69": {
+  "en": [
+   "Two-step verification: besides the password, a 6-digit code from an app on your phone. Turn it on in Settings.",
+   "It protects the login, at home and from outside, and every opening of the OPNsense console.",
+   "If someone knows your password but not the code, you get an alarm.",
+   "Eight recovery codes, and a command from Proxmox if you lose those too."
+  ],
+  "it": [
+   "Verifica in due passaggi: oltre alla password, un codice a 6 cifre da un'app sul telefono. Si accende in Impostazioni.",
+   "Protegge l'accesso, da casa e da fuori, e ogni apertura della console di OPNsense.",
+   "Se qualcuno conosce la password ma non il codice, ricevi un allarme.",
+   "Otto codici di riserva, e un comando da Proxmox se perdi anche quelli."
+  ]
+ },
  "0.68": {
   "en": [
    "The trap is much harder to recognise: real Windows error pages, a PowerShell that remembers the files you write, remote desktop and SQL Server that answer like the real ones, SSH that no longer lets everyone in at the third attempt.",

@@ -5,6 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 from . import lang
+from .auth import NeedCode
 from .ettore import AiError
 from .inventory import plain
 from .opnsense import OpnError
@@ -102,18 +103,20 @@ def make(bind, port, token, login, reads, writes, access=None, tls=None, guarded
             u = urlsplit(self.path)
             if u.path == "/api/ha" and ha: return self.reply(lambda b: ha[2]({k: x[0] for k, x in parse_qs(u.query).items()}, b), body) if self.bearer(ha[0]) else self.out(401, {"error": "token non valido"})
             if self.path == "/api/login":
-                r = login.attempt(str(body.get("password", "")))
+                try: r = login.attempt(str(body.get("password", "")), code=body.get("code"))
+                except NeedCode as e: return self.out(401, {"error": str(e), "code": True, "wrong": e.wrong})
                 if r is None: return self.out(401, {"error": "Password errata"})
                 if isinstance(r, int): return self.out(429, {"error": f"Troppi tentativi. Riprova tra {r} secondi"})
                 return self.out(200, {"ok": True}, cookie=self.cookie(r, 7 * 86400))
             if not login.valid(self.session()): return self.out(401, {"error": "accesso richiesto"})
             if console and self.path in ("/api/console/open", "/api/console/input", "/api/console/size", "/api/console/close"):
                 return self.reply(lambda b: getattr(console, self.path.rpartition("/")[2])(b, self.session()), body)
+            if self.path == "/api/twofa": return self.reply(lambda b: login.two_step(b, self.session()), body)
             if self.path == "/api/logout":
                 login.logout(self.session())
                 return self.out(200, {"ok": True}, cookie=self.cookie("", 0))
             if self.path == "/api/reauth":
-                r = login.attempt(str(body.get("password", "")), renew=self.session())
+                r = login.attempt(str(body.get("password", "")), renew=self.session(), two=False)  # la sessione e' gia' nata con il codice
                 if r is None: return self.out(403, {"error": "Password errata", "reauth": True})
                 if isinstance(r, int): return self.out(429, {"error": f"Troppi tentativi. Riprova tra {r} secondi"})
                 return self.out(200, {"ok": True})

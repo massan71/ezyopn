@@ -20,6 +20,8 @@
 <form id="ask">
 <label for="pw">Password di EzyOpn</label>
 <input id="pw" type="password" autocomplete="current-password" required>
+<label for="code" hidden>Codice a 6 cifre</label>
+<input id="code" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" maxlength="20" placeholder="123456" hidden>
 <button class="main">Apri la console</button>
 <div id="say" role="alert"></div>
 <p>Poi il terminale ti chiede la password dell'utente di OPNsense. EzyOpn non la conserva.</p>

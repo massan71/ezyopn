@@ -32,7 +32,7 @@ async function api(path, body) {
   const j = await r.json().catch(() => ({}));
   if (r.status === 403 && j.reauth && path !== "/api/reauth") { await reauth(); return api(path, body); } // modifica da fuori casa
   if (r.status === 401 && path !== "/api/login") throw new NeedLogin(j.password_set !== false);
-  if (!r.ok) throw new Error(j.error || "Errore " + r.status);
+  if (!r.ok) throw Object.assign(new Error(j.error || "Errore " + r.status), { code: j.code, wrong: j.wrong });
   return j;
 }
 
@@ -325,15 +325,17 @@ function chat() {
 }
 function info(a, b, c) { return el("div", { class: "row" }, el("div", {}, el("b", {}, a), b ? el("small", {}, b) : null), el("div", { class: "num" }, c)); }
 
+const codeBox = id => el("input", { id, inputmode: "text", autocomplete: "one-time-code", autocapitalize: "none", spellcheck: "false", maxlength: 20, placeholder: "123456" });
 function login(set) {
   nav.hidden = true;
   const pw = el("input", { id: "pw", type: "password", autocomplete: "current-password", required: true }), say = el("div", { class: "mute", role: "alert" });
-  const go = el("button", { class: "main" }, "Entra");
+  const go = el("button", { class: "main" }, "Entra"), two = codeBox("code"), more = el("div", { class: "stack", hidden: true }, el("label", { for: "code" }, "Codice"), two, el("div", { class: "mute" }, "Senza telefono puoi scrivere un codice di riserva."));
   view.replaceChildren(el("div", { class: "head" }, el("div", {}, el("div", { class: "brand" }, el("img", { src: "/icon.svg", alt: "", width: 64, height: 64 }), "EzyOpn"), el("h1", {}, "Accedi"))),
     set ? el("form", { class: "card", onsubmit: async e => {
       e.preventDefault(); go.disabled = true;
-      try { await api("/api/login", { password: pw.value }); show(); } catch (x) { say.textContent = x.message; go.disabled = false; pw.select(); }
-    } }, el("label", { for: "pw" }, "Password"), pw, go, say)
+      try { await api("/api/login", { password: pw.value, code: two.value }); show(); }
+      catch (x) { go.disabled = false; if (x.code) { more.hidden = false; two.required = true; say.textContent = x.wrong ? x.message : ""; two.select(); two.focus(); } else { say.textContent = x.message; pw.select(); } }
+    } }, el("label", { for: "pw" }, "Password"), pw, more, go, say)
       : el("div", { class: "card" }, "Manca la password. Impostala nell'LXC con il comando --set-password, poi ricarica questa pagina."));
 }
 async function logout() { try { await api("/api/logout", {}); } catch { /* si torna comunque all'accesso */ } show(); }
@@ -344,7 +346,7 @@ function fail(x, where) {
   view.prepend(el("div", { class: "warn net", role: "alert" }, x.message));
 }
 // Pagine senza una voce propria nel menu, e la voce sotto cui stanno.
-const UNDER = { inquiry: "alarms", device: "devices", scan: "devices", dns: "filters", ready: "filters", opnsense: "settings", rule: "rules", habits: "alarms", watch: "alarms", list: "alarms", group: "people", mode: "modes", proposals: "claude", update: "settings", backup: "settings", address: "settings", notify: "settings", names: "settings" };
+const UNDER = { inquiry: "alarms", device: "devices", scan: "devices", dns: "filters", ready: "filters", opnsense: "settings", rule: "rules", habits: "alarms", watch: "alarms", list: "alarms", group: "people", mode: "modes", proposals: "claude", update: "settings", backup: "settings", address: "settings", twofa: "settings", notify: "settings", names: "settings" };
 // Le sezioni del menu: ognuna raccoglie le sue pagine. Sul telefono si apre l'elenco, sul computer sono già tutte in vista.
 const SECTIONS = {
   control: ["Controllo", { people: ["Persone e gruppi", "Orari, tempo al giorno, pausa"], filters: ["Filtri", "Pubblicità, siti pericolosi, categorie"], rules: ["Regole", "Blocchi su misura e ultime modifiche"], countries: ["Paesi", "Ferma il traffico con interi paesi"], modes: ["Modalità", "Notte, ospiti, vacanza"] }],
@@ -378,6 +380,6 @@ async function show(jump) {
   } catch (x) { if (mine === run) fail(x); }
 }
 addEventListener("hashchange", () => show(true));
-const refresh = () => { if (!document.hidden && !nav.hidden && !/^#(rule$|ettore|group|mode\/|vpn|countries|update|backup|address|census|doors|dns|ready|opnsense|protection|habits|logs|list|world|trap)/.test(location.hash) && !document.querySelector("dialog, button:disabled, details[open]") && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName)) show(); };
+const refresh = () => { if (!document.hidden && !nav.hidden && !/^#(rule$|ettore|group|mode\/|vpn|countries|update|backup|address|twofa|census|doors|dns|ready|opnsense|protection|habits|logs|list|world|trap)/.test(location.hash) && !document.querySelector("dialog, button:disabled, details[open]") && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName)) show(); };
 setInterval(refresh, 30000);
 document.addEventListener("visibilitychange", refresh);

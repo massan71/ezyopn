@@ -8,7 +8,7 @@ from .rules import RuleError
 log = logging.getLogger("backup")
 MAGIC, KEEP, OUTSIDE = b"EZYOPN1\n", {"notte": 7, "aggiornamento": 3, "mano": 3}, "/backup"
 TABLES = ["devices", "groups", "members", "rules", "holds", "kinds", "meta"]
-HIDDEN = {"backup_key", "claude_models"}  # la chiave delle copie non va nelle copie
+HIDDEN = {"backup_key", "claude_models", "twofa"}  # la chiave delle copie non va nelle copie, e nemmeno il segreto dei codici
 NAME = re.compile(r"ezyopn-\d{8}-\d{6}-(notte|aggiornamento|mano)\.bak")
 
 

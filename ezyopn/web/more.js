@@ -1332,8 +1332,32 @@ Object.assign(pages, {
         caps.control ? el("div", { class: "row" }, el("div", {}, el("b", {}, "Orologio di casa per tutti"), el("small", {}, "Chi chiede l'ora a Internet la riceve da OPNsense. Solo IPv4")), sw(ck.on, "Orologio di casa per tutti", async () => { try { await api("/api/clock", { on: !ck.on }); await show(); } catch (x) { fail(/403/.test(x.message) ? new Error("Manca un permesso: in OPNsense aggiungi all'utente ezyopn «Firewall: NAT: Destination NAT».") : x, say); } })) : null),
       el("div", { class: "card" }, el("b", {}, "Riepilogo del mattino"), opts([["", "Mai"], ["07:00", "7:00"], ["08:00", "8:00"], ["09:00", "9:00"]], s.brief, v => save({ brief: v })), el("div", { class: "mute" }, caps.ai_auto ? "Lo scrive Ettore, con i numeri di EzyOpn." : "Con i numeri di EzyOpn. Se attivi Ettore con Ollama, lo scrive lui.")),
       el("h2", {}, "Sistema"), el("div", { class: "card list" }, door("#update", "Aggiornamento di EzyOpn", caps.update ? "Nuova versione disponibile" : "Controlla e installa da qui"),
-        caps.control ? door("#opnsense", "Aggiornamento di OPNsense", "Con un punto di ripristino prima di cominciare") : null, door("#backup", "Copia di sicurezza", "Impostazioni di EzyOpn e OPNsense, cifrate"), door("#address", "Indirizzo di EzyOpn", "L'IP con cui si apre l'app e a cui arrivano i log")),
+        caps.control ? door("#opnsense", "Aggiornamento di OPNsense", "Con un punto di ripristino prima di cominciare") : null, door("#backup", "Copia di sicurezza", "Impostazioni di EzyOpn e OPNsense, cifrate"), door("#twofa", "Verifica in due passaggi", caps.twofa ? "Accesa: serve anche il codice del telefono" : "Spenta: si entra con la sola password"), door("#address", "Indirizzo di EzyOpn", "L'IP con cui si apre l'app e a cui arrivano i log")),
       caps.ha ? null : el("h2", {}, "Home Assistant e Alexa"), caps.ha ? null : off("--enable-ha")];
+  },
+  async twofa() {
+    const t = await api("/api/twofa"), say = saying(), top = [back("Impostazioni", "#settings"), el("h1", {}, "Verifica in due passaggi")];
+    const pw = el("input", { id: "tpw", type: "password", autocomplete: "current-password", required: true }), two = codeBox("tcode"), box = el("div", { class: "stack" });
+    const fields = [el("label", { for: "tpw" }, "Password di EzyOpn"), pw, ...(t.on ? [el("label", { for: "tcode" }, "Codice"), two] : [])];
+    const ask = (body, then) => async () => { say.textContent = ""; try { await then(await api("/api/twofa", { ...body, password: pw.value, code: two.value })); } catch (x) { fail(x, say); two.value = ""; } };
+    const codes = (list, first) => { const keep_ = el("button", { class: "main", onclick: () => show() }, "Li ho salvati"); box.replaceChildren(el("div", { class: "card" }, el("b", {}, first ? "Accesa. Salva questi codici di riserva" : "Nuovi codici di riserva"), el("div", {}, "Servono se perdi il telefono. Ognuno vale una volta sola, e non li vedrai più: tienili fuori dal telefono."), el("pre", { translate: "no" }, list.join("\n")),
+      navigator.clipboard ? act("Copia", "", async () => navigator.clipboard.writeText(list.join("\n")), say) : null, keep_)); getCaps(); box.scrollIntoView({ block: "start" }); };
+    const begin = d => {
+      const n = d.qr.length, art = document.createElementNS("http://www.w3.org/2000/svg", "svg"), path = document.createElementNS("http://www.w3.org/2000/svg", "path"), first = codeBox("tnew"), said = saying();
+      art.setAttribute("viewBox", `-4 -4 ${n + 8} ${n + 8}`); art.setAttribute("class", "qr"); art.setAttribute("role", "img"); art.setAttribute("aria-label", "Codice QR da inquadrare"); art.setAttribute("shape-rendering", "crispEdges");
+      path.setAttribute("d", d.qr.flatMap((r, y) => [...r].flatMap((c, x) => c === "1" ? `M${x} ${y}h1v1h-1z` : [])).join("")); art.append(path);
+      box.replaceChildren(el("form", { class: "card", onsubmit: async e => { e.preventDefault(); try { codes((await api("/api/twofa", { confirm: first.value })).spare, true); } catch (x) { fail(x, said); first.select(); } } },
+        el("b", {}, "1. Aggiungi EzyOpn all'app dei codici"), el("div", { class: "mute" }, "Va bene qualsiasi app: Google Authenticator, Microsoft Authenticator, 1Password, Password di Apple."), art,
+        el("a", { class: "btn center", href: d.uri }, "Sono già sul telefono: apri l'app"), el("details", {}, el("summary", {}, "Oppure scrivi la chiave a mano"), el("pre", { translate: "no" }, d.key)),
+        el("label", { for: "tnew" }, "2. Scrivi il codice che ti mostra"), first, el("button", { class: "main" }, "Accendi"), said));
+      first.required = true; box.scrollIntoView({ block: "start" });
+    };
+    box.append(...(t.on ? [
+      el("div", { class: "card" }, el("b", {}, "Accesa"), el("div", { class: "mute" }, `Dal ${when(t.since)}. Codici di riserva rimasti: ${t.spare}.`), el("div", {}, "Dopo la password serve il codice dell'app, a ogni accesso e a ogni apertura della console di OPNsense.")),
+      el("details", { class: "card" }, el("summary", {}, el("b", {}, "Cambia o spegni")), el("div", {}, ...fields, act("Nuovi codici di riserva", "", ask({ spare: true }, d => codes(d.spare)), say), act("Cambia telefono", "", ask({ start: true }, begin), say), act("Spegni", "stop", ask({ off: true }, async () => { await getCaps(); await show(); }), say), say))]
+      : [el("form", { class: "card", onsubmit: e => { e.preventDefault(); ask({ start: true }, begin)(); } }, el("div", {}, "Oltre alla password, EzyOpn chiederà un codice a 6 cifre che cambia ogni 30 secondi, da un'app sul telefono. Chi scopre la password non entra lo stesso."), ...fields, el("button", { class: "main" }, "Comincia"), say)]));
+    return [...top, box, el("div", { class: "mute" }, "Hai perso telefono e codici di riserva? Dalla shell di Proxmox, con l'ID del container al posto di ID:"), el("pre", {}, "pct exec ID -- /usr/local/sbin/ezyopn --disable-2fa"),
+      el("div", { class: "mute" }, "Claude, Home Assistant e gli script usano chiavi loro, e continuano a funzionare senza codice.")];
   },
   async notify() {
     const [s] = await Promise.all([api("/api/settings"), getCaps()]), say = saying(), sw = swich, ntfy = s.sinks.ntfy, top = [back("Impostazioni", "#settings"), el("h1", {}, "Notifiche")];

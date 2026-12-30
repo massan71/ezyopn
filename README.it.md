@@ -441,6 +441,7 @@ Dentro il container:
 | `ezyopn --check` | Elenca i dispositivi letti da OPNsense |
 | `ezyopn --test` | Prova in sola lettura tutte le funzioni, senza mostrare nomi o indirizzi |
 | `ezyopn --set-password` | Cambia la password dell'app |
+| `ezyopn --disable-2fa` | Toglie la verifica in due passaggi, se hai perso il telefono e i codici di riserva |
 | `ezyopn --enable-control` | Attiva pausa, blocco e regole |
 | `ezyopn --disable-control` | Toglie da OPNsense ciò che EzyOpn ha creato |
 | `ezyopn --enable-ai` | Collega Ettore a Ollama |
@@ -527,6 +528,10 @@ Da fuori casa, le modifiche chiedono di nuovo la password se sono passati più d
 La porta 8788 accetta solo richieste con una firma valida di Access e una delle tue email; dopo serve comunque la password di EzyOpn. Non pubblicare mai la pagina di OPNsense.
 
 Se Internet non funziona, l'app resta raggiungibile dalla rete locale.
+
+## Verifica in due passaggi
+
+In Impostazioni, Verifica in due passaggi. Oltre alla password, EzyOpn chiede un codice a 6 cifre da una qualsiasi app dei codici (TOTP, RFC 6238), a ogni accesso e a ogni apertura della console di OPNsense. Segreto e codice QR nascono in casa e non passano da servizi esterni; il segreto non sta nelle copie di sicurezza. Ogni codice vale una volta, e chi ha la password giusta ma sbaglia tre codici fa scattare un allarme. Le chiavi di Claude, di Home Assistant e il token di sola lettura non lo chiedono.
 
 ## API
 

@@ -53,11 +53,11 @@ $("ask").onsubmit = async e => {
     $("term").hidden = false;
     if (!term) build(); else term.reset();
     fit.fit();
-    const r = await post("open", { password: $("pw").value, cols: term.cols, rows: term.rows });
-    id = r.id; $("pw").value = ""; $("ask").hidden = true; $("end").hidden = $("keys").hidden = false; fit.fit(); term.focus(); listen(id);
-  } catch (x) { $("say").textContent = x.message; $("term").hidden = true; $("pw").select(); }
+    const r = await post("open", { password: $("pw").value, code: $("code").value, cols: term.cols, rows: term.rows });
+    id = r.id; $("pw").value = $("code").value = ""; $("ask").hidden = true; $("end").hidden = $("keys").hidden = false; fit.fit(); term.focus(); listen(id);
+  } catch (x) { $("say").textContent = x.message; $("term").hidden = true; $("code").value = ""; (/codic|code/i.test(x.message) ? $("code") : $("pw")).select(); }
   b.disabled = false;
 };
 $("end").onclick = () => { const x = id; shut("Console chiusa."); post("close", { id: x }).catch(() => {}); };
 addEventListener("pagehide", () => { if (id) navigator.sendBeacon("/api/console/close", new Blob([JSON.stringify({ id })], { type: "application/json" })); });
-fetch("/api/console").then(r => r.status === 401 ? location.href = "/" : r.json()).then(c => { if (c?.host) $("what").textContent = `${c.user}@${c.host}`; else { $("ask").hidden = true; $("what").textContent = "La console non è attiva"; } }).catch(() => {});
+fetch("/api/console").then(r => r.status === 401 ? location.href = "/" : r.json()).then(c => { if (c?.host) { $("what").textContent = `${c.user}@${c.host}`; $("code").hidden = $("ask").querySelector("[for=code]").hidden = !c.twofa; $("code").required = c.twofa; } else { $("ask").hidden = true; $("what").textContent = "La console non è attiva"; } }).catch(() => {});

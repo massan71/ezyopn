@@ -459,6 +459,7 @@ Inside the container:
 | `ezyopn --check` | Lists the devices read from OPNsense |
 | `ezyopn --test` | Tests all features read-only, without showing names or addresses |
 | `ezyopn --set-password` | Changes the app password |
+| `ezyopn --disable-2fa` | Removes two-step verification, if you lost the phone and the recovery codes |
 | `ezyopn --enable-control` | Enables pause, block and rules |
 | `ezyopn --disable-control` | Removes from OPNsense what EzyOpn created |
 | `ezyopn --enable-ai` | Connects Ettore to Ollama |
@@ -518,6 +519,10 @@ From outside, changes ask for the password again if more than ten minutes have p
 Port 8788 accepts only requests with a valid Access signature and one of your emails; after that the EzyOpn password is still required. Never publish the OPNsense page.
 
 If the Internet is down, the app stays reachable from the local network.
+
+## Two-step verification
+
+In Settings, Two-step verification. Besides the password, EzyOpn asks for a 6-digit code from any authenticator app (TOTP, RFC 6238), at login and every time the OPNsense console is opened. The secret and the QR code are created at home and go through no outside service; the secret is not in the backups. Each code works once, and whoever has the right password but gets three codes wrong raises an alarm. The keys of Claude, Home Assistant and the read-only token do not ask for it.
 
 ## API
 

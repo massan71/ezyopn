@@ -326,6 +326,7 @@ def restore(config, path):
             if os.path.exists(f): shutil.chown(f, "ezyopn", "ezyopn")
         subprocess.run(["systemctl", "start", "ezyopn"])
     print("Fatto. Ripristinati: " + "; ".join(done) + f".\nQuello che c'era prima è in {aside}. Se è un'installazione nuova, imposta la password con --set-password.")
+    print("La verifica in due passaggi non sta nelle copie: se la usavi, riaccendila da Impostazioni.")
 
 
 def enable_claude(config):
@@ -674,6 +675,17 @@ Lascia chiusa la porta SSH verso Internet.
     write(HOSTS, lines, 0o640)
     _store(config, text, "console", {"enabled": True, "user": user, "port": int(port)})
     print("Fatto. Nell'app apri Avanzate.")
+
+
+def disable_2fa(config):
+    """Per chi ha perso il telefono: chi arriva qui comanda gia' il container."""
+    import contextlib, sqlite3
+    from .twofa import KEY
+    _, c = _load(config)
+    with contextlib.closing(sqlite3.connect(c.get("database", "/var/lib/ezyopn/ezyopn.db"), timeout=10)) as db:
+        n = db.execute("DELETE FROM meta WHERE k=?", (KEY,)).rowcount
+        db.commit()
+    print("Verifica in due passaggi tolta: per entrare basta la password. Puoi riaccenderla dall'app, in Impostazioni." if n else "La verifica in due passaggi è già spenta.")
 
 
 def disable_console(config):
