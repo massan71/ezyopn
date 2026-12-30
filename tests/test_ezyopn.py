@@ -2,7 +2,7 @@ import ipaddress, base64, hashlib, http.client, io, json, os, re, shutil, socket
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from datetime import date, datetime
-from ezyopn import twofa, leaks, life, mirror, apps, auth, backup, census, cipher, clock, console, control, detective, dhcp, dns, fingerbank, fixed, doctor, ettore, habits, household, line, lookout, mcp, naming, notify, opnsense, omada, phone, protect, ready, reputation, rules, shaper, scanner, setup, signs, sites, speed, tunnel, update, events, filterlog, inventory, traffic, watch, upgrade, wifi, logs, trap
+from ezyopn import twofa, leaks, life, mirror, apps, auth, backup, census, cipher, clock, console, control, detective, dhcp, dns, ears, impostor, fingerbank, fixed, doctor, ettore, habits, household, line, lookout, mcp, naming, notify, opnsense, omada, phone, protect, ready, reputation, rules, shaper, scanner, setup, signs, sites, speed, tunnel, update, events, filterlog, inventory, traffic, watch, upgrade, wifi, logs, trap
 from ezyopn.__main__ import Service
 from ezyopn.store import Store
 from ezyopn.opnsense import Opnsense, OpnError
@@ -95,6 +95,66 @@ class Unit(unittest.TestCase):
         good = P(M, (53, b"\x03"), (55, b"\x01"))
         for bad in (b"", good[:200], good[:-3], P(M, (53, b"\x05"), (55, b"\x01")), P(M, (53, b"\x01")), P(M, (53, b"\x01"), (55, b"\x01"), op=2), os.urandom(300)): self.assertIsNone(dhcp.parse(bad))
         self.assertIsNone(dhcp.parse(good[:-1] + bytes([60, 200, 1])))  # lunghezza falsa
+
+    # --- impostori: pacchetti scritti a mano, come quelli visti in una rete di prova
+    ME, FW, EVIL = "020000000002", "020000000001", "020000000004"
+
+    def frames(self):
+        H, udp4 = bytes.fromhex, lambda src, dst, sp, dp, body, frag=0: struct.pack("!BBHHHBBH4s4s", 0x45, 0, 28 + len(body), 0, frag, 64, 17, 0, socket.inet_aton(src), socket.inet_aton(dst)) + struct.pack("!HHHH", sp, dp, 8 + len(body), 0) + body
+        eth = lambda src, kind, body: b"\xff" * 6 + H(src) + H(kind) + body
+        arp_ = lambda src, ip, op=2: eth(src, "0806", H("0001080006040002" if op == 2 else "0001080006040001") + H(src) + socket.inet_aton(ip) + bytes(6) + socket.inet_aton("10.9.0.9")) + bytes(18)
+        offer = lambda src, ip, kind=2: eth(src, "0800", udp4(ip, "255.255.255.255", 67, 68, b"\x02\x01\x06\0" + bytes(232) + H("63825363") + bytes([53, 1, kind, 54, 4]) + socket.inet_aton(ip) + b"\x03\x04" + socket.inet_aton("10.9.0.4") + b"\x06\x04" + socket.inet_aton("10.9.0.4") + b"\xff"))
+        six = lambda src, proto, hop, body: eth(src, "86dd", struct.pack("!IHBB", 6 << 28, len(body), proto, hop) + ipaddress.IPv6Address("fe80::4").packed + ipaddress.IPv6Address("ff02::1").packed + body)
+        ra = lambda src, flags, life, opts=b"", hop=255: six(src, 58, hop, struct.pack("!BBHBBHII", 134, 0, 0, 64, flags, life, 0, 0) + opts)
+        return arp_, offer, ra, lambda src, kind=2: six(src, 17, 64, struct.pack("!HHHH", 547, 546, 20, 0) + bytes([kind, 1, 2, 3]) + bytes(12)), eth, udp4
+
+    def test_ears(self):
+        E, (arp_, offer, ra, six, eth, udp4) = ears, self.frames(); own = bytes.fromhex(self.ME); P = lambda f: E.parse(f, own)
+        self.assertEqual(P(arp_(self.EVIL, "10.9.0.1")), {"k": "arp", "mac": "02:00:00:00:00:04", "from": "02:00:00:00:00:04", "ip": "10.9.0.1"}); self.assertIsNone(P(arp_(self.EVIL, "0.0.0.0"))); self.assertIsNone(P(arp_(self.ME, "10.9.0.2")))
+        self.assertEqual(P(offer(self.EVIL, "10.9.0.4")), {"k": "dhcp", "mac": "02:00:00:00:00:04", "ip": "10.9.0.4", "router": ["10.9.0.4"], "dns": ["10.9.0.4"]}); self.assertIsNone(P(offer(self.EVIL, "10.9.0.4", 6)))
+        rdnss = b"\x19\x03" + bytes(22); self.assertEqual([(r["life"], r["managed"], r["dns"]) for r in map(P, (ra(self.EVIL, 0, 1800), ra(self.EVIL, 0xC0, 0), ra(self.EVIL, 0, 0, b"\x01\x01" + bytes(6) + rdnss), ra(self.EVIL, 0, 0)))], [(1800, False, False), (0, True, False), (0, False, True), (0, False, False)]); self.assertIsNone(P(ra(self.EVIL, 0, 1800, hop=64)))
+        self.assertEqual(P(six(self.EVIL))["k"], "dhcp6"); self.assertIsNone(P(six(self.EVIL, 1)))
+        for f in (arp_, lambda *a: offer(self.EVIL, "10.9.0.4"), lambda *a: ra(self.EVIL, 0, 9, rdnss)):  # pacchetti tagliati o rovinati: mai un'eccezione
+            x = f(self.EVIL, "10.9.0.1")
+            for n in range(0, len(x), 3): P(x[:n]); P(x[:n] + os.urandom(len(x) - n))
+        # le nostre domande sono ben fatte, e il nostro stesso ascolto dei nomi le ignora
+        d = E.discover(own); self.assertEqual((d[:6], d[12:14], E.total(d[14:34]), struct.unpack("!HH", d[34:38])), (b"\xff" * 6, b"\x08\0", 0, (68, 67))); self.assertIsNone(dhcp.parse(d[42:]))
+        for q, proto in ((E.solicit(own, ipaddress.IPv6Address("fe80::2").packed), 17), (E.routers(own, ipaddress.IPv6Address("fe80::2").packed), 58)): b = q[54:]; self.assertEqual((q[20], struct.unpack("!H", q[18:20])[0], E.total(q[22:54] + struct.pack("!II", len(b), proto) + b)), (proto, len(b), 0))
+        # il filtro del kernel, eseguito qui passo per passo
+        prog = [struct.unpack("HBBI", E.program()[i:i + 8]) for i in range(0, len(E.program()), 8)]
+        def passes(f):
+            pc = a = x = 0
+            while True:
+                c, t, n, k = prog[pc]; pc += 1
+                if c == 0x06: return bool(k)
+                at = k + (x if c == 0x48 else 0)
+                if c in (0x28, 0x48, 0x30, 0xB1) and at + (1 if c in (0x30, 0xB1) else 2) > len(f): return False
+                if c in (0x28, 0x48): a = struct.unpack("!H", f[at:at + 2])[0]
+                elif c == 0x30: a = f[at]
+                elif c == 0xB1: x = 4 * (f[at] & 15)
+                elif c == 0x15: pc += t if a == k else n
+                elif c == 0x45: pc += t if a & k else n
+                else: self.fail(hex(c))
+        self.assertTrue(all(map(passes, (arp_(self.EVIL, "10.9.0.1"), offer(self.EVIL, "10.9.0.4"), ra(self.EVIL, 0, 0), six(self.EVIL))))); web = eth(self.EVIL, "0800", udp4("10.9.0.4", "10.9.0.2", 53, 40000, bytes(300)))
+        self.assertFalse(any(map(passes, (web, d, eth(self.EVIL, "0800", udp4("10.9.0.4", "10.9.0.2", 67, 68, bytes(300), 5)), E.routers(own, bytes(16)), eth(self.EVIL, "88cc", bytes(60))))))
+
+    def test_liars(self):
+        # un finto computer che risponde a tutto, solo su questa macchina
+        def answer(reply):
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(("127.0.0.1", 0)); s.settimeout(.2); run = [True]
+            def go():
+                while run[0]:
+                    try: p, a = s.recvfrom(2000)
+                    except OSError: continue
+                    if r := reply(p): s.sendto(r, a)
+            threading.Thread(target=go, daemon=True).start(); return s, run
+        yes = lambda p: p[:2] + b"\x84\0\0\0\0\1\0\0\0\0" + p[12:] + b"\0\0\0\x1e\0\4\x7f\0\0\1"
+        with unittest.mock.patch.object(ears, "ask", lambda n, me, f=ears.ask: {(h, "127.0.0.9") for h, _ in f(n, "127.0.0.2", .4)}): 
+            for reply, want in ((yes, ["LLMNR", "NetBIOS", "mDNS"]), (lambda p: None, None), (lambda p: p[:2] + b"\x84\3" + p[4:6] + b"\0\0" + p[8:], None), (lambda p: yes(p[:12] + b"\x05altro\0" + p[-4:]), None), (lambda p: p, None)):
+                s, run = answer(reply)
+                with unittest.mock.patch.object(ears, "PLACES", {k: s.getsockname() for k in ears.PLACES}): r = ears.liars("127.0.0.2", ears.ask)
+                run[0] = False; self.assertEqual(r[0]["how"] if r else None, want)
+        names = {ears.invent() for _ in range(50)}; self.assertGreater(len(names), 45); self.assertTrue(all(len(n) <= 15 for n in names)); once = iter(({("mDNS", "10.9.0.7")}, set())); self.assertEqual(ears.liars("x", lambda n, me: next(once)), [])  # una volta sola non basta
 
     def test_scanner(self):
         C = scanner.choose; T = "id: x\ninfo:\n  severity: {}\n  tags: {}\n{}"
@@ -439,6 +499,39 @@ class EndToEnd(unittest.TestCase):
             s.stop.set(); th.join(20)
         self.assertFalse(th.is_alive())
 
+    def test_impostors(self):
+        self.arp.append(arp("192.168.1.42", self.TV, "TV", "IoT")); s, th = self.service(); I = s.impostors; FW, X, Y = "00:00:00:00:00:01", "02:00:00:00:00:04", "02:00:00:00:00:05"
+        try:
+            self.assertTrue(wait(lambda: s.last_sync)); told = lambda: [a["message"] for a in s.store.rows("SELECT message FROM alarms WHERE kind IN ('threat', 'strange') ORDER BY id DESC")]; own = s.fw.own_arp(); self.assertEqual(own.get("192.168.1.1"), FW)
+            I.hear({"k": "arp", "mac": X, "ip": "192.168.1.1"}); self.assertEqual((I.view()["on"], I.view()["found"], os.path.exists(I.flag)), (False, [], False))  # spento non giudica
+            I.save({"on": True}); self.assertTrue(os.path.exists(I.flag)); I.own = own; H = lambda **k: I.hear(k)
+            # cio' che e' normale: OPNsense stesso, un hub Thread, un indirizzo passato di mano, chi risponde per un Mac che dorme
+            H(k="arp", mac=FW, ip="192.168.1.1"); H(k="dhcp", mac=FW, ip="192.168.1.1", router=["192.168.1.1"]); H(k="ra", mac=FW, ip="fe80::1", life=1800, managed=True, dns=True); H(k="ra", mac=X, ip="fe80::4", life=0, managed=False, dns=False); H(k="arp", mac=X, ip="192.168.1.60"); H(k="arp", mac=Y, ip="192.168.1.60"); H(k="arp", mac=X, ip="8.8.8.8"); H(k="arp", mac="00:00:5e:00:01:07", ip="192.168.1.1"); H(k="arp", mac="boh", ip="192.168.1.1")
+            self.assertEqual((told(), I.found()), ([], {}))
+            H(k="arp", mac=X, ip="192.168.1.1"); H(k="arp", mac=X, ip="192.168.1.1"); H(k="ra", mac=X, ip="fe80::4", life=0, managed=True, dns=False); H(k="dhcp6", mac=Y, ip="fe80::5"); H(k="dhcp", mac=self.TV, ip="192.168.1.42", router=["192.168.1.42"]); H(k="name", mac="", ip="192.168.1.42", how=["LLMNR"])
+            t = told(); self.assertEqual(len(t), 5); self.assertTrue(all(any(x in m for m in t) for x in ("l'indirizzo di OPNsense, 192.168.1.1", "router IPv6", "impostazioni IPv6", "TV distribuisce indirizzi", "nomi di computer che non esistono")), t); self.assertEqual(I.found()[f"router:{X}"]["n"], 2); self.assertEqual(I.found()["names:" + self.TV]["mac"], self.TV)
+            H(k="arp", mac=X, ip="192.168.1.60"); H(k="arp", mac=Y, ip="192.168.1.60"); self.assertIn("stesso indirizzo, 192.168.1.60", told()[0])  # A, B, A, B
+            # chi si prende gli indirizzi di tre dispositivi
+            now = time.time(); row = lambda i, m: {"ip": f"192.168.1.{i}", "mac": m}; before = [row(i, f"02:00:00:00:01:{i:02x}") for i in (71, 72, 73, 74)]; n = len(told()); I.table(before, now); I.table(before[:2] + [row(73, Y), row(74, Y)], now + 60); self.assertEqual(len(told()), n); I.table([row(i, Y) for i in (71, 72, 73, 74)], now + 120); self.assertIn("4 altri dispositivi", told()[0])
+            # identita': il primo sistema vale; la persona puo' accettare il secondo
+            ident = lambda v, f="1,3": I.identity({"mac": self.TV, "fp": f, "vendor": v}); n = len(told()); ident("android-dhcp-14"); ident("android-dhcp-15"); ident("boh"); self.assertEqual(len(told()), n); ident("dhcpcd-9"); self.assertIn("si presenta come Linux, prima era Android", told()[0]); key = f"identity:{self.TV}:Linux"; I.save({"mine": key}); self.assertNotIn(key, I.found()); ident("dhcpcd-9"); ident("android-dhcp-14"); self.assertEqual(len(told()), n + 1); ident("MSFT 5.0"); self.assertEqual(len(told()), n + 2)
+            self.assertEqual([impostor.family(*x) for x in (("1,121,3,6,15,108", ""), ("1,3,6", ""), ("", "udhcp 1.36"), ("", "MSFT 5.0"))], ["Apple", "", "Linux", "Windows"])
+            # chiavi SSH: una nuova in piu' va bene, tutte diverse no; poi vale quella accettata
+            s.store.write("INSERT INTO census VALUES(?,1,?,'[]','[]',1)", (self.TV, json.dumps([{"port": 22, "name": "SSH", "info": "", "risk": ""}]))); ks = [["ssh-rsa A"]]; I.keys = lambda ip, port: ks[0]; n = len(told())
+            with unittest.mock.patch.object(impostor.shutil, "which", lambda x: "/usr/bin/" + x):
+                for k in (["ssh-rsa A"], ["ssh-rsa A", "ssh-ed25519 B"], ["ssh-ed25519 B"], []): ks[0] = k; I.locks()
+                self.assertEqual(len(told()), n); ks[0] = ["ssh-rsa Z"]; I.locks(); I.locks(); self.assertEqual(len(told()), n + 1); self.assertIn("chiave SSH", told()[0]); I.save({"mine": f"key:{self.TV}:22"}); I.locks(); self.assertNotIn(f"key:{self.TV}:22", I.found())
+            with unittest.mock.patch.object(impostor.shutil, "which", lambda x: None): I.locks(); self.assertIn("openssh-client", I.key_error)
+            # Wi-Fi: stesso nome, altro apparecchio
+            box = omada.Controller.__new__(omada.Controller); box.cid = box.site = "abcdefgh"; asked = []; box.rows = lambda m, p: asked.append((m, p)) or [{"ssid": "Casa", "bssid": "AA-BB-CC-00-00-01", "security": 0, "nearestAp": "Studio", "lastSeen": time.time() * 1000}, {"ssid": "Vicino", "bssid": "AA-BB-CC-00-00-02", "security": 3, "lastSeen": time.time() * 1000}, {"ssid": "Casa", "bssid": "AA-BB-CC-00-00-03", "security": 3, "lastSeen": 1000}]
+            s.omada = unittest.mock.Mock(nets={"Casa": []}, box=box, error=None, partial=None, ask=lambda f, *a: f(*a)); n = len(told()); I.twins(); I.twins(); self.assertEqual(len(told()), n + 1); self.assertIn("«Casa» come la tua, ma non viene da un tuo access point, e non ha password. La vede Studio", told()[0]); self.assertEqual(asked[0], ("GET", "/openapi/v1/abcdefgh/sites/abcdefgh/insight/rogueaps")); s.omada = None
+            # «e' mio»: non torna piu', finche' non si cambia idea
+            k = f"router:{X}"; I.save({"mine": k}); H(k="arp", mac=X, ip="192.168.1.1"); self.assertNotIn(k, I.found()); self.assertEqual([m["key"] for m in I.view()["mine"]], [k]); I.save({"forget": k}); H(k="arp", mac=X, ip="192.168.1.1"); self.assertIn(k, I.found()); self.assertRaises(rules.RuleError, I.save, {"mine": "x"}); self.assertTrue(any("impostori in casa" in x["title"] for x in s.watch.security()))
+            # il canale vero, dal processo che ascolta
+            c = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM); c.sendto(b"non json", I.path); c.sendto(b'{"k": "alive", "v6": true}', I.path); self.assertTrue(wait(lambda: I.pulse and I.v6)); c.close(); self.assertIsNone(I.trouble() if not I.error else None); I.pulse = I.on_at = 1; I.error = None; self.assertIn("ezyopn-ears", I.trouble())
+            I.save({"on": False}); self.assertEqual((I.view()["found"], os.path.exists(I.flag), s.store.meta("impostor_keys")), ([], False, None))
+        finally: s.stop.set(); th.join(20)
+
     def test_leaks(self):
         self.assertEqual(hashlib.sha1(b"password").hexdigest()[:5].upper(), "5BAA6"); asked = []
         def ask(p): asked.append(p); return "1E4C9B93F3F0682250B6CF8331B7EE68FD8:42\r\n" + "0" * 35 + ":0"
@@ -538,7 +631,7 @@ class EndToEnd(unittest.TestCase):
         hidden = iter(["corta", "x", KEY, SECRET, "breve", "password-di-prova", "diversa-diversa", "password-di-prova", "password-di-prova"])
         with mock.patch("builtins.input", lambda q: next(typed)), mock.patch("getpass.getpass", lambda q: next(hidden)), mock.patch("subprocess.run") as run, mock.patch("builtins.print"):
             setup.run(d + "/ezyopn.toml")
-        self.assertEqual([c.args[0][-1] for c in run.call_args_list if "restart" in c.args[0]], ["ezyopn", "ezyopn-dhcp"])
+        self.assertEqual([c.args[0][-1] for c in run.call_args_list if "restart" in c.args[0]], ["ezyopn", "ezyopn-dhcp", "ezyopn-ears"])
         import tomllib
         c = tomllib.load(open(d + "/ezyopn.toml", "rb"))
         self.assertEqual((c["opnsense"]["fingerprint"], c["opnsense"]["dhcp"], c["syslog"]["allow_from"]), (self.fp, "none", ["127.0.0.1"]))

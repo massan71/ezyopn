@@ -51,6 +51,7 @@ class Names(threading.Thread):
             if self.store.one("SELECT COUNT(*) n FROM hosts")["n"] > 2000: self.store.write("DELETE FROM hosts WHERE mac NOT IN (SELECT mac FROM devices)")  # MAC inventati a raffica
             self.store.write("INSERT INTO hosts VALUES(?,?,?) ON CONFLICT DO UPDATE SET name=excluded.name, ts=excluded.ts", (mac, name, time.time()))
         if self.svc.finger: self.svc.finger.hear(r)
+        self.svc.impostors.identity(r)
 
     def run(self):
         try: os.unlink(self.path)

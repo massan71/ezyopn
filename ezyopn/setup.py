@@ -111,6 +111,7 @@ def run(config):
     subprocess.run(["systemctl", "enable", "ezyopn"], check=True, capture_output=True)
     subprocess.run(["systemctl", "restart", "ezyopn"], check=True)
     subprocess.run(["systemctl", "restart", "ezyopn-dhcp"], capture_output=True)  # i nomi che i dispositivi dichiarano: se non parte, il resto funziona
+    subprocess.run(["systemctl", "restart", "ezyopn-ears"], capture_output=True)
     me = my_ip(ip)
     print(f"\nEzyOpn è attivo.\n\n  App:  https://{me}:{c['api']['port']}   (il browser avvisa: il certificato è autofirmato)\n"
           f"\n  Ultimo passo in OPNsense, System > Settings > Logging > Remote:\n"

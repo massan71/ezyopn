@@ -182,6 +182,10 @@ class Watch(threading.Thread):
         if not m["on"]: add("info", "Non sai come ti vede Internet", "Accendi il controllo in Sicurezza, Visto da Internet: EzyOpn chiede a Shodan quali porte risultano aperte sul tuo indirizzo.")
         elif strange: add("warn", "Da Internet si vedono porte che non risultano aperte da te", "Porte " + ", ".join(strange[:8]) + ". Dettagli in Visto da Internet.")
         elif m["ts"]: add("ok", "Da Internet non si vedono porte inattese")
+        i = self.svc.impostors
+        if not i.on(): add("info", "Nessuno controlla gli impostori", "Accendi il controllo in Sicurezza, Impostori: ti avvisa se in casa qualcuno finge di essere il router o un altro dispositivo.")
+        elif f := i.found(): add("warn", "Un possibile impostore in casa" if len(f) == 1 else f"{len(f)} possibili impostori in casa", next(iter(f.values()))["text"] + ". Dettagli in Impostori.")
+        elif not i.trouble(): add("ok", "Nessun impostore in casa")
         q = [w.name(m) for m, d in w.devices.items() if d.get("quarantine")]
         if q: add("warn", "Un dispositivo in quarantena" if len(q) == 1 else f"{len(q)} dispositivi in quarantena", ", ".join(q[:5]) + ". Decidi se accettare o lasciare isolato.")
         elif self.svc.control: add("ok" if self.svc.house.quarantine() else "info", "Quarantena dei nuovi dispositivi " + ("attiva" if self.svc.house.quarantine() else "spenta"), "" if self.svc.house.quarantine() else "Accendila in Impostazioni: chi arriva resta isolato finché non lo accetti.")

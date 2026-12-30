@@ -37,7 +37,7 @@ W
 chmod 0755 /usr/local/sbin/ezyopn
 install -m 0644 deploy/ezyopn.service /etc/systemd/system/ezyopn.service
 install -m 0644 deploy/ezyopn-tunnel.service /etc/systemd/system/ezyopn-tunnel.service
-install -m 0644 deploy/ezyopn-dhcp.service deploy/ezyopn-scan.service /etc/systemd/system/
+install -m 0644 deploy/ezyopn-dhcp.service deploy/ezyopn-ears.service deploy/ezyopn-scan.service /etc/systemd/system/
 if [ -x /opt/ezyopn-nuclei/nuclei ]; then (cd /opt/ezyopn && python3 -B -m ezyopn.scanner --install) || say "Nuclei stays at the previous version." "Nuclei resta alla versione di prima."; fi
 install -m 0755 deploy/ezyopn-update.py /usr/local/sbin/ezyopn-update
 install -m 0644 deploy/ezyopn-update.service deploy/ezyopn-update.path /etc/systemd/system/
@@ -46,5 +46,6 @@ install -m 0644 deploy/ezyopn-net.service deploy/ezyopn-net.path /etc/systemd/sy
 systemctl daemon-reload
 systemctl enable --now ezyopn-update.path >/dev/null 2>&1 || say "Warning: updating from the app is not active." "Attenzione: l'aggiornamento dall'app non è attivo."
 systemctl enable --now ezyopn-net.path >/dev/null 2>&1 || true
+systemctl enable ezyopn-ears >/dev/null 2>&1 || true
 systemctl enable ezyopn-dhcp >/dev/null 2>&1 || say "Warning: the names declared by devices will not arrive." "Attenzione: i nomi che i dispositivi dichiarano non arriveranno."
-if systemctl is-active --quiet ezyopn; then systemctl restart ezyopn; systemctl restart ezyopn-dhcp || true; systemctl try-restart ezyopn-scan || true; say "EzyOpn updated." "EzyOpn aggiornato."; else say "Installed. Now run: ezyopn --setup" "Installato. Ora esegui: ezyopn --setup"; fi
+if systemctl is-active --quiet ezyopn; then systemctl restart ezyopn; systemctl restart ezyopn-dhcp || true; systemctl restart ezyopn-ears || true; systemctl try-restart ezyopn-scan || true; say "EzyOpn updated." "EzyOpn aggiornato."; else say "Installed. Now run: ezyopn --setup" "Installato. Ora esegui: ezyopn --setup"; fi

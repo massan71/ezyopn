@@ -188,6 +188,11 @@ class Controller:
         """I dispositivi esclusi, chiunque li abbia esclusi."""
         return {mac(c.get("mac")) for c in self.rows("GET", self.base() + "/insight/clients") if c.get("block") is True} - {""}
 
+    def strangers(self):
+        """Le reti Wi-Fi dei vicini gia' viste dagli access point: [{ssid, bssid, open, near, seen}]. Solo lettura dell'ultima scansione."""
+        return [{"ssid": clean(str(x.get("ssid") or ""), 60), "bssid": mac(x.get("bssid")), "open": x.get("security") == 0, "near": clean(str(x.get("nearestAp") or ""), 60), "seen": (number(x.get("lastSeen"), 0, 10**14) or 0) / 1000}
+                for x in self.rows("GET", self.base() + "/insight/rogueaps") if mac(x.get("bssid"))]
+
     def radios(self, m):
         """[{band, channel, busy}] di un access point."""
         r = self.call("GET", f"{self.base()}/aps/{m.upper().replace(':', '-')}/radios")

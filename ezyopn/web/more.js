@@ -1155,6 +1155,28 @@ Object.assign(pages, {
       el("div", { class: "mute" }, "Alla scadenza si chiudono anche i collegamenti in corso di quel dispositivo. Se EzyOpn è spento in quel momento, la porta resta aperta finché non riparte."),
       el("div", { class: "mute" }, "Se davanti a OPNsense c'è un altro router, la porta va aperta anche lì. Con alcuni operatori l'indirizzo è condiviso e non si può entrare da fuori. Per entrare solo tu usa Tailscale: non serve aprire niente.")].flat();
   },
+  async impostors() {
+    const top = [up(), el("h1", {}, "Impostori")], m = await api("/api/impostors"), say = saying();
+    const set = async (b, wait) => { await api("/api/impostors", b); if (wait) await new Promise(r => setTimeout(r, wait)); await show(); };
+    if (!m.on) return [...top, el("div", { class: "card" }, el("b", {}, "Scopri chi finge di essere un altro"), el("div", {}, "Chi è già dentro casa può spacciarsi per il router, o per un tuo dispositivo, e leggere password e traffico. EzyOpn se ne accorge e ti avvisa."),
+      el("div", { class: "mute" }, "Ascolta la rete e ogni mezz'ora fa qualche domanda innocua, a cui dovrebbe rispondere solo OPNsense o nessuno. Non blocca niente e niente esce di casa."), act("Accendi", "main", () => set({ on: true }, 6000), say), say)];
+    const row = (t, about, state) => info(t, about, state), quiet = k => m.found.some(f => k.includes(f.kind)) ? "Da vedere" : "Tutto bene";
+    const ear = k => !m.listening ? "In attesa" : quiet(k);
+    return [...top, m.error ? el("div", { class: "warn" }, m.error) : null,
+      m.found.length ? m.found.map(f => { const s = saying(); return el("div", { class: "card warn" }, el("div", { class: "tag" }, when(f.last) + (f.n > 1 ? `, ${num(f.n)} volte` : "")), el("b", {}, f.text + "."),
+        f.device ? el("a", { href: "#device/" + encodeURIComponent(f.device) }, "Apri il dispositivo") : f.mac ? el("div", { class: "mute" }, "MAC " + f.mac) : null,
+        act("È mio, va bene", "", async () => { if (!confirm("Riconoscerlo come tuo?\n\nEzyOpn non avviserà più per questo.")) return show(); await set({ mine: f.key }); }, s), act("Togli dall'elenco", "", () => set({ seen: f.key }), s), s); })
+        : el("div", { class: "card ok" }, el("b", {}, m.listening ? "Nessun impostore" : "Sto cominciando ad ascoltare"), el("div", { class: "mute" }, m.asked ? `Ultimo giro di domande: ${when(m.asked)}.` : "Il primo giro di domande dura pochi secondi.")),
+      el("h2", {}, "Cosa controllo"), el("div", { class: "card list" },
+        row("Finto router", "Chi dice di avere l'indirizzo di OPNsense, o si prende quelli di molti", ear(["router", "middle"])), row("Finto computer", "Chi risponde a nomi inventati per rubare password", ear(["names"])),
+        row("Finto router IPv6", m.v6 || !m.listening ? "Chi si offre come router IPv6" : "Qui posso solo ascoltare: nel container IPv6 è spento", ear(["ipv6"])), row("Finto server DHCP", "Chi distribuisce indirizzi al posto di OPNsense", ear(["dhcp"])),
+        row("Stesso indirizzo per due", "Due dispositivi che si contendono un indirizzo", ear(["twin"])), row("Cambio di identità", "Un dispositivo che si presenta come un altro sistema", m.ident ? quiet(["identity"]) : "Sto imparando"),
+        row("Chiavi SSH", m.key_error || (m.keys ? `${m.keys} dispositivi controllati` : m.scanned ? "Nessun dispositivo con SSH nell'ultima scansione" : "Prima serve una Scansione della rete"), m.keys ? quiet(["key"]) : "Fermo"),
+        m.wifi ? row("Wi-Fi gemello", m.wifi.error || "Tra le reti già viste da Omada. Per aggiornarle avvia in Omada la scansione dei Rogue AP: per un momento scollega i dispositivi", m.wifi.error ? "Fermo" : quiet(["wifi"])) : null),
+      m.mine.length ? el("details", { class: "card" }, el("summary", {}, el("b", {}, "Riconosciuti come tuoi")), el("div", {}, ...m.mine.map(x => el("div", {}, el("div", {}, x.text + "."), act("Ricomincia ad avvisare", "", () => set({ forget: x.key }), say))))) : null,
+      el("div", { class: "mute" }, "EzyOpn vede solo la rete in cui si trova. Un attacco rivolto a un solo dispositivo può sfuggirgli."),
+      act("Controlla adesso", "", () => set({ now: true }, 8000), say), act("Spegni", "", async () => { if (!confirm("Spegnere il controllo?\n\nSi cancella anche ciò che ha imparato.")) return show(); await set({ on: false }); }, say), say].flat();
+  },
   async mirror() {
     const top = [up(), el("h1", {}, "Visto da Internet")], m = await api("/api/mirror"), say = saying(), tag = { open: "Aperta da te", past: "Aperta da te fino a poco fa", strange: "Non risulta aperta da te", unknown: "Non so se l'hai aperta tu" };
     const set = async (b, wait) => { await api("/api/mirror", b); if (wait) await new Promise(r => setTimeout(r, 4000)); await show(); };

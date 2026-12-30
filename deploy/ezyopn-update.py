@@ -81,7 +81,7 @@ def swap(old):
     os.rename(old, APP)
     os.rename(APP + ".scambio", old)
     subprocess.run(["systemctl", "restart", "ezyopn"])
-    subprocess.run(["systemctl", "try-restart", "ezyopn-dhcp", "ezyopn-scan"])
+    subprocess.run(["systemctl", "try-restart", "ezyopn-dhcp", "ezyopn-ears", "ezyopn-scan"])
 
 
 def back(old):

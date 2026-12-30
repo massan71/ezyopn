@@ -1,0 +1,23 @@
+[Unit]
+Description=EzyOpn, ascolto di chi si spaccia per un altro nella rete di casa
+After=network-online.target ezyopn.service
+Wants=network-online.target
+ConditionPathExists=/etc/ezyopn/ezyopn.toml
+
+[Service]
+User=ezyopn
+Group=ezyopn
+WorkingDirectory=/opt/ezyopn
+ExecStart=/usr/bin/python3 -B -m ezyopn.ears
+Restart=on-failure
+RestartSec=30
+AmbientCapabilities=CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_RAW
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+MemoryMax=64M
+
+[Install]
+WantedBy=multi-user.target

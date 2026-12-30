@@ -541,6 +541,18 @@ In Impostazioni, Verifica in due passaggi. Oltre alla password, EzyOpn chiede un
 
 **Apparecchi senza più aggiornamenti.** Ogni giorno EzyOpn scarica le date di [endoflife.date](https://endoflife.date) (MIT) e il [catalogo CISA](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) delle falle sfruttate (pubblico dominio), e li consulta in casa: nessun nome di dispositivo esce. Il modello viene dal nome, da Fingerbank e dalla scansione della rete. Se non è certo, EzyOpn tace: scrivere il modello nel nome del dispositivo aiuta. Un modello nel catalogo non prova che il tuo apparecchio sia ancora vulnerabile. Gli oggetti di casa sono coperti solo in parte.
 
+## Impostori
+
+Spento finché non lo accendi, in Sicurezza. Ti avvisa quando un dispositivo dentro casa finge di essere un altro:
+
+- **Router:** chi dice di avere un indirizzo di OPNsense, o si prende quelli di tre o più dispositivi in pochi minuti. Gli indirizzi veri li dice OPNsense stesso.
+- **DHCP e IPv6:** chi distribuisce indirizzi o si offre come router IPv6. Gli hub Matter e Thread, che si annunciano senza offrirsi come router, vengono ignorati.
+- **Nomi inventati:** ogni mezz'ora EzyOpn chiede alla rete, via LLMNR, mDNS e NetBIOS, un computer che non esiste. Chi risponde due volte, a due nomi diversi, sta mentendo.
+- **Stesso indirizzo per due dispositivi**, **un dispositivo che cambia sistema** con lo stesso MAC, e **una chiave SSH cambiata** sui dispositivi trovati dalla scansione della rete.
+- **Wi-Fi:** reti con il tuo nome da un access point non tuo, tra quelle già viste da Omada. EzyOpn non avvia mai quella scansione, perché scollega i dispositivi.
+
+Non blocca niente. Ciò che riconosci come tuo non torna più. Ascolta un processo a parte, `ezyopn-ears`, con il solo permesso `CAP_NET_RAW` e un filtro nel kernel che lascia passare ARP, annunci dei router IPv6 e risposte DHCP. Non risponde mai a nessuno. EzyOpn vede solo la rete in cui si trova, e un attacco rivolto a un solo dispositivo può sfuggirgli.
+
 ## API
 
 Per script e controlli c'è un token in sola lettura, `EZYOPN_APP_TOKEN` in `secrets.env`:

@@ -1,4 +1,18 @@
 {
+ "0.72": {
+  "en": [
+   "Impostors: an alert if someone inside the home pretends to be the router, a DHCP server, an IPv6 router or a computer that does not exist. Off until you turn it on, in Security.",
+   "It also notices two devices on the same address, a device that changes identity, and a server whose SSH key changed.",
+   "With Omada, it looks for Wi-Fi networks with your name that are not yours.",
+   "It blocks nothing: you decide, and what you recognise as yours is not reported again."
+  ],
+  "it": [
+   "Impostori: un avviso se dentro casa qualcuno finge di essere il router, un server DHCP, un router IPv6 o un computer che non esiste. Spento finché non lo accendi, in Sicurezza.",
+   "Si accorge anche di due dispositivi sullo stesso indirizzo, di uno che cambia identità e di un server con la chiave SSH cambiata.",
+   "Con Omada, cerca le reti Wi-Fi che hanno il tuo nome ma non sono tue.",
+   "Non blocca niente: decidi tu, e ciò che riconosci come tuo non torna più."
+  ]
+ },
  "0.71": {
   "en": [
    "Log: every address has its name next to it, for your devices and for the Internet.",

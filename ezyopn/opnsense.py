@@ -238,6 +238,11 @@ class Opnsense:
                      interface=a.get("intf_description") or a.get("intf"))
                 for a in r if not a.get("permanent") and not a.get("expired")]
 
+    def own_arp(self):
+        """{indirizzo: MAC} di OPNsense stesso, detto da lui: sono le righe permanenti della sua tabella."""
+        r = self.get(ARP)
+        return {str(a["ip"]): str(a["mac"]).lower() for a in r if a.get("permanent") and a.get("ip") and a.get("mac")} if isinstance(r, list) else {}
+
     def leases(self, kind=None):
         kind = kind or self.dhcp
         if kind == "none":

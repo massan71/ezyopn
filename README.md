@@ -532,6 +532,18 @@ In Settings, Two-step verification. Besides the password, EzyOpn asks for a 6-di
 
 **Devices without updates.** Every day EzyOpn downloads the dates of [endoflife.date](https://endoflife.date) (MIT) and the [CISA catalog](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) of exploited flaws (public domain), and consults them at home: no device name goes out. The model comes from the name, from Fingerbank and from the network scan. When it is not certain, EzyOpn says nothing: writing the model in the device name helps. A model in the catalog is not proof that your device is still vulnerable. Home devices are only partly covered.
 
+## Impostors
+
+Off until you turn it on, in Security. It alerts you when a device inside the home pretends to be another:
+
+- **Router:** who claims an address of OPNsense, or takes those of three or more devices within minutes. The real addresses come from OPNsense itself.
+- **DHCP and IPv6:** who hands out addresses or offers itself as an IPv6 router. Matter and Thread hubs, which announce themselves without offering to be the router, are ignored.
+- **Made-up names:** every half hour EzyOpn asks the network, via LLMNR, mDNS and NetBIOS, for a computer that does not exist. Whoever answers twice, to two different names, is lying.
+- **Same address for two devices**, **a device that changes system** with the same MAC, and **an SSH key that changed** on the devices found by the network scan.
+- **Wi-Fi:** networks with your name from an access point that is not yours, among those already seen by Omada. EzyOpn never starts that scan, because it disconnects devices.
+
+It blocks nothing. What you recognise as yours is not reported again. The listener is a separate process, `ezyopn-ears`, with only `CAP_NET_RAW` and a filter in the kernel that lets through ARP, IPv6 router announcements and DHCP answers. It never answers anyone. EzyOpn sees only the network it is in, and an attack aimed at a single device can escape it.
+
 ## API
 
 For scripts and checks there is a read-only token, `EZYOPN_APP_TOKEN` in `secrets.env`. Texts in the answers are in Italian, as in the code:
