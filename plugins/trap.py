@@ -753,6 +753,7 @@ class Web(BaseHTTPRequestHandler):
         elif self.server.kind == "winrm": heads = [*([kind] if b else []), ("Server", self.face[0]), *more, day, size]
         else: heads = [kind, *more, ("Server", self.face[0]), ("X-Powered-By", self.face[1]), *([("X-Portal-Tenant", str(v.tenant))] if (v := self.book.open.get(self.client_address[0])) else []), day, size]
         if self.close_connection: heads.append(("Connection", "close"))
+        self.request_version = "HTTP/1.1"  # chi parla male riceve comunque una risposta intera: Python, da solo, toglierebbe le intestazioni
         self.send_response_only(code)
         for k, x in heads: self.send_header(k, x)
         self.end_headers()
@@ -773,6 +774,7 @@ class Web(BaseHTTPRequestHandler):
     def kernel(self, code, title, head, why):
         """Le risposte che in Windows da' il sistema, prima ancora di IIS."""
         b = f'<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN""http://www.w3.org/TR/html4/strict.dtd">\r\n<HTML><HEAD><TITLE>{title}</TITLE>\r\n<META HTTP-EQUIV="Content-Type" Content="text/html; charset=us-ascii"></HEAD>\r\n<BODY><h2>{head}</h2>\r\n<hr><p>HTTP Error {code}. {why}</p>\r\n</BODY></HTML>\r\n'.encode()
+        self.request_version = "HTTP/1.1"
         self.send_response_only(code, title)
         for k, x in (("Content-Type", "text/html; charset=us-ascii"), ("Server", "Microsoft-HTTPAPI/2.0"), ("Date", self.date_time_string()), ("Connection", "close"), ("Content-Length", str(len(b)))): self.send_header(k, x)
         self.close_connection = True
