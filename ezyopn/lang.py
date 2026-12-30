@@ -18,6 +18,7 @@ SEPS = (" · ", "\n", ". ", "; ", ": ", ", ", " (", ")", "«", "»")
 @functools.lru_cache(1)
 def _book():
     with open(FILE, encoding="utf-8") as f: d = json.load(f)
+    d = {**{k.strip(EDGE): v.strip(EDGE) for k, v in d.items() if k[0] in EDGE and "{" in k and sum(map(str.isalpha, k)) > 7}, **d}  # a sentence that continues another is also met alone
     exact, shapes = {k: v for k, v in d.items() if "{" not in k}, []
     for k, v in d.items():
         if "{" not in k: continue

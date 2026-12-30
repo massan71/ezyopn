@@ -660,7 +660,7 @@ class EndToEnd(unittest.TestCase):
             # lo stato: cosa va, cosa e' spento, cosa si e' fermato, con un solo avviso
             x = state(); self.assertEqual({k: x[k]["state"] for k in ("firewall", "control", "lists", "ntopng", "ai", "claude", "backup")}, {"firewall": "ok", "control": "ok", "lists": "off", "ntopng": "off", "ai": "off", "claude": "off", "backup": "ok"}); self.assertEqual(x["password"]["state"], "bad")
             s.protect.wake.wait = lambda t=None: s.stop.wait(t); s.house.change(protect={"ids": True}); s.protect.errors["ids"] = "HTTP 403 su x"; H.at = time.time(); H.tick(); msgs = lambda: [a["message"] for a in s.alarms(None) if a["kind"] == "health" and "Suricata" in a["message"]]; self.assertEqual(msgs(), []); H.since["ids"] -= 3600; H.tick(); H.tick(); self.assertEqual(len(msgs()), 1); self.assertIn("Intrusion Detection", state()["ids"]["fix"])
-            self.assertIn("ids", H.view()["since"]); self.assertIn("Suricata", s.home(None)["broken"]); got = mcp.Server(s).status({})["funzioni"]; self.assertIn({"nome": "Suricata", "stato": "ferma", "motivo": "HTTP 403 su x"}, got)
+            self.assertIn("ids", H.view()["since"]); self.assertIn("Suricata", s.home(None)["broken"]); got = mcp.Server(s).status({})["funzioni"]; self.assertIn({"funzione": "Suricata", "stato": "ferma", "motivo": "HTTP 403 su x"}, got)
             H.look(); self.assertEqual(state()["tail"]["state"], "off"); t = threading.Thread(target=int); t.start(); t.join(); s.parts["finto"] = t; self.assertIn("finto", state()["threads"]["text"])
             B.save({"off": True}); self.assertEqual((B.view()["on"], B.view()["files"]), (False, []))
         finally:
@@ -1031,6 +1031,8 @@ class EndToEnd(unittest.TestCase):
 
     def test_language(self):
         from ezyopn import mcp_en
+        for it, en in (("Porta a Trappola, si chiude il 04/01 alle 22:53.", "Port to Trap, it closes on 04/01 at 22:53."), ("Video: ha chiesto x.example. Dispositivo non riconosciuto: 192.168.1.9", "Video: asked for x.example. Device not recognised: 192.168.1.9"), ("Nuovo dispositivo: X. Ne hai già 6 della stessa marca", "New device: X. You already have 6 of the same brand"),
+                       ("Liberi 396 MB di memoria su 512 MB, 3,2 GB di disco su 4,1 GB", "396 MB of memory free out of 512 MB, 3.2 GB of disk out of 4.1 GB"), ("pericoloso", "dangerous")): self.assertEqual(lang.tr(it, "en"), en)
         with unittest.mock.patch.dict(os.environ, {"EZYOPN_MCP_TOKEN": "m" * 40}): s, th = self.controlled(mcp={"enabled": True}, notify={"enabled": True, "topic": "a" * 20})
         base = f"http://127.0.0.1:{s.web[0].server_port}"
         def rpc(method, **p):

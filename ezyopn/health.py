@@ -117,7 +117,7 @@ class Health(threading.Thread):
         total, free = memory()
         d = shutil.disk_usage(os.path.dirname(s.backup.folder) or "/")
         low, full = total and free < max(50, total * .08), d.free < 200e6 or d.used / d.total > .92
-        add("space", "Memoria e disco del container", "warn" if low or full else "ok", f"Liberi {size(free)} di memoria su {size(total)}, {d.free / 1e9:.1f} GB di disco su {d.total / 1e9:.1f}".replace(".", ","), "Nella shell di Proxmox: pct set 105 --memory 1024" if low else "Nella shell di Proxmox: pct resize 105 rootfs +2G" if full else "")
+        add("space", "Memoria e disco del container", "warn" if low or full else "ok", f"Liberi {size(free)} di memoria su {size(total)}, {d.free / 1e9:.1f} GB di disco su {d.total / 1e9:.1f} GB".replace(".", ","), "Nella shell di Proxmox: pct set 105 --memory 1024" if low else "Nella shell di Proxmox: pct resize 105 rootfs +2G" if full else "")
         return out
 
     def look(self):

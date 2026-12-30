@@ -5,7 +5,8 @@ const LOC = LANG === "it" ? "it-IT" : "en-GB", keep = new Set(), T = (() => {
   if (LANG === "it") return s => s;
   const MIXED = /(?<![\p{L}\d'’-])(il|lo|gli|di|del|della|dei|delle|che|non|con|una|sono|dal|dalla|alla|nel|nella|più|questo|questa|anche|ogni|è|cui|chi|ha)(?![\p{L}\d-])/giu, DECIMAL = /(?<![\d.,])(\d+),(\d+)(?= ?(?:[kMGT]?B|%|ms|Mbit|secondi|seconds)\b)/g;
   const exact = new Map(), shapes = [], done = new Map(), esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), SEPS = [" · ", "\n", ". ", "; ", ": ", ", ", " (", ")", "«", "»"];
-  for (const [k, v] of Object.entries(WORDS)) {
+  const lone = s => s.replace(/^[ .,:;]+|[ .,:;]+$/g, ""), book = { ...Object.fromEntries(Object.entries(WORDS).filter(([k]) => /^[ .,:;]/.test(k) && k.includes("{") && k.replace(/[^\p{L}]/gu, "").length > 7).map(([k, v]) => [lone(k), lone(v)])), ...WORDS }; // a sentence that continues another is also met alone
+  for (const [k, v] of Object.entries(book)) {
     if (!k.includes("{}")) { exact.set(k, v); continue; }
     const p = k.split("{}");
     shapes.push([p.join("").replace(/[^\p{L}]/gu, "").length, p.reduce((a, b) => b.length > a.length ? b : a), () => new RegExp("^" + p.map((x, i) => (i ? /\p{L}$/u.test(p[i - 1]) ? "([a-zà-ù]{0,4}|[ ,.:;(][\\s\\S]*?)" : "([\\s\\S]+?)" : "") + esc(x)).join("") + "$"), v]);
