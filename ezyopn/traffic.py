@@ -19,7 +19,8 @@ class Traffic(threading.Thread):
         super().__init__(daemon=True, name="traffic")
         self.svc, self.store, self.error, self.last = svc, svc.store, None, None
         self.open, self.secs = {}, EVERY  # collegamenti aperti all'ultima lettura, per la mappa
-        self.tests, self.ports, self.names, self.pool, self.seen, self.hour = {}, {}, {}, concurrent.futures.ThreadPoolExecutor(4, "rdns"), {}, 0
+        self.tests, self.ports, self.names, self.pool, self.seen, self.hour = {}, {}, {}, concurrent.futures.ThreadPoolExecutor(12, "rdns"), {}, 0
+        self.pending, self.asking = {}, threading.Lock()
 
     def measure(self, rows):
         """{(mac, destinazione): [scaricati, inviati]} dall'ultima lettura. In self.tests le nostre prove di velocita'."""
@@ -125,15 +126,20 @@ class Traffic(threading.Thread):
             if 0 <= (i := r["hour"] - now + 23) < 24: out.get(r["mac"], rest)[i] += r["n"]
         return {"macs": out, "rest": rest}
 
+    def _keep(self, ip, ask):
+        try: self.names[ip] = ask(ip)
+        finally: self.pending.pop(ip, None)
+
     def resolve(self, ips):
         """Nomi delle destinazioni, senza far aspettare: al massimo due secondi."""
         def ask(ip):
             try: return socket.gethostbyaddr(ip)[0][:120]
             except OSError: return ""
-        todo = {self.pool.submit(ask, ip): ip for ip in ips if ip and ip not in self.names}
-        done, _ = concurrent.futures.wait(todo, timeout=2)
         if len(self.names) > 5000: self.names.clear()
-        for f in done: self.names[todo[f]] = f.result()
+        with self.asking:
+            for ip in {ip for ip in ips if ip and ip not in self.names and ip not in self.pending}: self.pending[ip] = self.pool.submit(self._keep, ip, ask)
+            todo = [self.pending[ip] for ip in set(ips) if ip in self.pending]
+        concurrent.futures.wait(todo, timeout=2)  # chi arriva dopo resta per la prossima lettura
         return {ip: self.names.get(ip, "") for ip in ips}
 
     def where(self, mac, by="up", limit=40):

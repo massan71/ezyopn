@@ -917,8 +917,15 @@ Object.assign(pages, {
     const ask = more => api("/api/logs?" + new URLSearchParams({ text: seek.text, kind: seek.kind, mac: seek.mac, hours: seek.hours, ...more }));
     const [d, i] = await Promise.all([ask({}), api("/api/logs?info=1")]), say = saying(), c = d.chart, kinds = { blocks: "Blocco", passes: "Consentito", alarms: "Allarme", changes: "Modifica" };
     const day = t => new Date(t * 1000).toLocaleDateString(LOC, { day: "numeric", month: "short" });
-    const row = r => el("div", { class: "row" }, el("div", {}, el("small", {}, when(r.ts) + ", " + (kinds[r.kind] || "Evento").toLowerCase()), r.text, r.mac && r.mac !== seek.mac ? el("small", {}, el("a", { href: "#device/" + encodeURIComponent(r.mac) }, r.name)) : null));
-    const list = el("div", { class: "card list" }, ...d.rows.map(row)); let skip = d.rows.length;
+    const side = s => { const ip = s.port ? (s.ip.includes(":") ? `[${s.ip}]` : s.ip) + ":" + s.port : s.ip; return s.mine ? [el("b", { translate: "no" }, ip + " - "), el("b", {}, "il tuo indirizzo")] : [el("b", { translate: "no" }, s.name ? `${ip} - ${s.name}` : ip)]; };
+    const said = r => r.src ? [...side(r.src), el("span", {}, ` ${{ block: "bloccato", reject: "rifiutato", pass: "passato" }[r.act]} ${r.proto} verso `), ...side(r.dst)] : [r.text];
+    const row = r => el("div", { class: "row" }, el("div", {}, el("small", {}, when(r.ts) + ", " + (kinds[r.kind] || "Evento").toLowerCase()), ...said(r), r.mac && r.mac !== seek.mac ? el("small", {}, el("a", { href: "#device/" + encodeURIComponent(r.mac) }, r.name)) : null));
+    const list = el("div", { class: "card list" }, ...d.rows.map(row)); let skip = d.rows.length, late = 0;
+    const names = async () => { // i nomi lenti arrivano dopo: si rimettono solo le righe già in vista
+      if (!list.isConnected || skip !== d.rows.length) return;
+      try { const m = await ask({ end: d.end }); if (list.isConnected && skip === d.rows.length) { list.replaceChildren(...m.rows.map(row)); if (m.waiting && ++late < 4) setTimeout(names, 4000); } } catch {}
+    };
+    if (d.waiting) setTimeout(names, 4000);
     const next = act("Mostra i più vecchi", "", async () => { const m = await ask({ skip, end: d.end }); list.append(...m.rows.map(row)); skip += m.rows.length; next.hidden = !m.more; next.disabled = false; next.textContent = "Mostra i più vecchi"; }, say); next.hidden = !d.more;
     const box = el("input", { type: "search", "aria-label": "Cerca nel registro", placeholder: "Nome, indirizzo, porta o parola", value: seek.text, autocapitalize: "none", autocomplete: "off", spellcheck: "false" });
     const big = "licence" in i; // Splunk ci mette minuti a riavviarsi, VictoriaLogs un attimo
@@ -936,7 +943,7 @@ Object.assign(pages, {
         el("div", { class: "opts" }, ...[[30, "30 giorni"], [90, "90 giorni"], [180, "6 mesi"], [365, "1 anno"]].map(([n, t]) => el("button", { type: "button", "aria-pressed": String(i.days === n), onclick: async () => { if (n < i.days && !confirm(`Conservare solo ${t}?\n\nGli eventi più vecchi si cancellano.`)) return; try { await api("/api/logs", { days: n }); await restarting(); } catch (x) { fail(x, say); } } }, t))),
         act("Cancella tutto il registro", "stop", async () => { if (!confirm("Cancellare tutti gli eventi conservati?\n\nNon si può tornare indietro.")) return show(); await api("/api/logs", { wipe: true }); await restarting(); }, say),
         el("div", { class: "mute" }, "Per aggiornarlo o toglierlo, nella shell di Proxmox, con update oppure remove:"), el("pre", {}, CMD + (big ? "update splunk" : "update logs")))),
-      el("div", { class: "mute" }, "I siti visitati e gli avvisi sui siti non entrano nel registro.")];
+      el("div", { class: "mute" }, "I siti visitati e gli avvisi sui siti non entrano nel registro. Il nome di un indirizzo di Internet lo sceglie chi lo possiede: aiuta, ma non prova chi è. Molti non ne hanno uno.")];
   },
   async line() {
     await getCaps();

@@ -30,7 +30,7 @@ class Service:
         self.store = Store(cfg.get("database", "/var/lib/ezyopn/ezyopn.db"), cfg["siem"].get("max_queue", 200_000))
         self.stop, self.by_ip, self.inbox = threading.Event(), {}, queue.Queue(20_000)
         self.last_sync = self.fw_error = None
-        self.heard, self.parts = 0, {}
+        self.heard, self.parts, self.wan = 0, {}, []
         self.system, self.blocked, self.lost = {}, 0, 0
         self.deciding = threading.Lock()
         self.siem_on = cfg["siem"].get("enabled", True)
@@ -591,6 +591,9 @@ class Service:
         d = self.logs.read(self.logs.search, q.get("text"), q.get("kind") or None, q.get("mac") or None, hours, num("skip", 0), end=end, count=not num("skip", 0))
         w = self.world()
         out = {"rows": logs.rows(d["rows"], {m: w.name(m) for m in w.devices}), "end": end}
+        T = self.traffic
+        ask = lambda ips: (T.resolve(sorted(ips)), any(i in T.pending for i in ips)) if T else ({}, False)
+        out["waiting"] = logs.label(out["rows"], {m: w.name(m) for m in w.devices}, {w.firewall_ip: "OPNsense"}, set(self.wan), self.known.find, ask, traffic.outside)
         return {**out, "more": len(out["rows"]) == logs.PAGE, "chart": logs.chart(d["hits"], hours, end, self.tz) if "hits" in d else None, "error": self.sender and self.sender.error, "queued": self.store.queued()}
 
     def logs_save(self, b):
@@ -714,6 +717,7 @@ class Service:
                 e = filterlog.parse(raw.decode("utf-8", "replace"))
                 if not e: continue
                 denied = e["action"] in ("block", "reject")
+                if e["direction"] == "in" and e["dst"] not in self.wan and traffic.outside(e["src"]) and traffic.outside(e["dst"]): self.wan = [*self.wan[-9:], e["dst"]]  # arriva da Internet verso Internet: la destinazione siamo noi
                 late = denied and e["tracker"] not in causes and filterlog.leftover(e)  # scartato da OPNsense, non fermato da una regola
                 self.blocked += denied and not late
                 if denied and not late:

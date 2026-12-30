@@ -1,5 +1,5 @@
 """Registro degli eventi: gli eventi del SIEM conservati in casa, nel plugin con VictoriaLogs o con Splunk, e la ricerca per l'app e per Claude."""
-import time
+import re, time
 from datetime import datetime, timedelta
 from .apps import Plugin, PluginError  # noqa: F401
 from .inventory import clean
@@ -56,7 +56,30 @@ def rows(found, names):
         kind = SETS.get(r.get("event.dataset"), "")
         if kind == "blocks" and r.get("event.action") == "pass": kind = "passes"
         out.append({"ts": stamp(r["_time"]), "kind": kind, "text": said(r), "mac": mac, "name": names.get(mac), "ip": clean(r.get("source.ip"), 60)})
+        if kind in ("blocks", "passes") and (p := pair(r)): out[-1] |= p
     return out
+
+
+def pair(r):
+    """Le due parti di una riga del firewall: {act, proto, src, dst}, ognuna {ip, mac, port}. None se la riga non ha la forma attesa."""
+    a, b = clean(r.get("source.ip"), 60), clean(r.get("destination.ip"), 60)
+    m = a and b and re.fullmatch(r".*: (block|reject|pass) ([\w-]{1,20}) \S+ .*?" + re.escape(b) + r"(?::(\d{1,5}))?", str(r.get("_msg")), re.S)
+    if not m: return None
+    mac = lambda k: str(r.get(k, "")).replace("-", ":").lower()
+    return {"act": m[1], "proto": m[2], "src": {"ip": a, "mac": mac("source.mac")}, "dst": {"ip": b, "mac": mac("destination.mac"), "port": m[3]}}
+
+
+def label(found, names, house, mine, known, resolve, outside):
+    """Mette il nome accanto a ogni indirizzo. names: {mac: nome}, house: {ip: nome} per chi non ha un MAC nella riga. Vero se qualche nome deve ancora arrivare."""
+    sides = [s for r in found if "src" in r for s in (r["src"], r["dst"])]
+    far = {s["ip"] for s in sides if not s["mac"] and s["ip"] not in mine and s["ip"] not in house and outside(s["ip"])}
+    dns, wait = resolve(far) if far else ({}, False)
+    for s in sides:
+        ip, m = s["ip"], s.pop("mac")
+        if ip in mine: s["mine"] = True; continue
+        n = names.get(m) or house.get(ip) or (ip in far and (clean(dns.get(ip), 120) or (known(ip) or {}).get("name"))) or ""
+        s["name"] = "" if n == ip else n
+    return wait
 
 
 def stamp(t):

@@ -1,4 +1,14 @@
 {
+ "0.71": {
+  "en": [
+   "Log: every address has its name next to it, for your devices and for the Internet.",
+   "Log: your own public address is recognised."
+  ],
+  "it": [
+   "Registro: accanto a ogni indirizzo c'è il nome, per i tuoi dispositivi e per Internet.",
+   "Registro: il tuo indirizzo pubblico viene riconosciuto."
+  ]
+ },
  "0.70": {
   "en": [
    "Seen from the Internet: which ports Shodan sees open on your address, and which ones you did not open. Off until you turn it on, in Security.",
