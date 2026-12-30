@@ -163,6 +163,8 @@ class Watch(threading.Thread):
         def updates():
             i = fw.get("/api/diagnostics/system/system_information")
             v, t = str((i.get("versions") or [""])[0]), str(i.get("updates") or "")
+            old = (m := re.search(r"\b(\d{2}\.\d{1,2})\b", v)) and self.svc.life.system("opnsense", m[1])
+            if old and old["state"] == "ended": add("warn", "Questa versione di OPNsense è finita", self.svc.life.say(old) + " Passa alla successiva da Impostazioni, Aggiornamento di OPNsense.")
             if re.search("pending|in sospeso|in attesa", t, re.I): add("warn", "OPNsense ha aggiornamenti", f"{v}. Installali da Impostazioni, Aggiornamento di OPNsense.")
             elif re.search("check for|verifica|controlla", t, re.I): add("ok", "Nessun aggiornamento noto per OPNsense", v)
             else: add("info", "Aggiornamenti di OPNsense", f"{v}. Controlla in Impostazioni, Aggiornamento di OPNsense.")
@@ -171,6 +173,15 @@ class Watch(threading.Thread):
         if not two["on"]: add("info", "Si entra con la sola password", "Accendi la verifica in due passaggi in Impostazioni: serve anche un codice dal telefono.")
         elif two["spare"] < 3: add("warn", "Codici di riserva quasi finiti", f"Ne restano {two['spare']}. Creane di nuovi in Impostazioni, Verifica in due passaggi.")
         else: add("ok", "Verifica in due passaggi accesa")
+        n = self.svc.leaks.state(self.svc.login.mark())
+        if n: add("warn", "La password dell'app è già stata rubata altrove", f"Compare {n} volte tra quelle finite in rete. Cambiala dalla shell di Proxmox, con l'ID del container al posto di ID: pct exec ID -- /usr/local/sbin/ezyopn --set-password")
+        elif n == 0: add("ok", "La password dell'app non compare tra quelle rubate")
+        for x in self.svc.life.checks(w): add(*x)
+        m = self.svc.mirror.view()
+        strange = [str(p["port"]) for p in m["ports"] or [] if p["state"] == "strange"]
+        if not m["on"]: add("info", "Non sai come ti vede Internet", "Accendi il controllo in Sicurezza, Visto da Internet: EzyOpn chiede a Shodan quali porte risultano aperte sul tuo indirizzo.")
+        elif strange: add("warn", "Da Internet si vedono porte che non risultano aperte da te", "Porte " + ", ".join(strange[:8]) + ". Dettagli in Visto da Internet.")
+        elif m["ts"]: add("ok", "Da Internet non si vedono porte inattese")
         q = [w.name(m) for m, d in w.devices.items() if d.get("quarantine")]
         if q: add("warn", "Un dispositivo in quarantena" if len(q) == 1 else f"{len(q)} dispositivi in quarantena", ", ".join(q[:5]) + ". Decidi se accettare o lasciare isolato.")
         elif self.svc.control: add("ok" if self.svc.house.quarantine() else "info", "Quarantena dei nuovi dispositivi " + ("attiva" if self.svc.house.quarantine() else "spenta"), "" if self.svc.house.quarantine() else "Accendila in Impostazioni: chi arriva resta isolato finché non lo accetti.")

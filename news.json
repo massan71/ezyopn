@@ -1,4 +1,18 @@
 {
+ "0.70": {
+  "en": [
+   "Seen from the Internet: which ports Shodan sees open on your address, and which ones you did not open. Off until you turn it on, in Security.",
+   "Devices without updates: phones, tablets, watches and systems whose security fixes have ended, and models with flaws already used in attacks.",
+   "The app password is checked against those already stolen from other sites, without sending it.",
+   "OPNsense and the EzyOpn container are checked too: you know when their version ends."
+  ],
+  "it": [
+   "Visto da Internet: quali porte Shodan vede aperte sul tuo indirizzo, e quali non hai aperto tu. Spento finché non lo accendi, in Sicurezza.",
+   "Apparecchi senza più aggiornamenti: telefoni, tablet, orologi e sistemi con le correzioni di sicurezza finite, e modelli con falle già usate negli attacchi.",
+   "La password dell'app viene confrontata con quelle già rubate ad altri siti, senza inviarla.",
+   "Controllati anche OPNsense e il container di EzyOpn: sai quando la loro versione finisce."
+  ]
+ },
  "0.69": {
   "en": [
    "Two-step verification: besides the password, a 6-digit code from an app on your phone. Turn it on in Settings.",

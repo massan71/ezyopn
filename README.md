@@ -524,6 +524,14 @@ If the Internet is down, the app stays reachable from the local network.
 
 In Settings, Two-step verification. Besides the password, EzyOpn asks for a 6-digit code from any authenticator app (TOTP, RFC 6238), at login and every time the OPNsense console is opened. The secret and the QR code are created at home and go through no outside service; the secret is not in the backups. Each code works once, and whoever has the right password but gets three codes wrong raises an alarm. The keys of Claude, Home Assistant and the read-only token do not ask for it.
 
+## Seen from the Internet, stolen passwords, devices without updates
+
+**Seen from the Internet.** Off until you turn it on, in Security. Once a day EzyOpn reads your public address from Cloudflare and asks [Shodan InternetDB](https://internetdb.shodan.io), free for non-commercial use, which ports it knows on it. It compares them with those opened by you and alerts you to the others. It starts no scan. Shodan's data can be a week old, so with an address that has just changed EzyOpn waits nine days before alerting.
+
+**Stolen passwords.** After a successful login, once a month, the app password is looked up in [Pwned Passwords](https://haveibeenpwned.com/Passwords). Only the first 5 characters of its SHA-1 hash go out, the same for hundreds of different passwords; the comparison is made at home. The same check runs when you choose a new password.
+
+**Devices without updates.** Every day EzyOpn downloads the dates of [endoflife.date](https://endoflife.date) (MIT) and the [CISA catalog](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) of exploited flaws (public domain), and consults them at home: no device name goes out. The model comes from the name, from Fingerbank and from the network scan. When it is not certain, EzyOpn says nothing: writing the model in the device name helps. A model in the catalog is not proof that your device is still vulnerable. Home devices are only partly covered.
+
 ## API
 
 For scripts and checks there is a read-only token, `EZYOPN_APP_TOKEN` in `secrets.env`. Texts in the answers are in Italian, as in the code:

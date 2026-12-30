@@ -68,6 +68,7 @@ class Login:
                     raise NeedCode(True)
                 self.wrong = 0
             self.fails = 0
+        self.proved(pw, self._mark(line))
         if renew:
             self.store.renew_session(self._sid(renew, line))
             return renew
@@ -113,6 +114,15 @@ class Login:
         return {"spare": self.two.renew()}
 
     def audit(self, text, who): pass  # la mette il servizio
+
+    def proved(self, pw, mark): pass  # la mette il servizio: la password era giusta
+
+    @staticmethod
+    def _mark(line): return hashlib.sha256(line.encode()).hexdigest()[:16]
+
+    def mark(self):
+        """Cambia quando cambia la password."""
+        return self._mark(self._read() or "")
 
     def logout(self, tok):
         self.store.del_session(self._sid(tok, self._read()))

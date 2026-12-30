@@ -1148,6 +1148,21 @@ Object.assign(pages, {
       el("div", { class: "mute" }, "Alla scadenza si chiudono anche i collegamenti in corso di quel dispositivo. Se EzyOpn è spento in quel momento, la porta resta aperta finché non riparte."),
       el("div", { class: "mute" }, "Se davanti a OPNsense c'è un altro router, la porta va aperta anche lì. Con alcuni operatori l'indirizzo è condiviso e non si può entrare da fuori. Per entrare solo tu usa Tailscale: non serve aprire niente.")].flat();
   },
+  async mirror() {
+    const top = [up(), el("h1", {}, "Visto da Internet")], m = await api("/api/mirror"), say = saying(), tag = { open: "Aperta da te", past: "Aperta da te fino a poco fa", strange: "Non risulta aperta da te", unknown: "Non so se l'hai aperta tu" };
+    const set = async (b, wait) => { await api("/api/mirror", b); if (wait) await new Promise(r => setTimeout(r, 4000)); await show(); };
+    if (!m.on) return [...top, el("div", { class: "card" }, el("b", {}, "Chiedi a Shodan"), el("div", {}, "Shodan è un motore di ricerca che prova di continuo tutti gli indirizzi di Internet. EzyOpn gli chiede, una volta al giorno, cosa sa del tuo."),
+      el("div", { class: "mute" }, "Esce solo il tuo indirizzo pubblico: Cloudflare lo legge e Shodan lo cerca. Non parte nessuna scansione nuova."), act("Accendi", "main", () => set({ on: true }, true), say), say)];
+    const odd = (m.ports || []).filter(p => p.state === "strange").length;
+    return [...top, m.error ? el("div", { class: "warn" }, m.error) : null,
+      !m.ts ? el("div", { class: "card", role: "status" }, m.error ? "Ancora nessuna risposta." : "Sto chiedendo. Riapri la pagina tra un minuto.") : [
+        el("div", { class: "card " + (odd ? "warn" : "ok") }, el("b", {}, !m.ports.length ? "Nessuna porta visibile" : odd ? "Ci sono porte che non risultano aperte da te" : "Nessuna sorpresa"), el("div", { class: "mute" }, `Il tuo indirizzo: ${m.ip}. Controllato ${when(m.ts)}.`)),
+        m.ports.length ? el("div", { class: "card list" }, ...m.ports.map(p => info(`Porta ${p.port}`, "", tag[p.state]))) : null,
+        odd ? el("div", { class: "card" }, el("b", {}, "Da dove può venire"), el("ul", { class: "tight" }, ...["Un router davanti a OPNsense, che ha porte sue", "Un operatore che dà lo stesso indirizzo a più clienti", ...(m.fresh ? ["Chi aveva il tuo indirizzo prima di te"] : []), "Un apparecchio che si apre le porte da solo, con UPnP"].map(x => el("li", {}, x)))) : null,
+        m.vulns.length ? el("div", { class: "card" }, el("b", {}, m.vulns.length === 1 ? "Una falla possibile" : `${m.vulns.length} falle possibili`), el("div", {}, m.vulns.slice(0, 12).join(", ")), el("div", { class: "mute" }, "Shodan le deduce dalla versione dichiarata: non le ha provate." + (m.trap ? " Quelle della trappola sono finte." : ""))) : null],
+      m.ts ? el("div", { class: "mute" }, "La foto di Shodan può avere una settimana, e non comprende tutte le porte." + (m.fresh ? " Uso questo indirizzo da pochi giorni: per ora non mando avvisi." : " Se compare una porta che non hai aperto, ricevi un avviso.")) : null,
+      act("Controlla adesso", "", () => set({ now: true }, true), say), act("Spegni", "", () => set({ on: false }), say), say].flat();
+  },
   async vpn(arg) {
     await getCaps();
     if (!caps.control) return [up(), el("h1", {}, "VPN"), off("--enable-control")];

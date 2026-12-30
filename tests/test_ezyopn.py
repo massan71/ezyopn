@@ -1,8 +1,8 @@
 import ipaddress, base64, hashlib, http.client, io, json, os, re, shutil, socket, sqlite3, ssl, struct, subprocess, sys, tarfile, tempfile, threading, time, tomllib, unittest, uuid, zoneinfo, urllib.error, urllib.request, unittest.mock
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from datetime import datetime
-from ezyopn import twofa, apps, auth, backup, census, cipher, clock, console, control, detective, dhcp, dns, fingerbank, fixed, doctor, ettore, habits, household, line, lookout, mcp, naming, notify, opnsense, omada, phone, protect, ready, reputation, rules, shaper, scanner, setup, signs, sites, speed, tunnel, update, events, filterlog, inventory, traffic, watch, upgrade, wifi, logs, trap
+from datetime import date, datetime
+from ezyopn import twofa, leaks, life, mirror, apps, auth, backup, census, cipher, clock, console, control, detective, dhcp, dns, fingerbank, fixed, doctor, ettore, habits, household, line, lookout, mcp, naming, notify, opnsense, omada, phone, protect, ready, reputation, rules, shaper, scanner, setup, signs, sites, speed, tunnel, update, events, filterlog, inventory, traffic, watch, upgrade, wifi, logs, trap
 from ezyopn.__main__ import Service
 from ezyopn.store import Store
 from ezyopn.opnsense import Opnsense, OpnError
@@ -34,6 +34,10 @@ def wait(fn, t=12):
         time.sleep(0.05)
     return False
 
+
+
+def _offline(*a): raise OSError("nelle prove non si esce in rete")
+leaks.ask = _offline
 
 class Unit(unittest.TestCase):
     def test_leftover(self):
@@ -434,6 +438,63 @@ class EndToEnd(unittest.TestCase):
         finally:
             s.stop.set(); th.join(20)
         self.assertFalse(th.is_alive())
+
+    def test_leaks(self):
+        self.assertEqual(hashlib.sha1(b"password").hexdigest()[:5].upper(), "5BAA6"); asked = []
+        def ask(p): asked.append(p); return "1E4C9B93F3F0682250B6CF8331B7EE68FD8:42\r\n" + "0" * 35 + ":0"
+        with unittest.mock.patch.object(leaks, "ask", ask): self.assertEqual((leaks.count("password"), leaks.count("altra"), asked), (42, 0, ["5BAA6", hashlib.sha1(b"altra").hexdigest()[:5].upper()]))  # escono solo cinque caratteri
+        self.assertIsNone(leaks.count("password"))  # senza rete non si giudica
+        auth.write_password(self.d + "/pw", "password-di-prova"); h = hashlib.sha1(b"password-di-prova").hexdigest().upper(); s, th = self.service()
+        try:
+            enter = lambda: self.call(s.web[0].server_port, "POST", "/api/login", {"password": "password-di-prova"})[0]
+            with unittest.mock.patch.object(leaks, "ask", lambda p: asked.append(p) or f"{h[5:]}:7"):
+                self.assertEqual(enter(), 200); self.assertTrue(wait(lambda: s.leaks.state(s.login.mark()) == 7)); n = len(asked); self.assertEqual(enter(), 200); time.sleep(.2); self.assertEqual(len(asked), n)  # una volta al mese
+            self.assertEqual([a["message"][:20] for a in s.alarms(None)], ["La password dell'app"]); self.assertTrue(any("rubata" in x["title"] and "7 volte" in x["detail"] for x in s.watch.security())); self.assertIn("leaks", backup.HIDDEN)
+            auth.write_password(self.d + "/pw", "un'altra-password"); self.assertIsNone(s.leaks.state(s.login.mark()))  # cambiata: il giudizio di prima non vale
+        finally: s.stop.set(); th.join(20)
+
+    def test_mirror(self):
+        s, th = self.service(); M, now, said = s.mirror, [time.time()], {"ip": "203.0.113.9", "db": (200, {"ports": [80, 8443, 25565, 443], "vulns": ["CVE-2021-31166", "<b>"], "hostnames": [], "tags": [], "cpes": [], "ip": "x"})}; asked = []
+        def get(host, path): asked.append(host + path); return (200, f"fl=1\nip={said['ip']}\nts=2") if "cloudflare" in host else (said["db"][0], json.dumps(said["db"][1]))
+        try:
+            M.get = get; self.assertFalse(M.on()); time.sleep(.1); self.assertEqual(asked, [])  # spento non chiede niente
+            with unittest.mock.patch.object(mirror.time, "time", lambda: now[0]), unittest.mock.patch.object(ipaddress.IPv4Address, "is_global", True), unittest.mock.patch.object(M, "mine", lambda: ({25565}, ["443", "8000-8100"], True)):
+                s.store.set_meta("mirror_on", True); M.look(); v = M.view(); self.assertEqual(({p["port"]: p["state"] for p in v["ports"]}, v["vulns"], v["fresh"]), ({80: "strange", 443: "open", 8443: "strange", 25565: "open"}, ["CVE-2021-31166"], True)); self.assertEqual(asked[-1], "internetdb.shodan.io/203.0.113.9")
+                al = lambda: [a["message"] for a in s.alarms(None) if "Da Internet" in a["message"]]; self.assertEqual(al(), [])  # indirizzo appena visto: potrebbe essere la foto di un altro
+                now[0] += 10 * 86400; M.look(); M.look(); self.assertEqual(len(al()), 1); self.assertIn("80, 8443", al()[0]); self.assertNotIn("203.0.113", json.dumps(al()))
+                with unittest.mock.patch.object(M, "mine", lambda: (set(), ["443"], True)): M.look()
+                self.assertEqual({p["port"]: p["state"] for p in M.view()["ports"]}[25565], "past")  # chiusa da poco: Shodan la ricorda ancora
+                with unittest.mock.patch.object(M, "mine", lambda: (set(), [], False)): now[0] += 10 * 86400; M.look(); self.assertEqual({p["state"] for p in M.view()["ports"]}, {"unknown"})
+                said["db"] = (404, {"detail": "No information available"}); M.look(); self.assertEqual((M.view()["known"], M.view()["ports"]), (False, []))
+                for bad in ((500, {}), (429, {})): said["db"] = bad; self.assertRaises(ValueError, M.look)
+            said["ip"] = "192.168.1.5"; self.assertRaises(ValueError, M.public)
+            M.save({"on": False}); self.assertEqual((M.view()["on"], M.view()["ip"], s.store.meta("mirror")), (False, None, None)); self.assertIn("mirror", backup.HIDDEN)
+        finally: s.stop.set(); th.join(20)
+
+    def test_life(self):
+        page = """---\ntitle: x\nreleases:\n  - releaseCycle: "s9"\n    releaseLabel: "Galaxy S9"\n    eol: 2022-04-01 # nota: qui\n    link: https://doc.samsungmobile.com/SM-G960F/ITV/doc.html\n\n  - releaseCycle: "s9+"\n    releaseLabel: "Galaxy S9+"\n    eol: true\n\n  - releaseCycle: "s99"\n    releaseLabel: "Galaxy S99"\n    eol: false\n  - releaseCycle: "w"\n    releaseLabel: "Galaxy Watch"\n    eol: true\n---\ntesto\n  - releaseCycle: "no"\n"""
+        self.assertEqual(life.ends(page), [["Galaxy S9", "g960", "2022-04-01"], ["Galaxy S9+", "", True], ["Galaxy S99", "", False], ["Galaxy Watch", "", True]]); self.assertEqual(life.ends('x\nreleases:\n  - releaseCycle: "se1"\n    releaseLabel: "SE (1st generation)"\n    eol: false', "iPhone ")[0][0], "iPhone SE 1")
+        for bad in ("", "x\nreleases:\n", 'x\nreleases:\n  - releaseCycle: "1"\n    eol: boh'): self.assertRaises(ValueError, life.ends, bad)
+        v = lambda c, m, p, t: {"cveID": c, "vendorProject": m, "product": p, "vulnerabilityName": p, "shortDescription": t}
+        kev = json.dumps({"vulnerabilities": [v("CVE-2023-25280", "D-Link", "DIR-820 Router", "D-Link DIR-820 has a flaw."), v("CVE-2023-33538", "TP-Link", "Multiple Routers", "TL-WR841N on port 80. The product could be end-of-life (EoL).")] + [v("CVE-2020-0001", "Microsoft", "Windows", "flaw")] * 500})
+        self.assertEqual([(f["models"], f["dead"]) for f in life.flaws(kev)], [(["dir820"], False), (["tlwr841n"], True)]); self.assertRaises(ValueError, life.flaws, '{"vulnerabilities": []}')
+        s, th = self.service()
+        try:
+            L = s.life; deb = 'x\nreleases:\n  - releaseCycle: "11"\n    eol: 2026-08-31\n  - releaseCycle: "12"\n    eol: 2999-01-01'
+            def fetch(u): yield kev if u == life.KEV else page if "samsung-mobile" in u else deb if "debian" in u else 'x\nreleases:\n  - releaseCycle: "7 z"\n    eol: false'
+            L.fetch = fetch; L.download(); self.assertIsNone(L.error); self.assertGreater(L.at, 0)
+            f = lambda t: (L.phone(t) or [None])[0]; self.assertEqual([f(x) for x in ("Galaxy-S9-di-Anna", "Galaxy S9+", "galaxy s9 plus", "SM-G960F", "Galaxy S9 Ultra", "Galaxy S90", "Galaxy Watch", "S9")], ["Galaxy S9", "Galaxy S9+", "Galaxy S9+", "Galaxy S9", None, None, None, None])
+            self.assertEqual([L.os(x) for x in ("OpenSSH_8.4p1 Debian-5+deb11u3", "OpenSSH_9.6p1 Ubuntu-3ubuntu13", "OpenSSH_9.2p1 Debian-2", "dropbear_2020.81")], [("debian", "11"), ("ubuntu", "24.04"), ("debian", "12"), None])
+            J = lambda e: L.judge("X", e, date(2026, 12, 30)); self.assertEqual([(J(e) or {}).get("state") for e in (True, False, "2026-12-30", "2027-01-31", "2027-12-01")], ["ended", None, "ended", "soon", None])
+            D = lambda mac, name, vendor="": s.store.write("INSERT OR REPLACE INTO devices(mac,ip,name,custom_name,vendor,online,first_seen,last_seen) VALUES(?,?,?,?,?,1,?,?)", (mac, "192.168.1.77", "", name, vendor, 1, time.time()))
+            D("02:00:00:00:00:01", "Router soffitta DIR-820L", "D-Link International"); D("02:00:00:00:00:02", "Telefono TL-WR841N", "Apple"); D("02:00:00:00:00:03", "Galaxy S9 di Anna"); D("02:00:00:00:00:04", "Server"); s.store.write("INSERT INTO census VALUES('02:00:00:00:00:04',1,?,'[]','[]',1)", (json.dumps([{"port": 22, "name": "SSH", "info": "OpenSSH_8.4p1 Debian-5+deb11u3", "risk": ""}]),))
+            one = lambda m: s.device({"mac": m})["life"]; self.assertEqual((one("02:00:00:00:00:01")["flaws"]["cves"], one("02:00:00:00:00:02")["flaws"]), (["CVE-2023-25280"], None))  # stessa sigla ma altra marca: niente
+            s.store.write("UPDATE devices SET note='DIR-820L D-Link' WHERE mac='02:00:00:00:00:04'"); self.assertIsNone(one("02:00:00:00:00:04")["flaws"])  # la nota e' privata
+            t = [x["title"] for x in s.watch.security()]; self.assertIn("Galaxy S9 di Anna: aggiornamenti finiti", t); self.assertIn("Router soffitta DIR-820L: modello preso di mira", t); self.assertIn("Server: aggiornamenti finiti", t)
+            L.announce(); L.announce(); self.assertEqual([a["mac"] for a in s.alarms(None) if "falla" in a["message"]], ["02:00:00:00:00:01"])
+            def broken(u): raise OSError("giù"); yield
+            L.fetch = broken; L.download(); self.assertTrue(L.error); self.assertEqual(f("Galaxy S9"), "Galaxy S9"); L.names = {}; L.load(); self.assertEqual(f("Galaxy S9"), "Galaxy S9")  # valgono gli elenchi di prima
+        finally: s.stop.set(); th.join(20)
 
     def test_twofa(self):
         self.assertEqual([twofa.code(b"12345678901234567890", t // 30) for t in (59, 1111111109, 1234567890, 2000000000)], ["287082", "081804", "005924", "279037"])  # gli esempi di RFC 6238

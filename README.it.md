@@ -533,6 +533,14 @@ Se Internet non funziona, l'app resta raggiungibile dalla rete locale.
 
 In Impostazioni, Verifica in due passaggi. Oltre alla password, EzyOpn chiede un codice a 6 cifre da una qualsiasi app dei codici (TOTP, RFC 6238), a ogni accesso e a ogni apertura della console di OPNsense. Segreto e codice QR nascono in casa e non passano da servizi esterni; il segreto non sta nelle copie di sicurezza. Ogni codice vale una volta, e chi ha la password giusta ma sbaglia tre codici fa scattare un allarme. Le chiavi di Claude, di Home Assistant e il token di sola lettura non lo chiedono.
 
+## Visto da Internet, password rubate, apparecchi senza più aggiornamenti
+
+**Visto da Internet.** Spento finché non lo accendi, in Sicurezza. Una volta al giorno EzyOpn legge da Cloudflare il tuo indirizzo pubblico e chiede a [Shodan InternetDB](https://internetdb.shodan.io), gratuito per uso non commerciale, quali porte conosce. Le confronta con quelle aperte da te e ti avvisa delle altre. Non avvia scansioni. I dati di Shodan possono avere una settimana: con un indirizzo appena cambiato EzyOpn aspetta nove giorni prima di avvisare.
+
+**Password rubate.** Dopo un accesso riuscito, una volta al mese, la password dell'app viene cercata in [Pwned Passwords](https://haveibeenpwned.com/Passwords). Escono solo i primi 5 caratteri della sua impronta SHA-1, uguali per centinaia di password diverse; il confronto si fa in casa. Lo stesso controllo parte quando scegli una password nuova.
+
+**Apparecchi senza più aggiornamenti.** Ogni giorno EzyOpn scarica le date di [endoflife.date](https://endoflife.date) (MIT) e il [catalogo CISA](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) delle falle sfruttate (pubblico dominio), e li consulta in casa: nessun nome di dispositivo esce. Il modello viene dal nome, da Fingerbank e dalla scansione della rete. Se non è certo, EzyOpn tace: scrivere il modello nel nome del dispositivo aiuta. Un modello nel catalogo non prova che il tuo apparecchio sia ancora vulnerabile. Gli oggetti di casa sono coperti solo in parte.
+
 ## API
 
 Per script e controlli c'è un token in sola lettura, `EZYOPN_APP_TOKEN` in `secrets.env`:

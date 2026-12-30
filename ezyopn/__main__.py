@@ -1,7 +1,7 @@
 import argparse, base64, getpass, hashlib, json, logging, os, queue, signal, socket, ssl, sys, threading, time, tomllib
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from . import address, api, apps, auth, backup, census, cipher, clock, console, control, detective, dns, doors, ettore, events, faces, filterlog, fingerbank, fixed, globe, habits, health, household, inventory, knocks, known, lang, line, logs, lookout, mcp, naming, notify, nuclei, omada, phone, protect, remote, reputation, rules, share, shaper, shield, sites, speed, stats, tail, traffic, trap, tunnel, update, upgrade, watch, signs
+from . import address, api, apps, auth, backup, census, cipher, clock, console, control, detective, dns, doors, ettore, events, faces, filterlog, fingerbank, fixed, globe, habits, health, household, inventory, knocks, known, lang, leaks, life, line, logs, lookout, mcp, mirror, naming, notify, nuclei, omada, phone, protect, remote, reputation, rules, share, shaper, shield, sites, speed, stats, tail, traffic, trap, tunnel, update, upgrade, watch, signs
 from .opnsense import Opnsense, OpnError
 from .siem import Sender
 from .store import Store
@@ -42,6 +42,8 @@ class Service:
         self.login = auth.Login(cfg.get("password_file", PASSWORD), self.store)
         self.login.audit = lambda text, who: self.audit(text, who)
         self.login.tell = lambda n: self.alarm("threat", None, f"Qualcuno conosce la password dell'app: l'ha scritta giusta, ma ha sbagliato {n} codici di fila. Se non sei tu, cambia la password", page="twofa")
+        self.leaks = leaks.Leaks(self.store)
+        self.login.proved = self.leaks.look
         self.tz = ZoneInfo(cfg.get("control", {}).get("timezone", "Europe/Rome"))
         self.house, self.v6, self.fw_fails = household.Household(self.store, self.tz), {}, 0
         self.notify = notify.Notifier(cfg.get("notify", {}) if cfg.get("notify", {}).get("enabled") else {}, os.environ.get("EZYOPN_NTFY_TOKEN", ""), self.stop, lambda: self.house.settings()["notify"], lambda u: self.address.follow(u))
@@ -67,7 +69,8 @@ class Service:
         self.rep = reputation.Reputation(self, reputation.VirusTotal(secret("EZYOPN_VIRUSTOTAL_KEY"))) if cfg.get("virustotal", {}).get("enabled") else None
         self.census, self.cipher = census.Census(self), cipher.Cipher(self)
         self.doors, self.remote = doors.Doors(self), remote.Remote(self)
-        self.shield = shield.Shield(self)
+        self.shield, self.mirror = shield.Shield(self), mirror.Mirror(self)
+        self.life = life.Life(self, os.path.dirname(os.path.abspath(cfg.get("database", "/var/lib/ezyopn/ezyopn.db"))))
         self.faces = faces.Faces(self)
         x = cfg.get("share", {})
         self.share = share.Share(self, share.GitHub(x["repo"], secret("EZYOPN_SHARE_TOKEN"))) if x.get("enabled") else None
@@ -83,9 +86,9 @@ class Service:
                  "/api/device": self.device, "/api/alarms": self.alarms}
         writes = {"/api/alarm": self.handle_alarm, "/api/device": self.rename, "/api/omada/exclude": self.omada_exclude, **{f"/api/omada/{k}": (lambda b, k=k: self.omada_do(k, b)) for k in ("guest", "reconnect", "reboot", "firmware", "tune", "auto")}, "/api/rule/preview": self.preview, "/api/ask": self.ask}
         reads |= {"/api/caps": self.caps, "/api/twofa": lambda q: self.login.two.view(), "/api/phone": self.phone_page, "/api/omada": self.omada_page, "/api/rules": self.rules_page, "/api/people": self.people, "/api/settings": self.settings, "/api/filters": lambda q: self.filters.view() if self.filters else self.need(),
-                  "/api/traffic": lambda q: self.traffic.day(q.get("mac")) if self.traffic else None, "/api/logs": self.logs_view, "/api/world": self.globe.view, "/api/knocks": self.knocks.view, "/api/shield": lambda q: self.shield.view(), "/api/share": lambda q: self.share.view() if self.share else {"linked": False}, "/api/trap/bait": lambda q: self.trap.bait(q) if self.trap else None, "/api/trap": lambda q: self.trap.view(q) if self.trap else None, "/api/where": lambda q: self.traffic.where(str(q["mac"]), q.get("by")) if self.traffic else None, "/api/line": lambda q: {**(self.line.view() if self.line else {"off": True}), "test": self.speed.view(self.metered())},
+                  "/api/traffic": lambda q: self.traffic.day(q.get("mac")) if self.traffic else None, "/api/logs": self.logs_view, "/api/world": self.globe.view, "/api/knocks": self.knocks.view, "/api/shield": lambda q: self.shield.view(), "/api/mirror": lambda q: self.mirror.view(), "/api/share": lambda q: self.share.view() if self.share else {"linked": False}, "/api/trap/bait": lambda q: self.trap.bait(q) if self.trap else None, "/api/trap": lambda q: self.trap.view(q) if self.trap else None, "/api/where": lambda q: self.traffic.where(str(q["mac"]), q.get("by")) if self.traffic else None, "/api/line": lambda q: {**(self.line.view() if self.line else {"off": True}), "test": self.speed.view(self.metered())},
                   "/api/security": lambda q: self.watch.security(), "/api/vpn": self.vpn, "/api/vpn/providers": lambda q: self.module().providers(q), "/api/vpn/places": lambda q: self.module().places(q), "/api/health": lambda q: self.health.view(), "/api/address": lambda q: self.address.view(), "/api/census": lambda q: self.census.view(), "/api/cipher": lambda q: self.need() and self.cipher.view(), "/api/fluid": lambda q: self.need() and self.fluid.view(), "/api/clock": lambda q: self.clock.view(), "/api/ready": lambda q: self.need() and self.lookout.ready(), "/api/doors": lambda q: self.doors.view(), "/api/fixed": lambda q: self.need() and self.fixed.view(str(q["mac"])), "/api/opnsense": lambda q: self.need() and self.upgrade.view(), "/api/backup": lambda q: self.backup.view(), "/api/backup/file": self.backup.read, "/api/inquiry": lambda q: self.detective and self.detective.get(q), "/api/brain": lambda q: self.claude_ai.view() if self.claude_ai else {"off": True}, "/api/tailscale": lambda q: self.need() and self.tail.view(), "/api/countries": self.countries, "/api/habits": lambda q: self.habits.view(), "/api/sites": self.sites.view, "/api/watch": lambda q: self.need() and self.lookout.view(), "/api/scan": lambda q: self.scanner().view(q), "/api/apps": lambda q: self.ntopng().view(q), "/api/stats/dns": lambda q: self.stats.dns(), "/api/stats/blocks": self.stats.blocks, "/api/protection": lambda q: self.need() and self.protect.view(), "/api/update": lambda q: self.updates.view(q.get("now") == "1"), "/api/proposals": self.proposals}
-        guard = {"/api/logs": self.logs_save, "/api/shield": self.shield.save, "/api/faces": self.faces.save, "/api/share": lambda b: self.share.save(b) if self.share else None, "/api/trap": lambda b: self.trap.save(b) if self.trap else None, "/api/trait": self.trait, "/api/hold": lambda b: self.need().hold(str(b["mac"]), b["mode"], int(b["minutes"]) if b.get("minutes") else None),
+        guard = {"/api/logs": self.logs_save, "/api/shield": self.shield.save, "/api/mirror": self.mirror.save, "/api/faces": self.faces.save, "/api/share": lambda b: self.share.save(b) if self.share else None, "/api/trap": lambda b: self.trap.save(b) if self.trap else None, "/api/trait": self.trait, "/api/hold": lambda b: self.need().hold(str(b["mac"]), b["mode"], int(b["minutes"]) if b.get("minutes") else None),
                  "/api/rule/add": lambda b: self.need().add(b["spec"]), "/api/rule/confirm": lambda b: self.need().confirm(b["id"]),
                  "/api/rule/toggle": lambda b: self.need().toggle(b["id"], b["on"] is True), "/api/rule/delete": lambda b: self.need().delete(b["id"])}
         guard |= {"/api/group/save": self.group_save, "/api/group/delete": self.group_delete, "/api/group/pause": self.group_pause, "/api/group/extra": self.group_extra,
@@ -538,7 +541,7 @@ class Service:
         h, mac = int(time.time() // 3600) - 24, q["mac"]
         d = self.store.one(self.DEVICE + "WHERE d.mac=?", (h, mac))
         w = self.world() if d else None
-        return d and {**d, "emergency": (self.store.meta("emergency") or {}).get(mac, 0) if self.control and mac in self.control.rescued() else None, "slowed": bool(self.control and self.control.ready and mac in self.control.slowed(w)),
+        return d and {**d, "life": self.life.of(d), "emergency": (self.store.meta("emergency") or {}).get(mac, 0) if self.control and mac in self.control.rescued() else None, "slowed": bool(self.control and self.control.ready and mac in self.control.slowed(w)),
                       "spot": self.omada.spot(mac) if self.omada else None, "banned": self.omada.banned(mac) if self.omada else None, "wakeable": not w.my_net or d["interface"] == w.my_net, "destinations": self.store.rows(
             "SELECT dst, port, SUM(n) n FROM blocks WHERE mac=? AND hour>? GROUP BY dst, port ORDER BY n DESC LIMIT 12", (mac, h))}
 
@@ -742,7 +745,7 @@ class Service:
         for t in work: t.start()
         if self.sender: self.sender.start()
         if self.control: threading.Thread(target=self.control.loop, args=(self.stop,), daemon=True).start()
-        for t in (self.traffic, self.line, self.phone, self.omada, self.watch, self.filters, self.notify, self.protect, self.sites if self.control else None, self.lookout if self.control else None, self.tail if self.control else None, self.names, self.globe, self.known, self.trap, self.finger, self.apps, self.tunnel, self.backup, self.health, self.address, self.rep, self.census, self.cipher if self.control else None, self.upgrade if self.control else None, self.doors if self.control else None, self.shield if self.control else None, self.share, self.faces if self.trap else None):
+        for t in (self.traffic, self.line, self.phone, self.omada, self.watch, self.filters, self.notify, self.protect, self.sites if self.control else None, self.lookout if self.control else None, self.tail if self.control else None, self.names, self.globe, self.known, self.trap, self.finger, self.apps, self.tunnel, self.backup, self.health, self.address, self.rep, self.census, self.cipher if self.control else None, self.upgrade if self.control else None, self.doors if self.control else None, self.shield if self.control else None, self.mirror, self.life, self.share, self.faces if self.trap else None):
             if t:
                 t.start()
                 if isinstance(t, threading.Thread): self.parts[t.name] = t
@@ -809,6 +812,7 @@ def run_cli():
         pw = getpass.getpass(f"Nuova password (almeno {auth.MIN_PASSWORD} caratteri): ")
         if len(pw) < auth.MIN_PASSWORD: sys.exit("Troppo corta.")
         if pw != getpass.getpass("Ripeti: "): sys.exit("Le due password sono diverse.")
+        if leaks.count(pw): sys.exit("Questa password compare tra quelle già rubate ad altri siti: scegline un'altra. Nessuna modifica.")
         auth.write_password(cfg.get("password_file", PASSWORD), pw)
         return print("Password impostata. Chi era collegato deve rientrare.")
     key, key_secret = secret("EZYOPN_API_KEY"), secret("EZYOPN_API_SECRET")

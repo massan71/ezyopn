@@ -1,7 +1,7 @@
 """Configurazione guidata: fa le domande, prova OPNsense e scrive i file."""
 import base64, contextlib, getpass, hashlib, json, os, re, secrets, shutil, socket, sqlite3, ssl, subprocess, sys, time, tomllib, urllib.request
 from urllib.parse import urlsplit
-from . import auth
+from . import auth, leaks
 from .opnsense import Opnsense, OpnError
 
 
@@ -98,6 +98,7 @@ def run(config):
         pw = getpass.getpass(f"Password per l'app (almeno {auth.MIN_PASSWORD} caratteri): ")
         if len(pw) < auth.MIN_PASSWORD: print("Troppo corta.")
         elif pw != getpass.getpass("Ripeti: "): print("Le due password sono diverse.")
+        elif leaks.count(pw): print("Questa password compare tra quelle già rubate ad altri siti: scegline un'altra.")
         else: break
     with open(config) as f: text = f.read()
     text = set_values(text, {"opnsense": {"url": url, "fingerprint": fp}, "syslog": {"allow_from": [ip]}, "siem": siem})
