@@ -1,4 +1,16 @@
 {
+ "0.77": {
+  "en": [
+   "Trap: whoever comes back, even days later, finds the same passwords, keys and files, as on a real server.",
+   "Trap: each bait is in one place only, and it recognises ARTEX's blind probes.",
+   "New alert: a device at home looks up an address used to confirm that an attack worked. It needs visited sites or the site lists to be on."
+  ],
+  "it": [
+   "Trappola: chi torna, anche dopo giorni, ritrova le stesse password, chiavi e file, come in un server vero.",
+   "Trappola: ogni esca sta in un posto solo, e riconosce le prove alla cieca di ARTEX.",
+   "Avviso nuovo: un dispositivo di casa cerca un indirizzo che serve a confermare un attacco riuscito. Servono accesi i siti visitati o gli elenchi dei siti."
+  ]
+ },
  "0.76": {
   "en": [
    "New page, Security, Access to OPNsense: who gets into the firewall and what is changed without EzyOpn. It alerts you to logins from a new device or from the Internet, and to many refused ones. Off until you turn it on.",

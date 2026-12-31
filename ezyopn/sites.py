@@ -13,6 +13,8 @@ LOCAL = (".arpa", ".local", ".lan", ".home", ".internal", ".localdomain", ".loca
 SHARED = {"cloudfront.net", "amazonaws.com", "akamaiedge.net", "akamai.net", "akamaized.net", "akadns.net", "edgekey.net", "edgesuite.net", "googleapis.com", "gstatic.com", "googleusercontent.com", "azureedge.net",
           "azurefd.net", "windows.net", "azure.com", "trafficmanager.net", "cloudflare.net", "cloudflare.com", "fastly.net", "fastlylb.net", "cdn77.org", "b-cdn.net", "github.io", "herokuapp.com", "vercel.app", "netlify.app",
           "workers.dev", "pages.dev", "web.app", "firebaseapp.com", "firebaseio.com", "blogspot.com", "wordpress.com", "shopify.com", "myshopify.com"}
+# Nomi usati per sapere se una falla ha funzionato: chi attacca li mette nella richiesta, e il computer violato li cerca. La prima forma e' di ARTEX, gli altri sono servizi pubblici per queste prove
+OOB = re.compile(r"(^|\.)oob-[0-9a-f]{32}\.|(^|\.)(oast\.(pro|live|site|online|fun|me)|interact\.sh|oastify\.com|burpcollaborator\.net|dnslog\.cn|ceye\.io)$")
 DEFAULTS = {"on": False, "days": 3, "free": []}
 
 
@@ -97,7 +99,14 @@ class Sites(threading.Thread):
                         room[k] = room.get(k, 0) + 1
                 self.store.db.execute("DELETE FROM sites WHERE hour<?", (int(now // 3600) - 24 * s["days"],))
             if rows: self.store.set_meta("sites_last", max(r[0] for r in rows))
+        self.called(seen)
         self.svc.lookout.look(seen)
+
+    def called(self, seen):
+        """Un avviso al giorno per dispositivo. Il nome cercato non esce da qui: si legge in Siti visitati."""
+        for mac in {mac for mac, host, *_ in seen if mac and OOB.search(host)}:
+            if self.svc.trap and mac == self.svc.trap.mac: continue
+            self.svc.habits.tell("callback", mac, "Cerca un indirizzo che serve a confermare un attacco riuscito. Se non stai facendo prove di sicurezza, potrebbe essere stato violato", kind="threat")
 
     def run(self):
         while not self.svc.stop.is_set():

@@ -78,7 +78,7 @@ class Feed(threading.Thread):
     def tell_trap(self):
         after, now = self.store.meta("feed_trap") or 0, time.time()
         signs = self.store.meta("trap_signs") or {}
-        names = {str(i[3]) for i in signs.get("items") or []} | set((signs.get("ips") or {}).values())
+        names = {str(i[3]) for i in signs.get("items") or []} | set((signs.get("ips") or {}).values()) | {"ARTEX"}
         while rows := self.store.rows("SELECT * FROM trap WHERE last>? AND last<=? ORDER BY last LIMIT ?", (after, now - QUIET, STEP)):
             w = self.svc.world()
             dev = lambda r: {**w.devices[r["mac"]], "name": w.name(r["mac"])} if r["mac"] in w.devices else None

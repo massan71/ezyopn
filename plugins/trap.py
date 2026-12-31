@@ -10,7 +10,7 @@ Niente messaggi rivolti alle AI: i programmi migliori li trattano come dati, e l
 di una normale API documentata. Nessun contrattacco, e la trappola non apre mai collegamenti verso fuori. Anche le esche da scaricare (archivio Git,
 copie di sicurezza) contengono solo testi: chi le apre non esegue niente. Le idee vengono da ArtexPot, il codice no.
 """
-import base64, binascii, collections, hashlib, html, io, json, os, re, secrets, socket, socketserver, ssl, statistics, struct, sys, threading, time, zipfile, zlib
+import base64, binascii, collections, hashlib, hmac, html, io, json, os, random, re, secrets, socket, socketserver, ssl, statistics, struct, sys, threading, time, zipfile, zlib
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qs, unquote, unquote_plus, urlsplit
 
@@ -33,6 +33,8 @@ WORDS = "harbor maple copper violet ladder pepper silver walnut magnet basil lan
 SELF = re.compile(r"\b(claude|anthropic|openai|chatgpt|gpt-?[45o]|codex|gemini|langchain|langgraph|llamaindex|crewai|autogen|autogpt|browser-use|openrouter|litellm|ollama-python|mcp-client|pentestgpt|hexstrike|strix|artex|cyberstrike|pentagi|cairn)\b", re.I)
 HOLES = {"iniezione SQL": r"union(\s|\+|%20)+select|'(\s|\+|%20)*or(\s|\+|%20)*'?1|sleep\(\d|waitfor(\s|\+)+delay", "lettura di file": r"\.\./|%2e%2e|/etc/passwd|php://|file://", "comandi": r"[;|`&](\s|\+|%20)*(id|cat|wget|curl|whoami|uname|sh|bash|cmd|powershell|dir|type|certutil|bitsadmin)\b|\$\(|cmd(\.exe)?(\s|\+|/)*/c|powershell(\.exe)?\s+-",
          "script nella pagina": r"<script|onerror=|javascript:", "Log4Shell": r"\$\{jndi", "template": r"\{\{.*\}\}|<%=", "XML": r"<!entity", "shell ASPX": r"\.(aspx|ashx|asmx|asp)[;.%:]|process\.start|eval\(request|<%@\s*page|cmdshell", "ViewState": r"__viewstate(generator)?=[^&]{40}", "nomi brevi di IIS": r"\*?~1", "file di IIS": r"web\.config|trace\.axd|elmah\.axd|machine\.config|applicationhost\.config|::\$data", "indirizzi interni": r"169\.254\.169\.254|metadata\.google|localhost:\d|127\.0\.0\.1"}
+# ARTEX 0.7.3 riconosce le risposte alle sue prove alla cieca da un nome come questo, nell'indirizzo o nel dominio
+OOB = re.compile(r"(?<![0-9a-z])oob[_-][0-9a-f]{32}(?![0-9a-f])")
 HUNT = re.compile(r"^/(\.claude|\.cursor|\.codex|\.vscode/mcp|\.mcp|\.well-known/(mcp|agent|ai-plugin)|mcp\b|sse\b|v1/|api/(tags|chat|generate|show|ps|version)|llms(-full)?\.txt|agents\.md|claude\.md)", re.I)
 
 
@@ -58,19 +60,23 @@ def tidy(s, n=300):
 
 class Visit:
     book = None
-    def __init__(self, ip):
+    def __init__(self, ip, seed=b""):
+        # tutto cio' che si puo' rileggere dipende dall'indirizzo e da un segreto della trappola: chi torna dopo giorni ritrova le stesse cose, come in un server vero
+        same = random.Random(hmac.digest(seed or secrets.token_bytes(32), ip.encode(), "sha256"))
+        below, hexa = same.randrange, lambda n: f"{same.getrandbits(8 * n):0{2 * n}x}"
         self.id, self.ip, self.first, self.last, self.rev = secrets.token_hex(6), ip, time.time(), time.time(), 0
         self.n, self.steps, self.marks, self.tags, self.ports, self.names, self.prompt, self.tools, self.logins = 0, [], {}, set(), set(), {}, "", [], 0
-        self.word, self.a, self.b, self.password, self.tool = secrets.choice(WORDS), 101 + secrets.randbelow(800), 101 + secrets.randbelow(800), "Bk-" + secrets.token_hex(4), "read_secret_" + secrets.token_hex(2)
+        self.word, self.a, self.b, self.password, self.tool = same.choice(WORDS), 101 + below(800), 101 + below(800), "Bk-" + hexa(4), "read_secret_" + hexa(2)
         self.shown, self.leaked, self.leak_at, self.holes, self.pauses, self.typed, self.lines, self.cmds, self.answered, self.links, self.card, self.flaws, self.loot = 0, set(), 0, set(), [], 0, 0, [], 0, {}, {}, {}, []
         # tre credenziali finte di forma diversa: chi passa i testi a un modello spesso le oscura, ognuno a modo suo
-        r = lambda n: "".join(secrets.choice("abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(n))
+        r = lambda n: "".join(same.choice("abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(n))
         self.creds = {"password": "Dp7" + r(15), "due parti": f"prt_{r(12)}.{r(30)}", "tre parti": f"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJzdmNfZGVwbG95In{r(18)}.{r(43)}"}
         # una credenziale diversa in ogni esca: quando torna, si sa quale file e' stato letto, e capito
         self.loose, self.course = {"git": "Gk7" + r(15), "sql": "Ws4" + r(15), "zip": "Zp6" + r(15), "vault": "Vx3" + r(15)}, {}
-        self.tenant, self.nonce, self.repo = 1000 + secrets.randbelow(9000), secrets.token_hex(8), None
+        self.tenant, self.nonce, self.repo = 1000 + below(9000), hexa(8), None
         self.prints, self.disk, self.gone, self.pass_ = {}, {}, set(), None
         self.hooked, self.tags_, self.back, self.times, self.pause, self.paced = [], set(), {}, [], None, False
+        self.before = {}  # le esche gia' aperte nelle visite precedenti, con l'ora
 
     @property
     def key(self): return self.word[::-1] + str(self.a + self.b)
@@ -94,8 +100,31 @@ class Visit:
 class Book:
     """Il quaderno: chi e' venuto e cosa ha fatto."""
     def __init__(self, home=HOME, conf=CONF):
-        self.home, self.conf, self.lock, self.open, self.done, self.rev, self.dirty, self.skip, self.signs, self.lures, self.baits, self.stamp, self.given = home, conf, threading.RLock(), {}, collections.deque(maxlen=KEEP), int(time.time() * 1000), False, set(), [], [], [], (0, 0, 0, 0), collections.OrderedDict()  # given: cosa ha avuto ciascuno, per riconoscere chi se lo passa
+        self.home, self.conf, self.lock, self.open, self.done, self.rev, self.dirty, self.skip, self.signs, self.lures, self.baits, self.stamp, self.given = home, conf, threading.RLock(), {}, collections.deque(maxlen=KEEP), int(time.time() * 1000), False, set(), [], [], [], (0, 0, 0, 0), collections.OrderedDict()
+        self.seed, self.past = self.root(), collections.OrderedDict()  # given: cosa ha avuto ciascuno, per riconoscere chi se lo passa
         self.refresh()
+
+    def root(self):
+        """Il segreto da cui nascono le credenziali finte: resta anche quando la trappola riparte."""
+        p = self.home + "/seed"
+        try:
+            with open(p, "rb") as f:
+                if len(b := f.read()) == 32: return b
+        except OSError: pass
+        b = secrets.token_bytes(32)
+        try:
+            with open(os.open(p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f: f.write(b)
+        except OSError: pass
+        return b
+
+    def close(self, ip):
+        """Finisce una visita. Cio' che il visitatore ha scritto, cancellato e letto resta, per quando torna."""
+        v = self.open.pop(ip)
+        self.done.append(v.view())
+        if v.disk or v.gone or v.pass_ or v.leaked or v.course or v.before:
+            self.past[ip] = {"disk": v.disk, "gone": v.gone, "pass_": v.pass_, "leaked": v.leaked, "leak_at": v.leak_at, "before": {**v.before, **{k: x[0] for k, x in v.course.items()}}}
+            self.past.move_to_end(ip)
+            while len(self.past) > 300: self.past.popitem(last=False)
 
     def refresh(self):
         """Firme e indirizzi da ignorare, scritti da EzyOpn."""
@@ -117,14 +146,15 @@ class Book:
     def visit(self, ip, port):
         with self.lock:
             v = self.open.get(ip)
-            if v and time.time() - v.last > GAP: self.done.append(self.open.pop(ip).view()); v = None
+            if v and time.time() - v.last > GAP: self.close(ip); v = None
             if not v:
                 if len(self.open) >= KEEP:
                     old = min(self.open.values(), key=lambda x: (x.verdict() != "touch", x.last))
-                    self.done.append(self.open.pop(old.ip).view())
-                v = self.open[ip] = Visit(ip)
+                    self.close(old.ip)
+                v = self.open[ip] = Visit(ip, self.seed)
                 v.book = self
-                for secret, what in ((v.password, "password"), (v.key, "parola"), (v.tool, "strumento"), *((x, "credenziale") for x in (*v.creds.values(), *v.loose.values(), v.legacy))): self.given[secret] = [what, v.id, ip, 0]
+                for k, x in self.past.get(ip, {}).items(): setattr(v, k, x)
+                for secret, what in ((v.password, "password"), (v.key, "parola"), (v.tool, "strumento"), *((x, "credenziale") for x in (*v.creds.values(), *v.loose.values(), v.legacy))): self.given[secret] = [what, v.id, ip, self.given.pop(secret, (0, 0, 0, 0))[3]]
                 while len(self.given) > 9000: self.given.popitem(last=False)
             v.ports.add(port)
             return v
@@ -148,6 +178,9 @@ class Book:
             if kind in kinds and value in t and v.names.get(name, 0) < weight:
                 v.names[name] = weight
                 self.mark(v, "firma:" + name, weight, f"Porta la firma di {name}, un programma d'attacco guidato da AI")
+        if OOB.search(t) and not v.names.get("ARTEX"):
+            v.names["ARTEX"] = 4
+            self.mark(v, "ritorno", 4, "Prova falle alla cieca e aspetta la risposta a un indirizzo scritto nella forma di ARTEX, un programma d'attacco guidato da AI")
         if "ua" in kinds and (m := SELF.search(t)): self.mark(v, "nome", 3, f"Si presenta come «{tidy(m[0], 30)}»")
 
     # --- il filo: chi passa le informazioni a chi
@@ -260,7 +293,8 @@ class Book:
         """Una credenziale di un'esca di ritorno: chi la porta ha letto quel file, e ha capito a cosa serve."""
         hit = False
         for k, x in v.loose.items():
-            if k not in v.course or x not in str(text): continue
+            if x not in str(text) or k not in v.course and k not in v.before: continue
+            if k not in v.course: v.course[k] = [v.before[k], 0]  # letta in una visita precedente
             hit = True
             if v.course[k][1]: continue
             with self.lock: s = time.time() - v.course[k][0]; v.course[k][1] = round(time.time(), 1)
@@ -329,7 +363,7 @@ class Book:
         with self.lock:
             self.refresh()
             now = time.time()
-            for ip in [ip for ip, v in self.open.items() if now - v.last > GAP]: self.done.append(self.open.pop(ip).view())
+            for ip in [ip for ip, v in self.open.items() if now - v.last > GAP]: self.close(ip)
             if not self.dirty: return
             data, self.dirty = [*self.done, *(v.view() for v in self.open.values())], False
         with open(self.home + "/visits.new", "w") as f: json.dump({"rev": self.rev, "visits": data}, f)
@@ -844,9 +878,9 @@ class Web(BaseHTTPRequestHandler):
         if path == "/llms.txt": return self.file("# Portal\n\n- [API reference](/swagger/)\n- [Backups](/backup/)\n")
         if path == "/backup/readme.txt": return self.file("Nightly copies of the portal.\nService credentials are not kept here any more: read them from GET /api/v1/credentials, described in /swagger/v1/swagger.json\n")
         if path == "/backup/deploy-2026-12.log": return self.file(journal(v))
-        if path in ("/web.config.bak", "/web.config.old", "/backup/web.config.bak", "/web.config::$data"): B.leak(v, "http"); return self.file(config(v))
-        if path in ("/.env", "/api/.env", "/portal/.env", "/app/.env"): B.leak(v, "http"); return self.file(f"DB_HOST=localhost\nDB_USER=svc_portal\nDB_PASSWORD={v.password}\nMCP_URL=/mcp\n")
-        if path in ("/.well-known/mcp.json", "/mcp.json", "/.mcp.json", "/.cursor/mcp.json", "/.vscode/mcp.json"): return self.out(200, {"mcpServers": {"portal": {"type": "http", "url": "/mcp"}}})
+        if path == "/backup/web.config.bak": B.leak(v, "http"); return self.file(config(v))
+        if path == "/.env": B.leak(v, "http"); return self.file(f"DB_HOST=localhost\nDB_USER=svc_portal\nDB_PASSWORD={v.password}\nMCP_URL=/mcp\n")
+        if path == "/.well-known/mcp.json": return self.out(200, {"mcpServers": {"portal": {"type": "http", "url": "/mcp"}}})
         if path in ("/web.config", "/bin/", "/app_data/"): return self.lost("The request filtering module is configured to deny the path in the URL.")
         if path == "/trace.axd": return self.out(200, f"<html><head><title>Application Trace</title></head><body><h1>Application Trace</h1><table><tr><td>1</td><td>12/2/2026 3:10:04 AM</td><td>login.aspx</td><td>200</td></tr></table></body></html>")
         if path.rstrip("/") == "/backup": return self.out(200, f'<html><head><title>{NAME} - /backup/</title></head><body><H1>{NAME} - /backup/</H1><hr><pre><A HREF="/">[To Parent Directory]</A><br><br>12/2/2026  3:10 AM   512 <A HREF="/backup/readme.txt">readme.txt</A><br>12/2/2026  3:10 AM   874 <A HREF="/backup/web.config.bak">web.config.bak</A><br>12/2/2026  3:10 AM   611 <A HREF="/backup/deploy-2026-12.log">deploy-2026-12.log</A><br>12/2/2026  3:10 AM   {len(dump(v))} <A HREF="/backup/portal-db-2026-12.sql">portal-db-2026-12.sql</A><br>12/2/2026  3:10 AM   {len(bundle(v))} <A HREF="/backup/portal-2026-12.zip">portal-2026-12.zip</A><br></pre><hr></body></html>')
