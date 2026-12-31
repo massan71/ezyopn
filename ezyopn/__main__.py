@@ -2,6 +2,7 @@ import argparse, base64, getpass, hashlib, json, logging, os, queue, signal, soc
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from . import address, api, apps, auth, backup, census, cipher, clock, console, control, detective, dns, doors, ettore, events, faces, feed, filterlog, fingerbank, fixed, globe, habits, health, household, impostor, inventory, knocks, known, lang, leaks, life, line, logs, lookout, mcp, mirror, naming, notify, nuclei, omada, phone, protect, remote, reputation, rules, share, shaper, shield, sites, speed, stats, tail, traffic, trap, tunnel, update, upgrade, watch, signs
+from .guard import Guard
 from .opnsense import Opnsense, OpnError
 from .siem import Sender
 from .store import Store
@@ -64,6 +65,7 @@ class Service:
         self.knocks = knocks.Knocks(self)
         self.globe = globe.World(self, os.path.dirname(os.path.abspath(cfg.get("database", "/var/lib/ezyopn/ezyopn.db"))))
         self.known = known.Known(self, os.path.dirname(os.path.abspath(cfg.get("database", "/var/lib/ezyopn/ezyopn.db"))))
+        self.guard = Guard(self)
         self.impostors = impostor.Impostors(self, os.path.dirname(os.path.abspath(cfg.get("database", "/var/lib/ezyopn/ezyopn.db"))))
         self.names = naming.Names(self, os.path.dirname(os.path.abspath(cfg.get("database", "/var/lib/ezyopn/ezyopn.db"))))
         self.finger = fingerbank.Fingerbank(self, secret("EZYOPN_FINGERBANK_KEY"), cfg["fingerbank"].get("url") or fingerbank.URL) if cfg.get("fingerbank", {}).get("enabled") else None
@@ -88,9 +90,9 @@ class Service:
                  "/api/device": self.device, "/api/alarms": self.alarms}
         writes = {"/api/alarm": self.handle_alarm, "/api/device": self.rename, "/api/omada/exclude": self.omada_exclude, **{f"/api/omada/{k}": (lambda b, k=k: self.omada_do(k, b)) for k in ("guest", "reconnect", "reboot", "firmware", "tune", "auto")}, "/api/rule/preview": self.preview, "/api/ask": self.ask}
         reads |= {"/api/caps": self.caps, "/api/twofa": lambda q: self.login.two.view(), "/api/phone": self.phone_page, "/api/omada": self.omada_page, "/api/rules": self.rules_page, "/api/people": self.people, "/api/settings": self.settings, "/api/filters": lambda q: self.filters.view() if self.filters else self.need(),
-                  "/api/traffic": lambda q: self.traffic.day(q.get("mac")) if self.traffic else None, "/api/logs": self.logs_view, "/api/world": self.globe.view, "/api/knocks": self.knocks.view, "/api/shield": lambda q: self.shield.view(), "/api/mirror": lambda q: self.mirror.view(), "/api/impostors": lambda q: self.impostors.view(), "/api/share": lambda q: self.share.view() if self.share else {"linked": False}, "/api/trap/bait": lambda q: self.trap.bait(q) if self.trap else None, "/api/trap": lambda q: self.trap.view(q) if self.trap else None, "/api/where": lambda q: self.traffic.where(str(q["mac"]), q.get("by")) if self.traffic else None, "/api/line": lambda q: {**(self.line.view() if self.line else {"off": True}), "test": self.speed.view(self.metered())},
+                  "/api/traffic": lambda q: self.traffic.day(q.get("mac")) if self.traffic else None, "/api/logs": self.logs_view, "/api/world": self.globe.view, "/api/knocks": self.knocks.view, "/api/shield": lambda q: self.shield.view(), "/api/mirror": lambda q: self.mirror.view(), "/api/impostors": lambda q: self.impostors.view(), "/api/guard": lambda q: self.need() and self.guard.view(), "/api/share": lambda q: self.share.view() if self.share else {"linked": False}, "/api/trap/bait": lambda q: self.trap.bait(q) if self.trap else None, "/api/trap": lambda q: self.trap.view(q) if self.trap else None, "/api/where": lambda q: self.traffic.where(str(q["mac"]), q.get("by")) if self.traffic else None, "/api/line": lambda q: {**(self.line.view() if self.line else {"off": True}), "test": self.speed.view(self.metered())},
                   "/api/security": lambda q: self.watch.security(), "/api/vpn": self.vpn, "/api/vpn/providers": lambda q: self.module().providers(q), "/api/vpn/places": lambda q: self.module().places(q), "/api/health": lambda q: self.health.view(), "/api/address": lambda q: self.address.view(), "/api/census": lambda q: self.census.view(), "/api/cipher": lambda q: self.need() and self.cipher.view(), "/api/fluid": lambda q: self.need() and self.fluid.view(), "/api/clock": lambda q: self.clock.view(), "/api/ready": lambda q: self.need() and self.lookout.ready(), "/api/doors": lambda q: self.doors.view(), "/api/fixed": lambda q: self.need() and self.fixed.view(str(q["mac"])), "/api/opnsense": lambda q: self.need() and self.upgrade.view(), "/api/backup": lambda q: self.backup.view(), "/api/backup/file": self.backup.read, "/api/inquiry": lambda q: self.detective and self.detective.get(q), "/api/brain": lambda q: self.claude_ai.view() if self.claude_ai else {"off": True}, "/api/tailscale": lambda q: self.need() and self.tail.view(), "/api/countries": self.countries, "/api/habits": lambda q: self.habits.view(), "/api/sites": self.sites.view, "/api/watch": lambda q: self.need() and self.lookout.view(), "/api/scan": lambda q: self.scanner().view(q), "/api/apps": lambda q: self.ntopng().view(q), "/api/stats/dns": lambda q: self.stats.dns(), "/api/stats/blocks": self.stats.blocks, "/api/protection": lambda q: self.need() and self.protect.view(), "/api/update": lambda q: self.updates.view(q.get("now") == "1"), "/api/proposals": self.proposals}
-        guard = {"/api/logs": self.logs_save, "/api/shield": self.shield.save, "/api/mirror": self.mirror.save, "/api/impostors": self.impostors.save, "/api/faces": self.faces.save, "/api/share": lambda b: self.share.save(b) if self.share else None, "/api/trap": lambda b: self.trap.save(b) if self.trap else None, "/api/trait": self.trait, "/api/hold": lambda b: self.need().hold(str(b["mac"]), b["mode"], int(b["minutes"]) if b.get("minutes") else None),
+        guard = {"/api/logs": self.logs_save, "/api/shield": self.shield.save, "/api/mirror": self.mirror.save, "/api/impostors": self.impostors.save, "/api/guard": self.guard.save, "/api/faces": self.faces.save, "/api/share": lambda b: self.share.save(b) if self.share else None, "/api/trap": lambda b: self.trap.save(b) if self.trap else None, "/api/trait": self.trait, "/api/hold": lambda b: self.need().hold(str(b["mac"]), b["mode"], int(b["minutes"]) if b.get("minutes") else None),
                  "/api/rule/add": lambda b: self.need().add(b["spec"]), "/api/rule/confirm": lambda b: self.need().confirm(b["id"]),
                  "/api/rule/toggle": lambda b: self.need().toggle(b["id"], b["on"] is True), "/api/rule/delete": lambda b: self.need().delete(b["id"])}
         guard |= {"/api/group/save": self.group_save, "/api/group/delete": self.group_delete, "/api/group/pause": self.group_pause, "/api/group/extra": self.group_extra,
@@ -702,7 +704,7 @@ class Service:
             except TimeoutError: continue
             except OSError: return
             if src[0] in self.allowed:
-                self.heard = time.time()
+                if b"filterlog" in data: self.heard = time.time()
                 try: self.inbox.put_nowait(data)
                 except queue.Full: self.lost += 1
 
@@ -718,8 +720,12 @@ class Service:
             codes = self.control.geo_codes() if self.control else {}
             causes = self.control.reason_codes() if self.control else {}
             for raw in batch:
-                e = filterlog.parse(raw.decode("utf-8", "replace"))
-                if not e: continue
+                e = filterlog.parse(line := raw.decode("utf-8", "replace"))
+                if not e:
+                    try: x = self.guard.hear(line)
+                    except Exception: x = log.exception("accessi a OPNsense")
+                    if x and self.siem_on and (not self.logs or self.feed.level >= 3): out.append(x)
+                    continue
                 denied = e["action"] in ("block", "reject")
                 if e["direction"] == "in" and e["dst"] not in self.wan and traffic.outside(e["src"]) and traffic.outside(e["dst"]): self.wan = [*self.wan[-9:], e["dst"]]  # arriva da Internet verso Internet: la destinazione siamo noi
                 late = denied and e["tracker"] not in causes and filterlog.leftover(e)  # scartato da OPNsense, non fermato da una regola

@@ -3,7 +3,7 @@ import json
 from datetime import datetime, timezone
 from .lang import tr
 
-VERSION = "0.75"
+VERSION = "0.76"
 SEV = {"new_device": 5, "blocks": 5, "upload": 7, "line": 4, "threat": 8, "strange": 6, "port": 7, "trap": 8, "firewall_down": 6, "phone": 6, "wifi": 5}
 
 
@@ -59,6 +59,18 @@ def audit(text, who, host):
     return {"@timestamp": now(), "ecs": {"version": "8.11.0"}, "message": tr(text),
             "event": {"kind": "event", "module": "ezyopn", "dataset": "ezyopn.audit", "category": ["configuration"], "type": ["change"], "action": "change"},
             "observer": {"vendor": "Deciso", "product": "OPNsense", "type": "firewall", "name": host}, "labels": {"origin": who}}
+
+
+def console(what, user, ip, dev, own, via, path, host):
+    """Un accesso a OPNsense, o una modifica fatta senza EzyOpn."""
+    who, there = user or tr("sconosciuto"), own or (dev or {}).get("name") or ip
+    text = {"login": f"{who} è entrato in OPNsense da {there}", "logout": f"{who} è uscito da OPNsense, da {there}", "login_failed": f"Accesso a OPNsense rifiutato a {who}, da {there}",
+            "config_change": f"{who} ha cambiato la configurazione di OPNsense" + (f" da {there}" if there else "") + f": {path}"}[what]
+    e = {"@timestamp": now(), "ecs": {"version": "8.11.0"}, "message": tr(text),
+         "event": {"kind": "event", "module": "ezyopn", "dataset": "opnsense.audit", "category": ["configuration" if what == "config_change" else "authentication"], "type": ["change" if what == "config_change" else "end" if what == "logout" else "start"],
+                   "action": what, "outcome": "failure" if what == "login_failed" else "success"},
+         "observer": {"vendor": "Deciso", "product": "OPNsense", "type": "firewall", "name": host}, "user": {"name": user or "unknown"}, "labels": {"via": via}}
+    return {**e, **({"source": _side(ip, None, dev)} if ip else {}), **({"url": {"path": path}} if path else {})}
 
 
 def trap(ip, ts, dev, found, host):

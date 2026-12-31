@@ -1,4 +1,16 @@
 {
+ "0.76": {
+  "en": [
+   "New page, Security, Access to OPNsense: who gets into the firewall and what is changed without EzyOpn. It alerts you to logins from a new device or from the Internet, and to many refused ones. Off until you turn it on.",
+   "Splunk: page «What is new», with the ports on the rise, who scans and then enters the trap, and devices that try the same address at regular intervals.",
+   "Splunk: page «Access to OPNsense», three new alerts and two reports."
+  ],
+  "it": [
+   "Pagina nuova, Sicurezza, Accessi a OPNsense: chi entra nel firewall e cosa cambia senza EzyOpn. Avvisa se qualcuno entra da un dispositivo nuovo o da Internet, e se ci sono molti rifiuti. Spenta finché non la accendi.",
+   "Splunk: pagina «What is new», con le porte in crescita, chi scansiona e poi entra nella trappola, e i dispositivi che cercano lo stesso indirizzo a intervalli regolari.",
+   "Splunk: pagina «Access to OPNsense», tre avvisi e due rapporti nuovi."
+  ]
+ },
  "0.75": {
   "en": [
    "Splunk's alerts reach your phone, with EzyOpn's notifications. They can be turned off in Settings, Notifications.",

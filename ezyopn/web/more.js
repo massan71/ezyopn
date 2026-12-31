@@ -1177,6 +1177,19 @@ Object.assign(pages, {
       el("div", { class: "mute" }, "EzyOpn vede solo la rete in cui si trova. Un attacco rivolto a un solo dispositivo può sfuggirgli."),
       act("Controlla adesso", "", () => set({ now: true }, 8000), say), act("Spegni", "", async () => { if (!confirm("Spegnere il controllo?\n\nSi cancella anche ciò che ha imparato.")) return show(); await set({ on: false }); }, say), say].flat();
   },
+  async guard() {
+    const top = [up(), el("h1", {}, "Accessi a OPNsense")];
+    await getCaps();
+    if (!caps.control) return [...top, off("--enable-control")];
+    const g = await api("/api/guard"), say = saying(), set = on => async () => { await api("/api/guard", { on }); await show(); };
+    if (!g.on) return [...top, el("div", { class: "card" }, el("b", {}, "Sapere chi entra nel firewall"), el("div", {}, "Chi controlla OPNsense controlla tutta la rete. EzyOpn si fa mandare da OPNsense il registro degli accessi, e ti avvisa se:"),
+      el("ul", { class: "tight" }, ...["qualcuno entra da un dispositivo mai visto prima, o da Internet", "ci sono molti accessi rifiutati di fila"].map(x => el("li", {}, x))),
+      el("div", { class: "mute" }, "Qui vedi anche le modifiche fatte senza EzyOpn. In OPNsense nasce una destinazione dei log, che sparisce quando spegni."), act("Accendi", "main", set(true), say), say)];
+    const line = r => { const who = el("b", { translate: "no" }, r.user || "?"), from = r.name || r.ip; return el("div", { class: "row" }, el("div", {}, who, el("small", {}, { login: "È entrato", logout: "È uscito", login_failed: "Accesso rifiutato", config_change: "Ha cambiato la configurazione" }[r.what]), from ? el("small", { translate: "no" }, from + (r.name && r.name !== r.ip && !r.mine ? `, ${r.ip}` : "") + (r.via === "ssh" ? ", SSH" : "")) : el("small", {}, "OPNsense, da solo"),
+      r.path ? el("small", { translate: "no" }, r.path) : null), el("div", { class: "num" + (r.what === "login_failed" ? " state-bad" : "") }, when(r.ts))); };
+    return [...top, g.error ? el("div", { class: "warn" }, g.error) : null, g.rows.length ? el("div", { class: "card list" }, ...g.rows.slice(0, 40).map(line)) : el("div", { class: "card ok" }, el("b", {}, "Ascolto"), el("div", { class: "mute" }, "Ancora nessun accesso. Per provare, esci da OPNsense e rientra.")),
+      el("div", { class: "mute" }, "Il lavoro di EzyOpn non compare: sta nelle ultime modifiche, in Regole. Il nome di chi sbaglia si vede solo se è un utente vero, perché spesso è una password scritta nel posto sbagliato."), act("Spegni", "", set(false), say), say];
+  },
   async mirror() {
     const top = [up(), el("h1", {}, "Visto da Internet")], m = await api("/api/mirror"), say = saying(), tag = { open: "Aperta da te", past: "Aperta da te fino a poco fa", strange: "Non risulta aperta da te", unknown: "Non so se l'hai aperta tu" };
     const set = async (b, wait) => { await api("/api/mirror", b); if (wait) await new Promise(r => setTimeout(r, 4000)); await show(); };

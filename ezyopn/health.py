@@ -46,6 +46,7 @@ class Health(threading.Thread):
         if s.doors.open_now(): part("doors", "Porte verso Internet", True, s.doors.error, "doors")
         part("mirror", "Visto da Internet", s.mirror.on(), s.mirror.error, "mirror")
         part("impostors", "Impostori in casa", s.impostors.on(), s.impostors.trouble(), "impostors")
+        part("guard", "Accessi a OPNsense", s.guard.on(), s.guard.error, "guard", fix="In OPNsense aggiungi all'utente ezyopn il permesso «System: Settings: Logging»")
         part("life", "Elenco degli apparecchi senza più aggiornamenti", True, s.life.error, "security")
         part("omada", "Wi-Fi e switch Omada", s.omada, s.omada and (s.omada.error or s.omada.partial), "omada", fix="Controlla che il controller Omada sia acceso. Per correggere i dati, nel container: ezyopn --enable-omada")
         part("phone", "Linea telefonica", s.phone, s.phone and s.phone.error, "phone", fix="Controlla che il FRITZ!Box sia acceso e che l'indirizzo non sia cambiato. Per correggere i dati, nel container: ezyopn --enable-phone")

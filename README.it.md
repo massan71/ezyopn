@@ -379,7 +379,7 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plu
 - **Serve:** un container con fino a 6 GB di memoria e 50 GB di disco, un processore Intel o AMD, un account gratuito su splunk.com. Lo script chiede il collegamento che ti dà Splunk, verifica l'impronta del file e non chiede mai il tuo account Splunk.
 - **Licenza:** Splunk non è open source, e la licenza è tra te e Splunk. Parte una prova completa di 60 giorni; poi ne scegli un'altra, altrimenti le ricerche si fermano. EzyOpn te lo ricorda due settimane prima.
 - **Conserva:** 90 giorni e al massimo 10 GB; dall'app scegli da 30 giorni a un anno, o cancelli tutto. Se Splunk si ferma, gli eventi aspettano in EzyOpn.
-- **Già pronti:** mappa degli attacchi, scheda di ogni attaccante e dispositivo, pagina della trappola, sei avvisi spenti e tre rapporti, con i nomi delle regole di OPNsense.
+- **Già pronti:** mappa degli attacchi, scheda di ogni attaccante e dispositivo, trappola, novità, accessi a OPNsense, nove avvisi spenti e cinque rapporti, con i nomi delle regole di OPNsense.
 - **Sul telefono:** gli avvisi che scattano in Splunk arrivano con le notifiche di EzyOpn, anche quelli scritti da te.
 - **Dalla trappola:** un riassunto per visita, fatto solo di parole nostre, numeri e impronte. I testi degli attaccanti e le password provate non escono da EzyOpn.
 - **Lascia fuori:** i siti visitati e gli avvisi sui siti. Il testo di una modifica può però citare un sito che hai bloccato.
@@ -543,6 +543,15 @@ In Impostazioni, Verifica in due passaggi. Oltre alla password, EzyOpn chiede un
 **Password rubate.** Dopo un accesso riuscito, una volta al mese, la password dell'app viene cercata in [Pwned Passwords](https://haveibeenpwned.com/Passwords). Escono solo i primi 5 caratteri della sua impronta SHA-1, uguali per centinaia di password diverse; il confronto si fa in casa. Lo stesso controllo parte quando scegli una password nuova.
 
 **Apparecchi senza più aggiornamenti.** Ogni giorno EzyOpn scarica le date di [endoflife.date](https://endoflife.date) (MIT) e il [catalogo CISA](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) delle falle sfruttate (pubblico dominio), e li consulta in casa: nessun nome di dispositivo esce. Il modello viene dal nome, da Fingerbank e dalla scansione della rete. Se non è certo, EzyOpn tace: scrivere il modello nel nome del dispositivo aiuta. Un modello nel catalogo non prova che il tuo apparecchio sia ancora vulnerabile. Gli oggetti di casa sono coperti solo in parte.
+
+## Accessi a OPNsense
+
+Spento all'inizio: si accende da Sicurezza, Accessi a OPNsense. OPNsense manda a EzyOpn il suo registro degli accessi, della pagina web e di SSH, con una destinazione dei log creata apposta e tolta quando spegni. Serve il permesso `System: Settings: Logging`.
+
+- **Avvisa** quando qualcuno entra da un dispositivo mai visto prima, o da Internet, e dopo cinque accessi rifiutati in dieci minuti.
+- **Mostra** accessi e modifiche fatte senza EzyOpn. Vanno anche in Splunk o nel tuo SIEM, non nel registro leggero.
+- **Non conserva** il nome digitato in un accesso rifiutato, se non è di un utente vero: spesso è una password scritta nel posto sbagliato.
+- **Non vede** chi usa la console fisica o una chiave API sbagliata. Chi prende il controllo di OPNsense può spegnere anche questo registro.
 
 ## Impostori
 

@@ -82,7 +82,9 @@ class Address(threading.Thread):
     def tick(self):
         """Quando l'indirizzo cambia, da qui o dal router, lo dice sul telefono con il link giusto."""
         ip, old = self.ip(), self.store.meta("own_ip")
-        if self.svc.control: self.svc.remote.follow(ip)
+        if self.svc.control:
+            self.svc.remote.follow(ip)
+            self.svc.guard.follow(ip)
         if ip == old: return
         self.store.set_meta("own_ip", ip)
         if old:

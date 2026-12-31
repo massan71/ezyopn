@@ -255,6 +255,7 @@ EzyOpn tocca solo ciò che crea, ma la sua chiave potrà modificare tutte le reg
 def disable_control(config):
     from .control import Control
     from .dns import Filters
+    from .guard import turn_off
     from .store import Store
     text, c = _load(config)
     if not c.get("control", {}).get("enabled"): return print("Le modifiche non sono attive.")
@@ -272,6 +273,7 @@ def disable_control(config):
             from .protect import Protect
             Protect(SimpleNamespace(store=store, fw=fw, control=ctl)).ids_off()
             store.set_meta("ids_ready", False)
+        turn_off(fw, store, ctl._id)
         ctl.remove_all()
     except OpnError as e:
         subprocess.run(["systemctl", "start", "ezyopn"], check=True)

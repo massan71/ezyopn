@@ -8,15 +8,17 @@ EzyOpn mette in Splunk i blocchi del firewall, gli allarmi e le modifiche. Nell'
 
 Apri `https://INDIRIZZO:8000`, dove l'indirizzo è quello scritto alla fine dell'installazione. L'utente è `admin`, la password è quella che hai scelto. Il browser avvisa del certificato, perché è fatto in casa.
 
-L'app «EzyOpn» ha cinque cruscotti: rete di casa, mappa degli attacchi, scheda di un attaccante, scheda di un dispositivo, trappola. Toccando un indirizzo o un dispositivo si apre la sua scheda. Sotto ogni riquadro, la lente apre la ricerca che lo disegna: leggerle è il primo esercizio.
+L'app «EzyOpn» ha sette cruscotti: rete di casa, mappa degli attacchi, scheda di un attaccante, scheda di un dispositivo, trappola, novità, accessi a OPNsense. Toccando un indirizzo o un dispositivo si apre la sua scheda. Sotto ogni riquadro, la lente apre la ricerca che lo disegna: leggerle è il primo esercizio.
 
 - **Indice:** `ezyopn`. Ogni ricerca comincia con `index=ezyopn`.
-- **Tipo di evento:** `kind`, che vale `blocks`, `passes`, `alarms`, `changes` o `trap`.
+- **Tipo di evento:** `kind`, che vale `blocks`, `passes`, `alarms`, `changes`, `trap` o `console`.
 - **Campi utili:** `src`, `src_host` (il nome del dispositivo), `src_zone` (`home` o `internet`), `dest`, `dest_port`, `transport`, `action`, `rule_name`, `message`.
 
 Sono i nomi del CIM, lo standard di Splunk: li ritrovi al lavoro. Restano validi anche quelli originali, come `source.ip`; se hanno un punto, dentro `eval` e `where` vanno tra apici singoli.
 
-**Avvisi e rapporti.** In Alerts ce ne sono sei pronti, spenti: scansione di porte, scansione divisa tra vicini, dispositivo fuori dalla sua media, picco improvviso, agente AI o qualcuno di casa nella trappola, nessun evento. Accendi quelli che vuoi con Edit, Enable; quando scattano li trovi in Activity, Triggered Alerts. In Reports ci sono tre ricerche già scritte.
+**Avvisi e rapporti.** In Alerts ce ne sono nove pronti, spenti: porta molto cercata, contatti a intervalli regolari, OPNsense cambiato a mano, scansione di porte, scansione divisa tra vicini, dispositivo fuori dalla sua media, picco improvviso, agente AI o qualcuno di casa nella trappola, nessun evento. Accendi quelli che vuoi con Edit, Enable; quando scattano li trovi in Activity, Triggered Alerts. In Reports ci sono cinque ricerche già scritte.
+
+**Contatti regolari, ma innocui.** L'avviso «Regular contacts» trova chi ritenta sempre lo stesso indirizzo, come fanno i malware e anche tanti programmi normali. Quelli che riconosci si escludono in Settings, Advanced search, Search macros, `ezyopn_expected`: per esempio `(src_host="Home Assistant" dest_port=8443)`. Escludi il meno possibile.
 
 **Sul telefono.** Gli avvisi arrivano entro un minuto o due con le notifiche di EzyOpn, se le hai accese. Quello della trappola no, perché EzyOpn avvisa già da sé. Per i tuoi avvisi: Add Actions, «Phone (EzyOpn)»; il messaggio può contenere campi, come `$result.src$`. Al massimo dodici all'ora. Se è EzyOpn a essere spento, non può avvisarti. Per provare, cerca:
 

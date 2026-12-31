@@ -2,7 +2,7 @@ import ipaddress, base64, hashlib, http.client, io, json, os, re, shutil, socket
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from datetime import date, datetime
-from ezyopn import twofa, leaks, life, mirror, apps, auth, backup, census, cipher, clock, console, control, detective, dhcp, dns, ears, impostor, feed, fingerbank, fixed, doctor, ettore, habits, household, line, lookout, mcp, naming, notify, opnsense, omada, phone, protect, ready, reputation, rules, shaper, scanner, setup, signs, sites, speed, tunnel, update, events, filterlog, inventory, traffic, watch, upgrade, wifi, logs, trap
+from ezyopn import twofa, leaks, life, mirror, apps, auth, backup, census, cipher, clock, console, control, detective, dhcp, dns, ears, impostor, feed, guard, fingerbank, fixed, doctor, ettore, habits, household, line, lookout, mcp, naming, notify, opnsense, omada, phone, protect, ready, reputation, rules, shaper, scanner, setup, signs, sites, speed, tunnel, update, events, filterlog, inventory, traffic, watch, upgrade, wifi, logs, trap
 from ezyopn.__main__ import Service
 from ezyopn.store import Store
 from ezyopn.opnsense import Opnsense, OpnError
@@ -267,6 +267,7 @@ class EndToEnd(unittest.TestCase):
                     else: out = {"status": "ok"}
                 elif p[2] == "syslog":
                     if p[-1] == "reconfigure": me.sysloads += 1; out = {"status": "ok"}
+                    elif "del_destination" in s.path: out = {"result": "deleted" if me.syslogs.pop(p[-1], None) else "not found"}
                     else: me.syslogs.setdefault(p[-1], {}).update(b["destination"]); out = {"result": "saved"}
                 elif p[2] == "core": out = boot(p, b)
                 elif p[2] in ("kea", "dnsmasq"):
@@ -545,6 +546,32 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual([a["message"][:20] for a in s.alarms(None)], ["La password dell'app"]); self.assertTrue(any("rubata" in x["title"] and "7 volte" in x["detail"] for x in s.watch.security())); self.assertIn("leaks", backup.HIDDEN)
             auth.write_password(self.d + "/pw", "un'altra-password"); self.assertIsNone(s.leaks.state(s.login.mark()))  # cambiata: il giudizio di prima non vale
         finally: s.stop.set(); th.join(20)
+
+    def test_guard(self):
+        s, th = self.controlled(); G, tv = s.guard, "192.168.1.42"; port = str(s.udp.getsockname()[1]); told = lambda: [a["message"] for a in s.store.rows("SELECT message FROM alarms WHERE message LIKE '%OPNsense%' ORDER BY id")]
+        ok = lambda ip, u="root": f"<37>Dec 31 18:00:00 fw.casa audit[1]: /index.php: Successful login for user '{u}' from: {ip}"; no = lambda ip, u, k: f"<35>Dec  1 18:00:{k:02} fw audit[1]: /index.php: Web GUI authentication error for '{u}' from {ip}"; me = s.my_ip()
+        change = lambda who, path: f"<37>Dec 31 18:00:00 fw audit[1]: user {who} changed configuration to /conf/backup/config-1.xml in {path}?token=SEGRETO x made changes"
+        try:
+            self.assertIsNone(G.hear(ok(tv))); self.assertEqual((G.view(), told(), self.syslogs), ({"on": False, "error": None, "rows": []}, [], {}))  # spento non ascolta
+            self.forbid = ("syslog",); self.assertRaisesRegex(rules.RuleError, "permesso", G.save, {"on": True}); self.assertFalse(G.on()); self.forbid = (); G.save({"on": True}); x, = self.syslogs.values(); self.assertEqual((x["facility"], x["hostname"], x["port"], x["program"]), ("auth", me, port, "")); self.assertEqual(s.remote.view(me)["state"], "none")  # non si scambia per quella dei blocchi
+            e = G.hear(ok(tv)); self.assertEqual((e["event"]["action"], e["event"]["outcome"], e["user"]["name"], e["source"]["ip"], e["event"]["dataset"]), ("login", "success", "root", tv, "opnsense.audit")); self.assertIsNone(G.hear(ok(tv))); self.assertEqual(len(told()), 1); self.assertIn("prima volta", told()[0])
+            G.last.clear(); self.assertTrue(G.hear(ok(tv))); self.assertEqual(len(told()), 1); G.hear(ok("203.0.113.9") if False else ok("8.8.8.8")); self.assertIn("da Internet, 8.8.8.8", told()[-1]); G.last.clear(); G.hear(ok("8.8.8.8")); self.assertEqual(len(told()), 3)  # da Internet avvisa ogni volta
+            # chi sbaglia: il nome digitato non esce, e non puo' fingersi un accesso riuscito
+            for k in range(5): e = G.hear(no("192.168.1.99", "LaMiaPassword", k)); self.assertNotIn("LaMiaPassword", json.dumps(e)); self.assertEqual(e["user"]["name"], "unknown")
+            self.assertEqual(len(told()), 4); self.assertIn("5 accessi rifiutati in dieci minuti, da 192.168.1.99", told()[-1]); G.hear(no("192.168.1.99", "root", 9)); self.assertEqual(len(told()), 4); self.assertNotIn("LaMiaPassword", json.dumps(G.view())); self.assertEqual(G.view()["rows"][0]["user"], "root")
+            fake = guard.parse(no("192.168.1.99", "x' from: 192.168.1.1", 1)); self.assertEqual((fake["what"], fake["ip"]), ("login_failed", "192.168.1.99")); self.assertIsNone(guard.parse(ok(tv).replace("<37>", "<35>"))); self.assertIsNone(guard.parse(no(tv, "x\n" + ok(tv), 1).splitlines()[0]))
+            for k in range(60): last = G.hear(no("192.168.1.98", "y", k) + "")
+            self.assertIsNone(last)  # troppe righe da un solo indirizzo
+            # le modifiche: quelle di EzyOpn no, quelle a mano si', senza cio' che segue il punto interrogativo
+            self.assertIsNone(G.hear(change(f"ezyopn@{me}", "/api/firewall/alias/set"))); e = G.hear(change(f"root@{tv}", "/firewall_rules_edit.php")); self.assertEqual((e["url"]["path"], e["event"]["category"]), ("/firewall_rules_edit.php", ["configuration"])); self.assertNotIn("SEGRETO", json.dumps(e)); e = G.hear(change("(root)", "/usr/local/x.php")); self.assertNotIn("source", e)
+            H = "<38>Dec  1 18:00:00 fw sshd-session[7]: "; e = G.hear(H + f"Accepted password for root from {me} port 50000 ssh2"); self.assertEqual(e["labels"]["via"], "ssh"); self.assertEqual(G.view()["rows"][0]["name"], "EzyOpn"); n = len(told()); self.assertEqual(n, 5)
+            self.assertTrue(G.hear(H + "Failed password for invalid user zzz from 192.168.1.97 port 50001 ssh2")); self.assertIsNone(G.hear(H + "Connection closed by invalid user zzz 192.168.1.97 port 50001 [preauth]")); self.assertTrue(G.hear(H + "Connection closed by authenticating user root 192.168.1.97 port 50002 [preauth]"))
+            # dalla rete, e quando EzyOpn cambia indirizzo
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as u: u.sendto(ok(tv, "maria").encode(), ("127.0.0.1", int(port)))
+            self.assertTrue(wait(lambda: any(r["user"] == "maria" for r in G.view()["rows"]))); G.follow("192.168.1.6"); x, = self.syslogs.values(); self.assertEqual(x["hostname"], "192.168.1.6"); self.syslogs = {}; G.follow("192.168.1.7"); self.assertFalse(G.on() or self.syslogs)
+            G.save({"on": True}); G.save({"on": False}); self.assertEqual(self.syslogs, {})
+        finally:
+            s.stop.set(); th.join(20)
 
     def test_mirror(self):
         s, th = self.service(); M, now, said = s.mirror, [time.time()], {"ip": "203.0.113.9", "db": (200, {"ports": [80, 8443, 25565, 443], "vulns": ["CVE-2021-31166", "<b>"], "hostnames": [], "tags": [], "cpes": [], "ip": "x"})}; asked = []
@@ -1624,7 +1651,7 @@ class EndToEnd(unittest.TestCase):
                 spl = q["search"]; asked.append(spl); kind = re.search(r"(?<!NOT )kind(?:::|=)(\w+)", spl); hide = "NOT kind" in spl; mac = re.search(r"mac(?:::|=)([\w-]+)", spl); found = []
                 for e in reversed(kept):
                     raw = json.dumps(e["event"], ensure_ascii=False); x = {f: G.flat(e["event"]).get(f, "") for f in G.FIELDS}; t = " ".join(map(str, x.values())); tokens = {w.lower() for w in re.findall(r"\w+", raw)}
-                    if hide and e["fields"]["kind"] == "trap": continue
+                    if hide and e["fields"]["kind"] in re.findall(r"NOT kind::(\w+)", spl): continue
                     if kind and e["fields"]["kind"] != kind[1] or mac and mac[1] not in e["fields"].get("mac", []): continue
                     if not all(re.search(r, t) for r in re.findall(r'regex t="([^"]*)"', spl)): continue
                     if not all(any(k.startswith(w[:-1].lower()) if w.endswith("*") else k == w.lower() for k in tokens) for w in re.findall(r'"([^"]*)"', spl.split("|")[0])): continue
@@ -1682,7 +1709,7 @@ class EndToEnd(unittest.TestCase):
                 for q in doc.getElementsByTagName("query"): self.assertNotIn("$", re.sub(r"\$(ip|dev)\|s\$", "", q.firstChild.data))
                 for l in doc.getElementsByTagName("link"): self.assertRegex(l.firstChild.data, r"^/app/ezyopn/(ezyopn_attacker\?form\.ip=\$row\.src\|u\$|ezyopn_device\?form\.dev=\$row\.src_host\|u\$)$")
                 for p in doc.getElementsByTagName("panel"): names = [o.getAttribute("name") for o in p.getElementsByTagName("option")]; self.assertEqual(len(names), len(set(names)))
-            c = configparser.ConfigParser(interpolation=None, delimiters=("=",)); c.read_string(conf("default/savedsearches.conf")); self.assertEqual((len(c.sections()), sum(c.get(x, "disabled", fallback="") == "1" for x in c.sections()), sum("cron_schedule" in c[x] for x in c.sections())), (9, 6, 6)); self.assertIn("FIELDALIAS-src = source.ip AS src\n", conf("default/props.conf"))
+            c = configparser.ConfigParser(interpolation=None, delimiters=("=",)); c.read_string(conf("default/savedsearches.conf")); self.assertEqual((len(c.sections()), sum(c.get(x, "disabled", fallback="") == "1" for x in c.sections()), sum("cron_schedule" in c[x] for x in c.sections())), (14, 9, 9)); self.assertIn("FIELDALIAS-src = source.ip AS src\n", conf("default/props.conf"))
             # un avviso scattato in Splunk diventa una notifica, una volta sola
             act = f"{G.SPLUNK}/etc/apps/ezyopn/bin/ezyopn.py"; pushed = []; s.notify.push = lambda *x, **k: pushed.append(x); s.store.set_meta("feed_rung", [])
             ring = lambda name, row, msg="": subprocess.run([sys.executable, act, "--execute"], input=json.dumps({"search_name": name, "result": row, "configuration": {"message": msg}}), text=True, env={**os.environ, "SPLUNK_HOME": G.SPLUNK}, check=True)
@@ -1692,7 +1719,7 @@ class EndToEnd(unittest.TestCase):
             for _ in range(8): ring("Mio", {"a": "1"})
             G_un = os.unlink; os.unlink = lambda *a, **k: (_ for _ in ()).throw(OSError()); s.feed.ring(); os.unlink = G_un; self.assertEqual(len(pushed), 12); s.feed.ring(); self.assertEqual((len(pushed), os.listdir(G.SPLUNK + "/var/ezyopn")), (12, []))  # dodici all'ora; se la cancellazione fallisce non si ripete
             os.symlink(d + "/token", f"{G.SPLUNK}/var/ezyopn/1234567890123-aaaaaaaa.json"); open(f"{G.SPLUNK}/var/ezyopn/1234567890123-bbbbbbbb.json", "w").write("{"); self.assertEqual(G.fired(), {"rows": []}); self.assertTrue(os.path.exists(d + "/token")); self.assertRaises(ValueError, G.fired, ["../token"]); del s.notify.push
-            self.assertEqual([c.get(x, "action.ezyopn", fallback="") for x in c.sections()], ["1"] * 4 + ["", "1", "", "", ""]); xml.dom.minidom.parseString(conf("default/data/ui/alerts/ezyopn.html")); self.assertIn("splunk", s.notify.kinds())
+            self.assertEqual([c.get(x, "action.ezyopn", fallback="") for x in c.sections()], ["1"] * 4 + [""] + ["1"] * 4 + [""] * 5); self.assertIn("[ezyopn_expected]", conf("default/macros.conf")); xml.dom.minidom.parseString(conf("default/data/ui/alerts/ezyopn.html")); self.assertIn("splunk", s.notify.kinds())
             # la licenza: prova, prova che finisce, Free senza utenze
             i = L.status(); self.assertEqual((i["version"], i["licence"], i["days"], i["on"]), ("10.9.0", "Trial", 90, True)); self.assertEqual([L.licence(time.time() + n * 86400)[0] for n in (0, 50, 61)], ["ok", "warn", "bad"])
             free[0] = True; self.assertEqual(L.licence()[0], "warn"); self.assertTrue(s.logs_view({})["rows"]); s.health.look(); self.assertEqual(next(x for x in s.health.view()["parts"] if x["key"] == "licence")["state"], "warn"); free[0] = False

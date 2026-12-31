@@ -21,7 +21,8 @@ class Remote:
         except OpnError as e: return {"state": "denied" if "403" in str(e) else "error", "error": str(e), "kept": bool(kept)}
         mine = next((r for r in rows if r["uuid"] == kept), None)
         if mine: return {"state": "kept" if mine["host"] == ip and mine["on"] else "late", "error": self.error}
-        hand = [r for r in rows if r["port"] == str(self.port()) and r["on"]]
+        own = self.svc.guard.uuid() if self.svc.control else None  # quella degli accessi non e' dei blocchi
+        hand = [r for r in rows if r["port"] == str(self.port()) and r["on"] and r["uuid"] != own]
         r = next((r for r in hand if r["host"] == ip), hand[0] if len(hand) == 1 else None)  # con piu' candidate non si tira a indovinare
         return {"state": "hand" if r else "none", "host": r and r["host"]}
 
@@ -30,7 +31,7 @@ class Remote:
         c = self.svc.need()
         v = self.view(ip)
         if v["state"] in ("denied", "error"): raise RuleError("Manca il permesso «System: Settings: Logging»." if v["state"] == "denied" else v["error"])
-        if v["state"] == "hand": uuid = next(r["uuid"] for r in self.rows() if r["host"] == v["host"] and r["port"] == str(self.port()) and r["on"])
+        if v["state"] == "hand": uuid = next(r["uuid"] for r in self.rows() if r["host"] == v["host"] and r["port"] == str(self.port()) and r["on"] and r["uuid"] != self.svc.guard.uuid())
         elif v["state"] == "none":
             uuid = c._id("syslog")
             self.fw.save(f"/api/syslog/settings/set_destination/{uuid}", {"destination": {"enabled": "1", "transport": "udp4", "program": "filterlog", "level": "", "facility": "", "hostname": ip, "port": str(self.port()), "rfc5424": "0", "description": "EzyOpn"}})

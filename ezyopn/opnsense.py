@@ -43,7 +43,7 @@ WRITES = re.compile(f"/api/(firewall/(alias/(set_item|del_item)/{_ID}|alias/reco
                     r"|core/(firmware/(check|update|changelog/[\d.]{4,12})|snapshots/(add|del/[0-9a-f-]{36}))"
                     f"|trafficshaper/(settings/(set|del)_(pipe|queue|rule)/{_ID}|service/reconfigure)"
                     f"|firewall/d_nat/((set_rule|del_rule)/{_ID}|apply)"
-                    f"|syslog/(settings/set_destination/{_ID}|service/reconfigure)"
+                    f"|syslog/(settings/(?:set|del)_destination/{_ID}|service/reconfigure)"
                     f"|tailscale/(settings/(set|set_subnet/{_ID}|del_subnet/{_ID})|service/reconfigure)"
                     r"|ids/(settings/(set|toggle_ruleset/[\w.,-]+/[01])|service/(update_rules|reconfigure)))")
 MAX_BODY = 20_000_000

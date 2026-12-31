@@ -17,7 +17,7 @@ from urllib.parse import urlencode
 PROTO, PORT, HERE = 1, 3002, "/etc/ezyopn-plugin"
 HEC, API = ("127.0.0.1", 8088), ("127.0.0.1", 8089)
 SPLUNK, UNIT, INDEX, USER = "/opt/splunk", "splunk", "ezyopn", "ezyopn"
-SETS = {"opnsense.firewall": "blocks", "ezyopn.alarm": "alarms", "ezyopn.audit": "changes", "ezyopn.trap": "trap"}
+SETS = {"opnsense.firewall": "blocks", "ezyopn.alarm": "alarms", "ezyopn.audit": "changes", "ezyopn.trap": "trap", "opnsense.audit": "console"}
 KINDS = {"blocks": "opnsense.firewall", "passes": "opnsense.firewall", "alarms": "ezyopn.alarm", "changes": "ezyopn.audit"}
 FIELDS = ("message", "source.ip", "destination.ip", "source.domain", "destination.domain")
 DAYS, MOST, TRIAL = (30, 90, 180, 365), 20_000_000, 60 * 86400
@@ -141,7 +141,7 @@ def query(b):
     if b.get("kind"):
         if b["kind"] not in KINDS: raise ValueError("tipo di evento non valido")
         at.append(f"kind::{b['kind']}")
-    else: at.append("NOT kind::trap")  # il registro dell'app non la mostra: ha gia' la sua pagina
+    else: at.append("NOT kind::trap NOT kind::console")  # il registro dell'app non li mostra: hanno gia' la loro pagina
     if b.get("mac"):
         m = str(b["mac"]).upper().replace(":", "-")
         if not re.fullmatch(r"([0-9A-F]{2}-){5}[0-9A-F]{2}", m): raise ValueError("dispositivo non valido")
@@ -245,7 +245,7 @@ def status():
     on = running()
     kind, until = licence() if on else ("", None)
     d = shutil.disk_usage("/")
-    return {"proto": PROTO, "on": on, "busy": work.locked(), "version": version, "days": days(), "size": size(), "memory": int(mem) // 1_000_000 if mem.isdigit() else 0, "disk": round(100 * d.used / d.total), "licence": kind, "until": until, "feed": 2, "rules": hashlib.sha256(read_rules().encode()).hexdigest()[:16]}
+    return {"proto": PROTO, "on": on, "busy": work.locked(), "version": version, "days": days(), "size": size(), "memory": int(mem) // 1_000_000 if mem.isdigit() else 0, "disk": round(100 * d.used / d.total), "licence": kind, "until": until, "feed": 3, "rules": hashlib.sha256(read_rules().encode()).hexdigest()[:16]}
 
 
 def restart(wipe=False):
@@ -285,13 +285,14 @@ def app():
     if not re.fullmatch(r"[0-9a-f-]{36}", read("hec")): save(HERE + "/hec", str(uuid.uuid4()))
     root = f"{SPLUNK}/etc/apps/ezyopn"
     files = {
-        "default/app.conf": "[install]\nis_configured = 1\n\n[ui]\nis_visible = 1\nlabel = EzyOpn\n\n[launcher]\nauthor = EzyOpn\ndescription = Firewall blocks, alarms and changes of your home network\nversion = 1.2.0\n",
+        "default/app.conf": "[install]\nis_configured = 1\n\n[ui]\nis_visible = 1\nlabel = EzyOpn\n\n[launcher]\nauthor = EzyOpn\ndescription = Firewall blocks, alarms and changes of your home network\nversion = 1.3.0\n",
         # un secchio al giorno, altrimenti Splunk cancella solo a blocchi di mesi; i registri interni di Splunk restano piccoli
         "default/indexes.conf": f"[{INDEX}]\nhomePath = $SPLUNK_DB/{INDEX}/db\ncoldPath = $SPLUNK_DB/{INDEX}/colddb\nthawedPath = $SPLUNK_DB/{INDEX}/thaweddb\nmaxHotSpanSecs = 86400\nfrozenTimePeriodInSecs = {days() * 86400}\nmaxTotalDataSizeMB = 10240\n\n"
                                 + "".join(f"[{i}]\nfrozenTimePeriodInSecs = {7 * 86400}\nmaxTotalDataSizeMB = 2048\n\n" for i in ("_internal", "_introspection", "_metrics")),
         "default/inputs.conf": f"[http]\ndisabled = 0\nport = {HEC[1]}\nenableSSL = 1\n\n[http://ezyopn]\ndisabled = 0\ntoken = {read('hec')}\nindex = {INDEX}\nindexes = {INDEX}\nsourcetype = ezyopn:event\n",
         "default/props.conf": PROPS,
         "default/transforms.conf": "[ezyopn_rules]\nfilename = ezyopn_rules.csv\n",
+        "default/macros.conf": "[ezyopn_expected]\ndefinition = (src_host=\"\")\n",
         "default/eventtypes.conf": "".join(f"[{k}]\nsearch = index={INDEX} {v}\n\n" for k, (v, _) in TYPES.items()),
         "default/tags.conf": "".join(f"[eventtype={k}]\n" + "".join(f"{t} = enabled\n" for t in v) + "\n" for k, (_, v) in TYPES.items()),
         "default/savedsearches.conf": searches(),
@@ -304,7 +305,7 @@ def app():
         "default/authorize.conf": f"[role_ezyopn_reader]\nsearch = enabled\nrest_properties_get = enabled\nsrchIndexesAllowed = {INDEX}\nsrchIndexesDefault = {INDEX}\nsrchJobsQuota = 6\nsrchDiskQuota = 200\n"
                                   + (f"\n[role_ezyopn_claude]\nsearch = enabled\nrest_properties_get = enabled\nmcp_tool_execute = enabled\nsrchIndexesAllowed = {INDEX}\nsrchIndexesDefault = {INDEX}\nsrchJobsQuota = 4\nsrchDiskQuota = 200\n" if read("claude") else ""),
         "default/web.conf": "[settings]\nenableSplunkWebSSL = 1\n",
-        "default/data/ui/nav/default.xml": '<nav search_view="search">\n  <view name="ezyopn" default="true"/>\n  <view name="ezyopn_map"/>\n  <view name="ezyopn_attacker"/>\n  <view name="ezyopn_device"/>\n  <view name="ezyopn_trap"/>\n  <view name="search"/>\n  <view name="reports"/>\n  <view name="alerts"/>\n  <view name="dashboards"/>\n</nav>\n',
+        "default/data/ui/nav/default.xml": '<nav search_view="search">\n  <view name="ezyopn" default="true"/>\n  <view name="ezyopn_map"/>\n  <view name="ezyopn_attacker"/>\n  <view name="ezyopn_device"/>\n  <view name="ezyopn_trap"/>\n  <view name="ezyopn_news"/>\n  <view name="ezyopn_console"/>\n  <view name="search"/>\n  <view name="reports"/>\n  <view name="alerts"/>\n  <view name="dashboards"/>\n</nav>\n',
         **{f"default/data/ui/views/{k}.xml": v for k, v in boards().items()},
         "metadata/default.meta": "[]\naccess = read : [ * ], write : [ admin ]\nexport = system\n"}
     for name, text in files.items():
@@ -316,12 +317,20 @@ def app():
 
 # I nomi standard di Splunk (CIM) accanto a quelli degli eventi: valgono anche per cio' che e' gia' raccolto
 ALIAS = {"src": "source.ip", "src_port": "source.port", "src_mac": "source.mac", "src_host": "source.domain", "dest": "destination.ip", "dest_port": "destination.port", "dest_mac": "destination.mac", "dest_host": "destination.domain",
-         "transport": "network.transport", "rule_id": "rule.id", "dvc": "observer.name", "verdict": "trap.verdict", "visit": "trap.visit", "ja4": "trap.ja4", "hassh": "trap.hassh"}
-EVALS = {"action": """case('event.action'="block" OR 'event.action'="reject","blocked",'event.action'="pass","allowed",true(),'event.action')""", "vendor_product": '"Deciso OPNsense"',
+         "transport": "network.transport", "rule_id": "rule.id", "dvc": "observer.name", "verdict": "trap.verdict", "visit": "trap.visit", "ja4": "trap.ja4", "hassh": "trap.hassh", "user": "user.name", "via": "labels.via", "path": "url.path"}
+EVALS = {"action": """case('event.action'="block" OR 'event.action'="reject","blocked",'event.action'="pass","allowed",'event.action'="login","success",'event.action'="login_failed","failure",true(),'event.action')""", "vendor_product": '"Deciso OPNsense"',
          "src_zone": """case(isnotnull('source.mac'),"home",match('source.ip',"^(10\\.|192\\.168\\.|172\\.(1[6-9]|2[0-9]|3[01])\\.|169\\.254\\.|f[cd]|fe80:)"),"home",isnotnull('source.ip'),"internet")"""}
 PROPS = "[ezyopn:event]\nKV_MODE = json\nSHOULD_LINEMERGE = false\nTRUNCATE = 100000\n" + "".join(f"FIELDALIAS-{k} = {v} AS {k}\n" for k, v in ALIAS.items()) + "".join(f"EVAL-{k} = {v}\n" for k, v in EVALS.items()) + "LOOKUP-rule = ezyopn_rules rule_id OUTPUT rule_name\n"
-TYPES = {"ezyopn_firewall": ("(kind=blocks OR kind=passes)", ("network", "communicate")), "ezyopn_alarm": ("kind=alarms", ("alert",)), "ezyopn_trap": ("kind=trap", ("ids", "attack")), "ezyopn_change": ("kind=changes", ("change",))}
+TYPES = {"ezyopn_firewall": ("(kind=blocks OR kind=passes)", ("network", "communicate")), "ezyopn_alarm": ("kind=alarms", ("alert",)), "ezyopn_trap": ("kind=trap", ("ids", "attack")), "ezyopn_change": ("(kind=changes OR (kind=console action=config_change))", ("change",)), "ezyopn_login": ("kind=console (action=success OR action=failure)", ("authentication",))}
 OUT = f"index={INDEX} kind=blocks src_zone=internet"
+
+# Porte in crescita: gli indirizzi diversi di oggi contro la media dei giorni prima. Contatti regolari: i tentativi ravvicinati contano per uno, poi si guarda quanto e' costante l'attesa
+RISE = f"{OUT} | eval d=floor((now()-_time)/86400) | stats dc(src) as n by dest_port d | eventstats max(d) as days | stats sum(eval(if(d=0,n,0))) as today, sum(eval(if(d>0,n,0))) as before, max(days) as days by dest_port | where days>=2 | eval usual=round(before/days,1) | where today>=8 AND today>=2*usual+3 | sort - today | table dest_port today usual"
+CLOCK = "| sort 0 src_host dest dest_port _time | streamstats current=f last(_time) as prev by src_host dest dest_port | where isnull(prev) OR _time-prev>30 | streamstats current=f last(_time) as start by src_host dest dest_port | eval gap=_time-start | stats count(gap) as times, avg(gap) as every, stdev(gap) as spread, median(gap) as middle, latest(rule_name) as rule by src_host dest dest_port" \
+        " | where times>=12 AND spread/every<=0.35 | eval minutes=round(middle/60,1), regular=round(100*(1-spread/every)).\"%\" | sort - regular, - times | table src_host dest dest_port minutes times regular rule"
+PATH = f"index={INDEX} (kind=blocks OR kind=trap) src_zone=internet | stats min(eval(if(kind=\"blocks\",_time,null()))) as scanned, min(eval(if(kind=\"trap\",_time,null()))) as entered, dc(dest_port) as ports, dc(visit) as visits, values(verdict) as verdict by src | where scanned<entered AND ports>=3" \
+       " | eval hours=round((entered-scanned)/3600,1) | sort - ports | head 50 | iplocation src | table src Country ports scanned entered hours visits verdict | convert ctime(scanned) ctime(entered)"
+PERIOD = {"net": "7d", "src_host,dest": "7d", "user": "1h"}  # quanto tace un avviso dopo essere scattato; gli altri un giorno
 
 # (nome, a cosa serve, ricerca, periodo, ogni quanto, da ripetere per). Gli avvisi nascono spenti: li accende la persona
 ALERTS = (
@@ -330,8 +339,13 @@ ALERTS = (
     ("Device out of its average", "In the last hour a device was blocked much more than usual, compared with its week", f"index={INDEX} kind=blocks src_host=* | bin _time span=1h | stats count by _time src_host | eventstats avg(count) as average, stdev(count) as deviation by src_host | where _time>=relative_time(now(),\"-1h@h\") AND _time<relative_time(now(),\"@h\") AND count>average+3*deviation AND count>20 | eval average=round(average) | table src_host count average", "-7d@h", "19 * * * *", "src_host"),
     ("Sudden peak", "Blocks in the last hour far above the week", f"| tstats count where index={INDEX} kind=blocks by _time span=1h | eventstats avg(count) as average, stdev(count) as deviation | where _time>=relative_time(now(),\"-1h@h\") AND _time<relative_time(now(),\"@h\") AND count>average+4*deviation AND count>500 | eval average=round(average) | table _time count average", "-7d@h", "23 * * * *", ""),
     ("Trap: AI agent or someone inside", "An AI agent reached the trap, or a device at home touched it", f"index={INDEX} kind=trap (verdict=ai OR trap.inside=true) | dedup visit | table _time src src_host verdict trap.attempts", "-70m", "*/30 * * * *", "src"),
+    ("Ports on the rise", "Many more outside addresses than usual try the same port: often the first sign of a new attack going around", RISE, "-8d", "37 */6 * * *", "dest_port"),
+    ("Regular contacts", "A device tries the same address at regular intervals, as malware does. Harmless ones go in the macro ezyopn_expected", f"index={INDEX} kind=blocks src_host=* NOT `ezyopn_expected` {CLOCK}", "-24h", "41 */6 * * *", "src_host,dest"),
+    ("OPNsense changed outside EzyOpn", "Someone changed the configuration of OPNsense by hand", f"index={INDEX} kind=console action=config_change src=* | stats count, values(path) as pages by user src src_host | table user src src_host count pages", "-16m", "*/15 * * * *", "user"),
     ("No events", "Nothing has arrived for half an hour: EzyOpn, OPNsense or the plugin may be down", f"| tstats count where index={INDEX} | where count=0", "-30m", "*/30 * * * *", ""))
 REPORTS = (
+    ("From the scan to the trap", "Who tried several ports first, and then entered the trap", PATH, "-7d"),
+    ("Who got into OPNsense", "Logins of the last 30 days, successful and refused", f"index={INDEX} kind=console (action=success OR action=failure) | stats count, min(_time) as first, max(_time) as last by user src src_host via action | sort - last | convert ctime(first) ctime(last)", "-30d"),
     ("Addresses that come back every day", "Outside addresses seen on 5 or more days", f"{OUT} | bin _time span=1d as day | stats dc(day) as days, dc(dest_port) as ports, count by src | where days>=5 | iplocation src | table src Country days ports count | sort - days, - count", "-14d@d"),
     ("Networks that share the work", "Neighbouring addresses that try different ports", f'{OUT} | rex field=src "^(?<net>\\d+\\.\\d+\\.\\d+)\\." | stats dc(src) as addresses, dc(dest_port) as ports, count by net | where addresses>=5 | sort - ports | head 50', "-24h"),
     ("Why it was blocked", "Blocks for each rule of OPNsense", f"index={INDEX} kind=blocks | fillnull value=\"unknown rule\" rule_name | stats count, dc(src) as sources by rule_name | sort - count", "-24h"))
@@ -383,7 +397,7 @@ def searches():
     out = "# Written by EzyOpn. To change one, save it with a new name\n"
     for name, about, spl, start, cron, by in ALERTS:
         out += f"[EzyOpn - {name}]\ndescription = {about}\nsearch = {spl}\ndispatch.earliest_time = {start}\ndispatch.latest_time = now\ncron_schedule = {cron}\nenableSched = 1\ndisabled = 1\ncounttype = number of events\nrelation = greater than\nquantity = 0\nalert.track = 1\nalert.severity = 3\n" \
-            + f"alert.suppress = 1\nalert.suppress.period = {'7d' if by == 'net' else '24h'}\n" + (f"alert.suppress.fields = {by}\nalert.digest_mode = 0\n" if by else "") + ("" if name.startswith("Trap") else "action.ezyopn = 1\n") + "\n"  # la trappola avvisa gia' da se', e prima
+            + f"alert.suppress = 1\nalert.suppress.period = {PERIOD.get(by, '24h')}\n" + (f"alert.suppress.fields = {by}\nalert.digest_mode = 0\n" if by else "") + ("" if name.startswith("Trap") else "action.ezyopn = 1\n") + "\n"  # la trappola avvisa gia' da se', e prima
     for name, about, spl, start in REPORTS: out += f"[EzyOpn - {name}]\ndescription = {about}\nsearch = {spl}\ndispatch.earliest_time = {start}\ndispatch.latest_time = now\n\n"
     return out
 
@@ -436,6 +450,15 @@ def boards():
              panel("At what time of day", f'{mine} | eval hour=strftime(_time,"%H") | stats count by hour | sort hour', "chart", charting__chart="column", charting__legend__placement="none")),
             (panel("Its alarms", f"index={INDEX} kind=alarms src_host=$dev|s$ | table _time message | sort - _time"),)),
             f'<input type="dropdown" token="dev" searchWhenChanged="true"><label>Device</label><fieldForLabel>src_host</fieldForLabel><fieldForValue>src_host</fieldForValue><search><query>index={INDEX} src_host=* | stats count by src_host | sort src_host</query><earliest>-30d@d</earliest><latest>now</latest></search></input>', "-7d@h"),
+        "ezyopn_news": board("What is new", "What changed compared with the days before, and what repeats itself. It needs a few days of events.", (
+            (panel("Ports on the rise: addresses in the last 24 hours, and on a usual day", RISE),),
+            (panel("From the scan to the trap", PATH, go=ip),),
+            (panel("Devices that try the same address at regular intervals", f"index={INDEX} kind=blocks src_host=* earliest=-24h {CLOCK}", go=dev),)), since="-8d"),
+        "ezyopn_console": board("Access to OPNsense", "Who gets into the firewall, and what is changed without EzyOpn.", (
+            (one("Logins", f"index={INDEX} kind=console action=success | stats count"), one("Refused", f"index={INDEX} kind=console action=failure | stats count"), one("Changes by hand", f"index={INDEX} kind=console action=config_change src=* | stats count")),
+            (panel("Over time", f"index={INDEX} kind=console | timechart count by action", "chart", **stack),),
+            (panel("Who gets in, and from where", f"index={INDEX} kind=console (action=success OR action=failure) | stats count, max(_time) as last by user src src_host via action | sort - last | convert ctime(last)"), panel("What is changed", f"index={INDEX} kind=console action=config_change | fillnull value=\"OPNsense itself\" src | stats count, max(_time) as last by user src path | sort - last | head 50 | convert ctime(last)")),
+            (panel("Latest events", f"index={INDEX} kind=console | table _time message | sort - _time | head 30"),)), since="-30d@d"),
         "ezyopn_trap": board("Trap", "Who fell into the trap. What the attackers wrote and the passwords they tried stay out of here.", (
             (one("Visits", f"{trap} | stats count"), one("AI agents", f'{trap} | search verdict=ai | stats count'), one("Probable AI agents", f'{trap} | search verdict=maybe | stats count'), one("Logins tried", f"{trap} | stats sum(trap.logins) as n | fillnull n"), one("From inside the home", f'{trap} | search trap.inside=true | stats count')),
             (panel("Visits over time", f"{trap} | timechart count by verdict", "chart", **stack),),

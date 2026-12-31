@@ -375,7 +375,7 @@ It keeps firewall blocks, alarms and changes for months in [Splunk Enterprise](h
 - **Needs:** a container with up to 6 GB of memory and 50 GB of disk, an Intel or AMD processor, a free account on splunk.com. The script asks for the download link that Splunk gives you, checks the fingerprint of the file and never asks for your Splunk account.
 - **License:** Splunk is not open source and its license is between you and Splunk. A full 60-day trial starts; after that you choose another one, otherwise searches stop. EzyOpn reminds you two weeks before.
 - **Keeps:** 90 days and 10 GB at most; from the app you choose from 30 days to a year, or delete everything. If Splunk stops, events wait in EzyOpn.
-- **Ready inside:** attack map, a card for each attacker and device, a page for the trap, six alerts turned off and three reports, with the names of OPNsense's rules.
+- **Ready inside:** attack map, a card for each attacker and device, trap, what is new, access to OPNsense, nine alerts turned off and five reports, with the names of OPNsense's rules.
 - **On your phone:** the alerts that fire in Splunk arrive with EzyOpn's notifications, yours included.
 - **From the trap:** one summary per visit, with our words, numbers and fingerprints only. What the attackers wrote and the passwords they tried do not leave EzyOpn.
 - **Leaves out:** visited sites and site alerts. The text of a change may however mention a site you blocked.
@@ -534,6 +534,15 @@ In Settings, Two-step verification. Besides the password, EzyOpn asks for a 6-di
 **Stolen passwords.** After a successful login, once a month, the app password is looked up in [Pwned Passwords](https://haveibeenpwned.com/Passwords). Only the first 5 characters of its SHA-1 hash go out, the same for hundreds of different passwords; the comparison is made at home. The same check runs when you choose a new password.
 
 **Devices without updates.** Every day EzyOpn downloads the dates of [endoflife.date](https://endoflife.date) (MIT) and the [CISA catalog](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) of exploited flaws (public domain), and consults them at home: no device name goes out. The model comes from the name, from Fingerbank and from the network scan. When it is not certain, EzyOpn says nothing: writing the model in the device name helps. A model in the catalog is not proof that your device is still vulnerable. Home devices are only partly covered.
+
+## Access to OPNsense
+
+Off at first: turn it on from Security, Access to OPNsense. OPNsense sends EzyOpn its access log, for the web page and SSH, through a log destination made for this and removed when you turn it off. It needs the `System: Settings: Logging` privilege.
+
+- **Alerts you** when someone logs in from a device never seen before, or from the Internet, and after five refused logins in ten minutes.
+- **Shows** logins and changes made without EzyOpn. They also go to Splunk or to your SIEM, not to the light log.
+- **Does not keep** the name typed in a refused login, unless it is a real user: it is often a password written in the wrong box.
+- **Does not see** the physical console or a wrong API key. Whoever takes control of OPNsense can turn this log off too.
 
 ## Impostors
 

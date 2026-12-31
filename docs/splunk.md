@@ -8,15 +8,17 @@ EzyOpn puts firewall blocks, alarms and changes into Splunk. In the app you find
 
 Open `https://ADDRESS:8000`, with the address printed at the end of the installation. The user is `admin`, the password is the one you chose. The browser warns about the certificate, because it is home-made.
 
-The «EzyOpn» app has five dashboards: home network, attack map, card of an attacker, card of a device, trap. Touching an address or a device opens its card. Under each panel, the magnifying glass opens the search that draws it: reading them is the first exercise.
+The «EzyOpn» app has seven dashboards: home network, attack map, card of an attacker, card of a device, trap, what is new, access to OPNsense. Touching an address or a device opens its card. Under each panel, the magnifying glass opens the search that draws it: reading them is the first exercise.
 
 - **Index:** `ezyopn`. Every search starts with `index=ezyopn`.
-- **Kind of event:** `kind`, which is `blocks`, `passes`, `alarms`, `changes` or `trap`.
+- **Kind of event:** `kind`, which is `blocks`, `passes`, `alarms`, `changes`, `trap` or `console`.
 - **Useful fields:** `src`, `src_host` (the name of the device), `src_zone` (`home` or `internet`), `dest`, `dest_port`, `transport`, `action`, `rule_name`, `message`.
 
 These are the names of the CIM, Splunk's standard: you will meet them at work. The original ones, such as `source.ip`, still work; if they have a dot, inside `eval` and `where` they go in single quotes.
 
-**Alerts and reports.** Under Alerts there are six ready ones, turned off: port scan, scan shared among neighbours, device out of its average, sudden peak, AI agent or someone from home in the trap, no events. Turn on those you want with Edit, Enable; when they fire you find them in Activity, Triggered Alerts. Under Reports there are three searches already written.
+**Alerts and reports.** Under Alerts there are nine ready ones, turned off: port on the rise, regular contacts, OPNsense changed by hand, port scan, scan shared among neighbours, device out of its average, sudden peak, AI agent or someone from home in the trap, no events. Turn on those you want with Edit, Enable; when they fire you find them in Activity, Triggered Alerts. Under Reports there are five searches already written.
+
+**Regular but harmless contacts.** The «Regular contacts» alert finds whoever keeps trying the same address, as malware does and many normal programs too. Leave out those you recognise in Settings, Advanced search, Search macros, `ezyopn_expected`: for example `(src_host="Home Assistant" dest_port=8443)`. Leave out as little as possible.
 
 **On your phone.** Alerts arrive within a minute or two with EzyOpn's notifications, if you turned them on. The trap one does not, because EzyOpn already alerts you by itself. For your own alerts: Add Actions, «Phone (EzyOpn)»; the message can contain fields, such as `$result.src$`. Twelve an hour at most. If EzyOpn itself is off, it cannot alert you. To try it, search:
 
