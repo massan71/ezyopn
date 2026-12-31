@@ -6,6 +6,7 @@
 #   installa:  bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins/splunk.sh)"
 #   aggiorna:  aggiungi  -- update
 #   toglie:    aggiungi  -- remove
+#   collega Claude, con l'app «Splunk MCP Server»:  aggiungi  -- claude
 #   ricopia gli eventi del vecchio registro, se si era interrotto:  aggiungi  -- copy
 set -euo pipefail
 
@@ -135,12 +136,47 @@ remove)
   [ -z "$EZY" ] || ezy --disable-logs || true
   pct stop "$CT" 2>/dev/null || true; pct destroy "$CT"; rm -f "$CONF"
   say "Done." "Fatto."; exit ;;
-update|copy)
+update|copy|claude)
   [ -n "$CT" ] || die "the plugin is not installed on this node" "il plugin non è installato su questo nodo"
   named "$CT" ezyopn-splunk || die "container $CT is not the plugin: leaving it alone. If you already deleted it by hand: rm $CONF" "il container $CT non è il plugin: non lo tocco. Se l'hai già eliminato a mano: rm $CONF"
   if [ "$1" = copy ]; then
     [ -n "$OLD" ] || die "there is no old log left to copy" "non c'è più un vecchio registro da copiare"
     if copy; then bury; fi
+    exit
+  fi
+  if [ "$1" = claude ]; then
+    pct exec "$CT" -- test -d /opt/splunk/etc/apps/Splunk_MCP_Server </dev/null || die "first install the «Splunk MCP Server» app in Splunk: Apps, Find More Apps. Then repeat this command" "prima installa l'app «Splunk MCP Server» in Splunk: Apps, Find More Apps. Poi ripeti questo comando"
+    read -rsp "$(t "Password of the Splunk user admin (it is not shown, nor kept): " "Password dell'utente admin di Splunk (non si vede e non si conserva): ")" PW; echo
+    [ -n "$PW" ] || die "no password: nothing changed" "nessuna password: non è cambiato niente"
+    pieces
+    agent --claude; ready
+    FP=$(agent --claude-user <<<"$PW"); PW=
+    pct exec "$CT" -- systemctl restart ezyopn-plugin
+    ADDR=$(pct exec "$CT" -- sh -c "ip -4 -o addr show eth0 | awk '{print \$4}' | cut -d/ -f1 | head -n1")
+    GO="curl -fsSLo ~/splunk-mcp.py https://raw.githubusercontent.com/$REPO/main/tools/splunk-mcp.py && python3 ~/splunk-mcp.py --setup https://$ADDR:8089 $FP"
+    if [ "${EZYOPN_LANG:-en}" = it ]; then cat <<T
+
+Splunk è pronto. L'utente «claude» legge solo gli eventi di EzyOpn. Restano due passi:
+  1. In Splunk, https://$ADDR:8000, apri l'app «Splunk MCP Server», Setting, Encrypted Tokens:
+     genera la chiave se manca, poi crea un token per l'utente «claude» e copialo. Si vede una volta sola.
+  2. Sul computer con Claude, nel Terminale, incolla questo comando. Ti chiederà il token:
+
+$GO
+
+Il token vale come una password: non scriverlo in chat.
+T
+    else cat <<T
+
+Splunk is ready. The user «claude» only reads EzyOpn's events. Two steps are left:
+  1. In Splunk, https://$ADDR:8000, open the «Splunk MCP Server» app, Setting, Encrypted Tokens:
+     generate the key if missing, then create a token for the user «claude» and copy it. It is shown only once.
+  2. On the computer with Claude, in the Terminal, paste this command. It will ask for the token:
+
+$GO
+
+The token is like a password: do not write it in a chat.
+T
+    fi
     exit
   fi
   say "Press Enter without pasting anything to update only the part of EzyOpn and keep this Splunk." "Premi Invio senza incollare niente per aggiornare solo la parte di EzyOpn e tenere questo Splunk."

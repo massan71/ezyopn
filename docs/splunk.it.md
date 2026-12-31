@@ -139,6 +139,16 @@ index=ezyopn kind=blocks source.domain=*
 
 Splunk ha [corsi gratuiti](https://www.splunk.com/en_us/training/free-courses/overview.html) da seguire quando vuoi. Il primo esame è Splunk Core Certified User, poi Core Certified Power User. Gli esercizi da 1 a 6 riguardano il primo, gli altri vanno verso il secondo.
 
+## Parlarci con Claude
+
+Splunk ha un suo server MCP, un'app da installare: Claude scrive le ricerche e legge i risultati.
+
+1. In Splunk: Apps, Find More Apps, cerca **Splunk MCP Server** e installala con il tuo account splunk.com.
+2. Nella shell di Proxmox: `bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins.sh)" -- it claude splunk`. Crea l'utente `claude`, che legge solo l'indice `ezyopn`, e riavvia Splunk.
+3. Segui i due passi che stampa: un token creato nell'app, e un comando per il computer con Claude.
+
+Ciò che Claude legge arriva ad Anthropic: indirizzi, nomi dei dispositivi, blocchi, allarmi e modifiche. I siti visitati in Splunk non ci sono. Il token vale come una password. Il [ponte](../tools/splunk-mcp.py) riconosce il certificato di Splunk dalla sua impronta, senza spegnere il controllo.
+
 ## Attenzione
 
 - **Mai verso Internet.** Dentro ci sono indirizzi, nomi dei dispositivi e abitudini di casa. Da fuori, passa dalla VPN.

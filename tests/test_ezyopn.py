@@ -1519,6 +1519,64 @@ class EndToEnd(unittest.TestCase):
         rome = ZoneInfo("Europe/Rome"); end = datetime(2026, 10, 27, 12, tzinfo=rome).timestamp(); c = logs.chart({"ezyopn.alarm": [["2026-10-24T22:30:00Z", 3], ["2026-10-25T23:30:00.123456789Z", 4]]}, 168, end, rome); at = lambda t: datetime.fromtimestamp(t, rome).strftime("%d/%H")
         self.assertEqual([at(t) for t in c["times"]], [f"{x}/00" for x in range(20, 28)]); self.assertEqual({at(t): n for t, n in zip(c["times"], c["alarms"]) if n}, {"25/00": 3, "26/00": 4}); c = logs.chart({}, 8760, end, rome); self.assertTrue(52 <= len(c["times"]) <= 54); self.assertEqual({datetime.fromtimestamp(t, rome).weekday() for t in c["times"]}, {0})
 
+    def test_splunk_claude(self):
+        import getpass, importlib.util, io, contextlib
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        def load(name, path): spec = importlib.util.spec_from_file_location(name, root + path); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); return m
+        G, B = load("splunk_agent2", "/plugins/splunk-agent.py"), load("splunk_bridge", "/tools/splunk-mcp.py"); d = self.d + "/x"; G.HERE, G.SPLUNK = d, d + "/opt"; os.makedirs(d); app = G.SPLUNK + "/etc/apps/Splunk_MCP_Server"
+        self.assertRaises(ValueError, G.claude); os.makedirs(app + "/local")
+        with open(app + "/local/mcp.conf", "w") as f: f.write("[server]\ntimeout = 60\nbase_url = https://mio:8089/\n")
+        with unittest.mock.patch.object(G, "sh", lambda *a, **k: None): G.app(); role = lambda: open(G.SPLUNK + "/etc/apps/ezyopn/default/authorize.conf").read(); self.assertNotIn("claude", role()); G.claude(); G.claude()
+        c = open(app + "/local/mcp.conf").read(); self.assertEqual((c.count("ssl_verify = false"), c.count("base_url = https://mio:8089/"), c.count("base_url"), c.count("timeout = 60")), (1, 1, 1, 1)); r = role().split("[role_ezyopn_claude]")[1]; self.assertIn("srchIndexesAllowed = ezyopn\n", r); self.assertIn("mcp_tool_execute = enabled", r)
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=x", "-keyout", d + "/k", "-out", d + "/c"], check=True, capture_output=True)
+        with open(d + "/c") as f: fp = hashlib.sha256(ssl.PEM_cert_to_DER_cert(f.read())).hexdigest()
+        posts, seen, live = [], [], {"session": "s1", "users": set()}
+        class S(BaseHTTPRequestHandler):
+            def out(s, code, x=None, kind="application/json", **h):
+                b = b"" if x is None else x if isinstance(x, bytes) else json.dumps(x).encode(); s.send_response(code); s.send_header("Content-Type", kind); s.send_header("Content-Length", str(len(b))); [s.send_header(k.replace("_", "-"), v) for k, v in h.items()]; s.end_headers(); s.wfile.write(b)
+            def do_POST(s):
+                b = s.rfile.read(int(s.headers["Content-Length"])).decode()
+                if s.path != "/services/mcp":
+                    if s.headers["Authorization"] != G.basic("admin", "giusta"): return s.out(401, {"messages": [{"text": "no"}]})
+                    posts.append((s.path.split("?")[0], b)); new = s.path.startswith("/services/authentication/users?"); again = new and "claude" in live["users"]; live["users"].add("claude"); return s.out(400 if again else 201, {})
+                m = json.loads(b); seen.append((m.get("method"), s.headers.get("Mcp-Session-Id"), s.headers["Authorization"]))
+                if s.headers["Authorization"] != "Bearer tok": return s.out(401, {})
+                if m["method"] == "initialize": return s.out(200, {"jsonrpc": "2.0", "id": m["id"], "result": {"protocolVersion": "2025-06-18", "capabilities": {}, "serverInfo": {"name": "Splunk_MCP_Server", "version": "2"}}}, Mcp_Session_Id=live["session"])
+                if s.headers.get("Mcp-Session-Id") != live["session"]: return s.out(404, {})
+                if "id" not in m: return s.out(202)
+                if m["method"] == "tools/list": return s.out(200, {"jsonrpc": "2.0", "id": m["id"], "result": {"tools": [{"name": "splunk_run_query"}]}})
+                if m["method"] == "boh": return s.out(400, {"jsonrpc": "2.0", "id": m["id"], "error": {"code": -32601, "message": "sconosciuto"}})
+                s.out(200, b': ciao\n\nevent: message\ndata: {"jsonrpc": "2.0", "method": "notifications/progress"}\n\ndata: {"jsonrpc": "2.0", "id": %d,\ndata: "result": {"content": []}}\n\n' % m["id"], "text/event-stream")
+            def log_message(s, *a): pass
+        w = HTTPServer(("127.0.0.1", 0), S); ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH); ctx.load_cert_chain(d + "/c", d + "/k"); w.socket = ctx.wrap_socket(w.socket, server_side=True); w.handle_error = lambda *a: None; threading.Thread(target=w.serve_forever, daemon=True).start(); url = f"https://127.0.0.1:{w.server_port}"; G.API = ("127.0.0.1", w.server_port)
+        try:
+            self.assertRaises(ValueError, G.claude_user, "sbagliata"); self.assertEqual([G.claude_user("giusta"), G.claude_user("giusta")], [fp, fp]); self.assertEqual(posts[1][0], "/services/admin/token-auth/tokens_auth"); self.assertIn("roles=ezyopn_claude", posts[0][1]); self.assertEqual(posts[3], ("/services/authentication/users/claude", "roles=ezyopn_claude"))
+            # la preparazione sul computer: prima si prova, poi si scrive; cio' che c'era resta
+            conf, saved = d + "/claude.json", d + "/token.json"; B.SAVED = saved
+            with open(conf, "w") as f: json.dump({"tema": "è", "mcpServers": {"ezyopn": {"command": "x"}}}, f)
+            def go(token, print_=fp, at=conf):
+                B.state.update(session=None, version=None, hello=None); o = io.StringIO()
+                with unittest.mock.patch.object(getpass, "getpass", lambda q: token), contextlib.redirect_stdout(o):
+                    try: B.setup(url, print_, at)
+                    except SystemExit as e: return str(e.code)
+                return o.getvalue()
+            before = open(conf).read(); n = len(seen); self.assertIn("certificate", go("tok", "0" * 64)); self.assertEqual(len(seen), n)  # impronta diversa: il token non parte
+            self.assertIn("401", go("altro")); go(""); go("tok", "corta"); self.assertEqual((open(conf).read(), os.path.exists(saved)), (before, False))
+            self.assertIn("1 ", go(" Bearer tok\n")); x = json.load(open(conf)); self.assertEqual((x["tema"], list(x["mcpServers"]), x["mcpServers"]["splunk"]["args"]), ("è", ["ezyopn", "splunk"], [root + "/tools/splunk-mcp.py"])); self.assertNotIn("tok", json.dumps(x["mcpServers"]["splunk"]).replace("tools", "")); self.assertEqual((os.stat(saved).st_mode & 0o777, open(conf + ".before-splunk").read()), (0o600, before))
+            with open(conf, "w") as f: f.write("{rotto")
+            self.assertIn('"splunk"', go("tok")); self.assertEqual(open(conf).read(), "{rotto")
+            # il ponte, come lo avvia Claude
+            env = {**os.environ, "SPLUNK_MCP_FILE": saved, "SPLUNK_MCP_RETRY": "0.2"}; p = subprocess.Popen([sys.executable, root + "/tools/splunk-mcp.py"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
+            def put(**m): p.stdin.write(json.dumps({"jsonrpc": "2.0", **m}).encode() + b"\n"); p.stdin.flush()
+            get = lambda: json.loads(p.stdout.readline())
+            put(id=1, method="initialize", params={"protocolVersion": "2025-06-18"}); self.assertTrue(get()["result"]["capabilities"]["tools"]["listChanged"]); put(method="notifications/initialized"); put(id=2, method="tools/list"); self.assertEqual(get()["result"]["tools"][0]["name"], "splunk_run_query")
+            put(id=3, method="tools/call", params={}); self.assertEqual([get().get("method"), get()["id"]], ["notifications/progress", 3]); put(id=4, method="boh"); self.assertEqual(get()["error"]["code"], -32601)
+            live["session"] = "s2"; put(id=5, method="tools/list"); self.assertEqual(get()["id"], 5)  # Splunk si e' riavviato: si ripresenta da solo
+            w.shutdown(); w.server_close(); put(id=6, method="tools/call", params={}); self.assertTrue(get()["result"]["isError"]); put(id=7, method="tools/list"); self.assertEqual(get()["result"], {"tools": []})
+            w = HTTPServer(("127.0.0.1", w.server_port), S); w.socket = ctx.wrap_socket(w.socket, server_side=True); threading.Thread(target=w.serve_forever, daemon=True).start(); self.assertEqual(get()["method"], "notifications/tools/list_changed")
+            p.stdin.close(); p.wait(10); p.stdout.close()
+        finally: w.shutdown(); w.server_close()
+
     def test_splunk(self):
         # l'agente vero davanti a uno Splunk simulato, che esegue davvero le espressioni scritte dall'agente
         from http.server import ThreadingHTTPServer

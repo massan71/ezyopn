@@ -1,4 +1,14 @@
 {
+ "0.73": {
+  "en": [
+   "Claude can talk to Splunk, through Splunk's own MCP server: one command prepares it.",
+   "Claude gets a user of its own, which only reads EzyOpn's events."
+  ],
+  "it": [
+   "Claude può parlare con Splunk, tramite il server MCP di Splunk: lo prepara un solo comando.",
+   "Claude ha un'utenza sua, che legge soltanto gli eventi di EzyOpn."
+  ]
+ },
  "0.72": {
   "en": [
    "Impostors: an alert if someone inside the home pretends to be the router, a DHCP server, an IPv6 router or a computer that does not exist. Off until you turn it on, in Security.",

@@ -5,9 +5,11 @@ Le ricerche le scrive questo programma: da fuori arrivano solo parole, date e un
   agent.py                 risponde a EzyOpn
   agent.py --app           scrive in Splunk indice, ricezione e cruscotto
   agent.py --account       crea l'utenza che legge soltanto; la password di admin arriva da stdin
+  agent.py --claude        prepara l'app «Splunk MCP Server» e il ruolo per Claude; dopo serve un riavvio
+  agent.py --claude-user   crea l'utente claude; la password di admin arriva da stdin. Stampa l'impronta del certificato
   agent.py --import        copia in Splunk gli eventi di VictoriaLogs, da stdin; stampa i byte inviati
 """
-import base64, hmac, http.client, json, os, re, secrets, shutil, ssl, subprocess, sys, threading, time, uuid
+import base64, configparser, hashlib, hmac, http.client, json, os, re, secrets, shutil, socket, ssl, subprocess, sys, threading, time, uuid
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlencode
@@ -269,7 +271,8 @@ def app():
         "default/inputs.conf": f"[http]\ndisabled = 0\nport = {HEC[1]}\nenableSSL = 1\n\n[http://ezyopn]\ndisabled = 0\ntoken = {read('hec')}\nindex = {INDEX}\nindexes = {INDEX}\nsourcetype = ezyopn:event\n",
         "default/props.conf": "[ezyopn:event]\nKV_MODE = json\nSHOULD_LINEMERGE = false\nTRUNCATE = 100000\n",
         "default/fields.conf": "[kind]\nINDEXED = true\n\n[mac]\nINDEXED = true\n",
-        "default/authorize.conf": f"[role_ezyopn_reader]\nsearch = enabled\nrest_properties_get = enabled\nsrchIndexesAllowed = {INDEX}\nsrchIndexesDefault = {INDEX}\nsrchJobsQuota = 6\nsrchDiskQuota = 200\n",
+        "default/authorize.conf": f"[role_ezyopn_reader]\nsearch = enabled\nrest_properties_get = enabled\nsrchIndexesAllowed = {INDEX}\nsrchIndexesDefault = {INDEX}\nsrchJobsQuota = 6\nsrchDiskQuota = 200\n"
+                                  + (f"\n[role_ezyopn_claude]\nsearch = enabled\nrest_properties_get = enabled\nmcp_tool_execute = enabled\nsrchIndexesAllowed = {INDEX}\nsrchIndexesDefault = {INDEX}\nsrchJobsQuota = 4\nsrchDiskQuota = 200\n" if read("claude") else ""),
         "default/web.conf": "[settings]\nenableSplunkWebSSL = 1\n",
         "default/data/ui/nav/default.xml": '<nav search_view="search">\n  <view name="ezyopn" default="true"/>\n  <view name="search"/>\n  <view name="alerts"/>\n  <view name="dashboards"/>\n</nav>\n',
         "default/data/ui/views/ezyopn.xml": BOARD,
@@ -302,6 +305,40 @@ def account(password):
     if s in (400, 409): s, data = ask(API, "POST", f"/services/authentication/users/{USER}?output_mode=json", urlencode({"password": new}), me)  # c'era gia'
     if s not in (200, 201): raise ValueError(f"Splunk ha risposto {s}: {why(data)}")
     save(HERE + "/reader", new)
+
+
+def claude():
+    """Il server MCP di Splunk e' una sua app, che installa la persona. Qui si prepara a girare in casa, e nasce un ruolo che legge soltanto gli eventi di EzyOpn."""
+    root = f"{SPLUNK}/etc/apps/Splunk_MCP_Server"
+    if not os.path.isdir(root): raise ValueError("Prima installa l'app «Splunk MCP Server» in Splunk: Apps, Find More Apps")
+    c = configparser.ConfigParser(interpolation=None, strict=False)
+    c.optionxform = str
+    c.read(f"{root}/local/mcp.conf", encoding="utf-8")
+    # l'app richiama Splunk da dentro questo stesso container, dove il certificato e' fatto in casa: non c'e' una rete da cui difendersi
+    for part, k, v in (("server", "base_url", f"https://{API[0]}:{API[1]}/"), ("mcp", "ssl_verify", "false")):
+        if not c.has_section(part): c.add_section(part)
+        if not c.has_option(part, k): c.set(part, k, v)
+    os.makedirs(f"{root}/local", mode=0o750, exist_ok=True)
+    text = "\n".join(f"[{s}]\n" + "".join(f"{k} = {v}\n" for k, v in c.items(s, raw=True)) for s in c.sections())
+    save(f"{root}/local/mcp.conf", text, 0o640)
+    sh("chown", "-R", "splunk:splunk", f"{root}/local")
+    save(HERE + "/claude", "1\n")
+    app()
+
+
+def claude_user(password):
+    """L'utente claude non accede mai con una password: usa solo il token che la persona crea nell'app. Quella di admin serve adesso e non si conserva."""
+    me = basic("admin", password)
+    def do(path, **b):
+        s, data = ask(API, "POST", path + "?output_mode=json", urlencode(b), me)
+        return s, why(data) if s not in (200, 201) else ""
+    s, e = do("/services/authentication/users", name="claude", password=secrets.token_urlsafe(32), roles="ezyopn_claude")
+    if s in (400, 409): s, e = do("/services/authentication/users/claude", roles="ezyopn_claude")  # c'era gia'
+    if s not in (200, 201): raise ValueError(f"Splunk ha risposto {s}: {e}")
+    s, e = do("/services/admin/token-auth/tokens_auth", disabled="false")
+    if s not in (200, 201): raise ValueError(f"I token di Splunk non si accendono ({s}: {e}). Accendili da Settings, Tokens")
+    ctx = ssl._create_unverified_context()
+    with socket.create_connection(API, 10) as c, ctx.wrap_socket(c) as t: return hashlib.sha256(t.getpeercert(binary_form=True)).hexdigest()
 
 
 def handler(token):
@@ -358,6 +395,8 @@ if __name__ == "__main__":
     try:
         if do == "--app": app()
         elif do == "--account": account(sys.stdin.readline().rstrip("\n"))
+        elif do == "--claude": claude()
+        elif do == "--claude-user": print(claude_user(sys.stdin.readline().rstrip("\n")))
         elif do == "--import": print(copy(sys.stdin))
         else:
             print("plugin pronto", flush=True)

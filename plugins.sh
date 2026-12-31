@@ -2,6 +2,7 @@
 # EzyOpn plugins and extras: one command, one menu. Run it in the shell of the Proxmox node.
 #   menu:             bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins.sh)"
 #   Italian:          add  -- it
+#   Claude in Splunk: add  -- claude splunk
 #   without the menu: add  -- install|update|remove PLUGIN...     (trap logs splunk ntopng gluetun)
 # Each plugin keeps its own script in plugins/: this one shows what is installed and runs them, always from the latest release.
 set -euo pipefail
@@ -88,7 +89,8 @@ pause() { read -rp "$(t "Press Enter to go back to the menu. " "Premi Invio per 
 
 if [ $# -gt 0 ]; then
   do=$1; shift
-  [[ "$do" =~ ^(install|update|remove|copy)$ ]] && [ $# -gt 0 ] || die "write install, update or remove, then the plugins: ${PLUGINS[*]}" "scrivi install, update o remove, poi i plugin: ${PLUGINS[*]}"
+  [[ "$do" =~ ^(install|update|remove|copy|claude)$ ]] && [ $# -gt 0 ] || die "write install, update or remove, then the plugins: ${PLUGINS[*]}" "scrivi install, update o remove, poi i plugin: ${PLUGINS[*]}"
+  if [ "$do" = claude ] && [ "$*" != splunk ]; then die "claude only works with splunk" "claude funziona solo con splunk"; fi
   for p in "$@"; do [[ " ${PLUGINS[*]} " == *" $p "* ]] || die "unknown plugin: $p" "plugin sconosciuto: $p"; done
   [ "$do" != install ] || one "$*" || exit 1
   for p in "$@"; do run "$do" "$p"; done
@@ -104,6 +106,7 @@ while :; do
   if [ ${#OUT[@]} -gt 0 ]; then items+=(install "$(t "Install plugins" "Installa plugin")"); fi
   if [ ${#IN[@]} -gt 0 ]; then items+=(update "$(t "Update plugins" "Aggiorna plugin")" remove "$(t "Remove plugins" "Togli plugin")"); fi
   if has logs && has splunk; then items+=(copy "$(t "Finish the move from the old log to Splunk" "Finisci il passaggio dal vecchio registro a Splunk")"); fi
+  if has splunk; then items+=(claude "$(t "Connect Claude to Splunk" "Collega Claude a Splunk")"); fi
   items+=(extras "$(t "Extras inside EzyOpn: AI, notifications, VirusTotal..." "Funzioni in più di EzyOpn: AI, notifiche, VirusTotal...")" language "$(t "Passa all'italiano" "Switch to English")")
   clear 2>/dev/null || true
   do=$(pick one "EzyOpn, container $EZY$state"$'\n\n'"$(t "What do you want to do?" "Cosa vuoi fare?")" "${items[@]}")
@@ -111,7 +114,7 @@ while :; do
     install) list=$(pick many "$(t "Which plugins do you want to install?" "Quali plugin vuoi installare?")" "${OUT[@]}") ;;
     update) list=$(pick many "$(t "Which plugins do you want to update?" "Quali plugin vuoi aggiornare?")" "${IN[@]}") ;;
     remove) list=$(pick many "$(t "Which plugins do you want to remove?" "Quali plugin vuoi togliere?")" "${IN[@]}") ;;
-    copy) list=splunk ;;
+    copy|claude) list=splunk ;;
     extras)
       items=(); for x in "${EXTRAS[@]}"; do if on "$x"; then items+=("$x" "[x] $(about "$x")"); else items+=("$x" "[ ] $(about "$x")"); fi; done
       x=$(pick one "$(t "[x] is on. Choose one to set it up, change it or turn it off." "[x] è accesa. Scegline una per configurarla, cambiarla o spegnerla.")" "${items[@]}")
