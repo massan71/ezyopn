@@ -9,7 +9,7 @@ Le ricerche le scrive questo programma: da fuori arrivano solo parole, date e un
   agent.py --claude-user   crea l'utente claude; la password di admin arriva da stdin. Stampa l'impronta del certificato
   agent.py --import        copia in Splunk gli eventi di VictoriaLogs, da stdin; stampa i byte inviati
 """
-import base64, configparser, hashlib, hmac, http.client, json, os, re, secrets, shutil, socket, ssl, subprocess, sys, threading, time, uuid
+import base64, configparser, contextlib, hashlib, hmac, http.client, json, os, re, secrets, shutil, socket, ssl, subprocess, sys, threading, time, uuid
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlencode
@@ -245,7 +245,7 @@ def status():
     on = running()
     kind, until = licence() if on else ("", None)
     d = shutil.disk_usage("/")
-    return {"proto": PROTO, "on": on, "busy": work.locked(), "version": version, "days": days(), "size": size(), "memory": int(mem) // 1_000_000 if mem.isdigit() else 0, "disk": round(100 * d.used / d.total), "licence": kind, "until": until, "feed": 1, "rules": hashlib.sha256(read_rules().encode()).hexdigest()[:16]}
+    return {"proto": PROTO, "on": on, "busy": work.locked(), "version": version, "days": days(), "size": size(), "memory": int(mem) // 1_000_000 if mem.isdigit() else 0, "disk": round(100 * d.used / d.total), "licence": kind, "until": until, "feed": 2, "rules": hashlib.sha256(read_rules().encode()).hexdigest()[:16]}
 
 
 def restart(wipe=False):
@@ -285,7 +285,7 @@ def app():
     if not re.fullmatch(r"[0-9a-f-]{36}", read("hec")): save(HERE + "/hec", str(uuid.uuid4()))
     root = f"{SPLUNK}/etc/apps/ezyopn"
     files = {
-        "default/app.conf": "[install]\nis_configured = 1\n\n[ui]\nis_visible = 1\nlabel = EzyOpn\n\n[launcher]\nauthor = EzyOpn\ndescription = Firewall blocks, alarms and changes of your home network\nversion = 1.1.0\n",
+        "default/app.conf": "[install]\nis_configured = 1\n\n[ui]\nis_visible = 1\nlabel = EzyOpn\n\n[launcher]\nauthor = EzyOpn\ndescription = Firewall blocks, alarms and changes of your home network\nversion = 1.2.0\n",
         # un secchio al giorno, altrimenti Splunk cancella solo a blocchi di mesi; i registri interni di Splunk restano piccoli
         "default/indexes.conf": f"[{INDEX}]\nhomePath = $SPLUNK_DB/{INDEX}/db\ncoldPath = $SPLUNK_DB/{INDEX}/colddb\nthawedPath = $SPLUNK_DB/{INDEX}/thaweddb\nmaxHotSpanSecs = 86400\nfrozenTimePeriodInSecs = {days() * 86400}\nmaxTotalDataSizeMB = 10240\n\n"
                                 + "".join(f"[{i}]\nfrozenTimePeriodInSecs = {7 * 86400}\nmaxTotalDataSizeMB = 2048\n\n" for i in ("_internal", "_introspection", "_metrics")),
@@ -295,6 +295,11 @@ def app():
         "default/eventtypes.conf": "".join(f"[{k}]\nsearch = index={INDEX} {v}\n\n" for k, (v, _) in TYPES.items()),
         "default/tags.conf": "".join(f"[eventtype={k}]\n" + "".join(f"{t} = enabled\n" for t in v) + "\n" for k, (_, v) in TYPES.items()),
         "default/savedsearches.conf": searches(),
+        "default/alert_actions.conf": "[ezyopn]\nis_custom = 1\nlabel = Phone (EzyOpn)\ndescription = Sends the alert to your phone through EzyOpn\npayload_format = json\npython.version = python3\nparam.message =\n",
+        "default/data/ui/alerts/ezyopn.html": FORM,
+        "README/alert_actions.conf.spec": "[ezyopn]\nparam.message = <string>\n",
+        "README/savedsearches.conf.spec": "action.ezyopn = [0|1]\naction.ezyopn.param.message = <string>\n",
+        "bin/ezyopn.py": RING,
         "default/fields.conf": "[kind]\nINDEXED = true\n\n[mac]\nINDEXED = true\n",
         "default/authorize.conf": f"[role_ezyopn_reader]\nsearch = enabled\nrest_properties_get = enabled\nsrchIndexesAllowed = {INDEX}\nsrchIndexesDefault = {INDEX}\nsrchJobsQuota = 6\nsrchDiskQuota = 200\n"
                                   + (f"\n[role_ezyopn_claude]\nsearch = enabled\nrest_properties_get = enabled\nmcp_tool_execute = enabled\nsrchIndexesAllowed = {INDEX}\nsrchIndexesDefault = {INDEX}\nsrchJobsQuota = 4\nsrchDiskQuota = 200\n" if read("claude") else ""),
@@ -332,11 +337,53 @@ REPORTS = (
     ("Why it was blocked", "Blocks for each rule of OPNsense", f"index={INDEX} kind=blocks | fillnull value=\"unknown rule\" rule_name | stats count, dc(src) as sources by rule_name | sort - count", "-24h"))
 
 
+# --- avvisi sul telefono: Splunk esegue questo programma quando un avviso scatta, e l'agente consegna a EzyOpn quello che trova qui
+SLIP = re.compile(r"[0-9]{13}-[0-9a-f]{8}\.json")
+RING = '''"""Leaves the alert where EzyOpn's plugin picks it up. It sends nothing by itself."""
+import json, os, sys, time, uuid
+folder = os.path.join(os.environ.get("SPLUNK_HOME", "/opt/splunk"), "var", "ezyopn")
+if "--execute" in sys.argv:
+    p = json.loads(sys.stdin.read())
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    if len(os.listdir(folder)) >= 200: sys.exit("too many alerts are waiting: is EzyOpn running?")
+    row = [[k[:60], (" ".join(map(str, v)) if isinstance(v, list) else str(v))[:200]] for k, v in (p.get("result") or {}).items() if not k.startswith("_") and v not in ("", None, [])]
+    x = {"ts": time.time(), "name": str(p.get("search_name") or "")[:200], "message": str((p.get("configuration") or {}).get("message") or "")[:300], "row": row[:12]}
+    path = os.path.join(folder, "%013d-%s.json" % (time.time() * 1000, uuid.uuid4().hex[:8]))
+    with open(path + ".new", "w") as f: json.dump(x, f)
+    os.rename(path + ".new", path)
+'''
+FORM = """<form class="form-horizontal form-complex">
+  <div class="control-group">
+    <label class="control-label" for="ezyopn_message">Message</label>
+    <div class="controls"><input type="text" name="action.ezyopn.param.message" id="ezyopn_message" placeholder="Optional"/>
+      <span class="help-block">It arrives on your phone through EzyOpn. Leave it empty to receive the first line of the results, or write your own, such as: $result.src$ tried $result.ports$ ports</span></div>
+  </div>
+</form>
+"""
+
+
+def fired(done=()):
+    """Gli avvisi scattati, dal piu' vecchio. Si cancellano solo quando EzyOpn dice di averli presi. La cartella e' di Splunk: niente collegamenti, niente file grandi."""
+    for i in done:
+        if not SLIP.fullmatch(str(i)): raise ValueError("elenco non valido")
+        with contextlib.suppress(OSError): os.unlink(f"{SPLUNK}/var/ezyopn/{i}")
+    out = []
+    try: names = sorted(n for n in os.listdir(f"{SPLUNK}/var/ezyopn") if SLIP.fullmatch(n))[:50]
+    except OSError: names = []
+    for n in names:
+        try:
+            with open(os.open(f"{SPLUNK}/var/ezyopn/{n}", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), encoding="utf-8") as f: x = json.loads(f.read(20_000))
+            out.append({"id": n, "ts": float(x["ts"]), "name": str(x["name"]), "message": str(x["message"]), "row": [[str(k), str(v)] for k, v in x["row"]]})
+        except (OSError, ValueError, KeyError, TypeError):
+            with contextlib.suppress(OSError): os.unlink(f"{SPLUNK}/var/ezyopn/{n}")
+    return {"rows": out}
+
+
 def searches():
     out = "# Written by EzyOpn. To change one, save it with a new name\n"
     for name, about, spl, start, cron, by in ALERTS:
         out += f"[EzyOpn - {name}]\ndescription = {about}\nsearch = {spl}\ndispatch.earliest_time = {start}\ndispatch.latest_time = now\ncron_schedule = {cron}\nenableSched = 1\ndisabled = 1\ncounttype = number of events\nrelation = greater than\nquantity = 0\nalert.track = 1\nalert.severity = 3\n" \
-            + f"alert.suppress = 1\nalert.suppress.period = {'7d' if by == 'net' else '24h'}\n" + (f"alert.suppress.fields = {by}\nalert.digest_mode = 0\n" if by else "") + "\n"
+            + f"alert.suppress = 1\nalert.suppress.period = {'7d' if by == 'net' else '24h'}\n" + (f"alert.suppress.fields = {by}\nalert.digest_mode = 0\n" if by else "") + ("" if name.startswith("Trap") else "action.ezyopn = 1\n") + "\n"  # la trappola avvisa gia' da se', e prima
     for name, about, spl, start in REPORTS: out += f"[EzyOpn - {name}]\ndescription = {about}\nsearch = {spl}\ndispatch.earliest_time = {start}\ndispatch.latest_time = now\n\n"
     return out
 
@@ -464,6 +511,7 @@ def handler(token):
                 if self.path == "/insert": return self.out(200, insert(b["events"]))
                 if self.path == "/search": return self.out(200, search(b))
                 if self.path == "/rules": return self.out(200, rules(b["rows"]))
+                if self.path == "/fired": return self.out(200, fired(b.get("done") or ()))
                 if self.path == "/days": return self.out(200, keep(b["days"]))
                 if self.path == "/wipe": return self.out(200, restart(True))
                 self.out(404, {"error": "richiesta sconosciuta"})

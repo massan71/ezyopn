@@ -5,7 +5,7 @@ from .inventory import plain
 from .lang import tr
 
 log = logging.getLogger("notify")
-QUIET = {"new_device": "Nuovo dispositivo in rete", "blocks": "Attività insolita", "upload": "Attività insolita", "line": "Linea Internet", "firewall": "Firewall", "brief": "Riepilogo pronto", "proposal": "Una proposta da approvare", "threat": "Avviso di protezione", "strange": "Attività insolita", "offline": "Un dispositivo è cambiato di stato", "plan": "Limite dati", "port": "Novità nel firewall", "site": "C'è un avviso sui siti", "trap": "La trappola ha preso qualcuno", "vpn": "Novità nella VPN", "health": "Una funzione si è fermata", "phone": "Linea telefonica", "wifi": "Rete di casa"}
+QUIET = {"new_device": "Nuovo dispositivo in rete", "blocks": "Attività insolita", "upload": "Attività insolita", "line": "Linea Internet", "firewall": "Firewall", "brief": "Riepilogo pronto", "proposal": "Una proposta da approvare", "threat": "Avviso di protezione", "strange": "Attività insolita", "offline": "Un dispositivo è cambiato di stato", "plan": "Limite dati", "port": "Novità nel firewall", "site": "C'è un avviso sui siti", "trap": "La trappola ha preso qualcuno", "vpn": "Novità nella VPN", "health": "Una funzione si è fermata", "phone": "Linea telefonica", "wifi": "Rete di casa", "splunk": "Un avviso di Splunk è scattato"}
 HIGH = {"trap", "port", "vpn", "threat", "new_device", "upload", "firewall", "phone"}
 
 

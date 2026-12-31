@@ -1,17 +1,34 @@
-"""Cio' che Splunk riceve in piu': i nomi delle regole di OPNsense, e un riassunto di ogni visita alla trappola.
+"""Cio' che Splunk riceve in piu': i nomi delle regole di OPNsense, e un riassunto di ogni visita alla trappola. E cio' che manda: i suoi avvisi, sul telefono.
 
 Dalla trappola escono solo parole nostre, numeri e impronte. Restano qui i testi scritti da chi attacca, i nomi utente e le password provate:
 quei testi possono contenere istruzioni per l'AI che un giorno leggera' il registro.
 """
-import hashlib, json, logging, threading, time
+import collections, hashlib, json, logging, threading, time
 from . import events, flaws, trap
 from .apps import PluginError
 from .inventory import clean
 from .opnsense import INCOMING, OpnError
 
 log = logging.getLogger("registro")
-EVERY, HOUR, QUIET, STEP = 300, 3600, 300, 200  # una visita si racconta quando tace da cinque minuti
+EVERY, HOUR, QUIET, STEP, RING, MOST = 300, 3600, 300, 200, 60, 12  # una visita si racconta quando tace da cinque minuti
 KNOWN = {"02f4bab031b57d1e30553ce08e0ec131": "Default deny / state violation rule", "0": "Not a rule: dropped by OPNsense"}
+
+# i nostri avvisi: titolo e frase, con i campi della riga che li ha fatti scattare
+OURS = {"Port scan": ("Scansione di porte", "{src} ha provato {ports} porte in un'ora"),
+        "Shared scan": ("Scansione divisa tra vicini", "{addresses} indirizzi della rete {net} hanno provato {ports} porte in un giorno"),
+        "Device out of its average": ("Dispositivo fuori dalla sua media", "{src_host}: {count} blocchi nell'ultima ora, di solito {average}"),
+        "Sudden peak": ("Picco improvviso di blocchi", "{count} blocchi nell'ultima ora, di solito {average}"),
+        "Trap: AI agent or someone inside": ("Trappola", "{src} ha toccato la trappola"),
+        "No events": ("Splunk non riceve eventi", "Da mezz'ora non arriva nulla nel registro. Apri la pagina Stato")}
+
+
+def words(x):
+    """(titolo, testo) di un avviso di Splunk. I testi arrivano da un altro programma: si ripuliscono."""
+    row, name, said = {clean(k, 60): clean(v, 120) for k, v in x["row"]}, clean(x["name"], 100), clean(x["message"], 300)
+    title, text = OURS.get(name.removeprefix("EzyOpn - "), ("", "")) if name.startswith("EzyOpn - ") else ("", "")
+    try: text = text.format(**row)
+    except (KeyError, IndexError): text = ""
+    return title or ("Splunk: " + name if name else "Splunk"), said or text or ", ".join(f"{k}: {v}" for k, v in list(row.items())[:6]) or "Un avviso di Splunk è scattato"
 
 
 def visit(r, dev, names, host):
@@ -33,6 +50,7 @@ class Feed(threading.Thread):
     def __init__(self, svc):
         super().__init__(daemon=True, name="registro-in-piu")
         self.svc, self.store, self.names_at, self.names = svc, svc.store, 0, []
+        self.level, self.rung = 0, collections.deque(maxlen=MOST)
 
     def rules(self):
         """[[codice, nome]] di tutte le regole che OPNsense lascia leggere."""
@@ -74,14 +92,36 @@ class Feed(threading.Thread):
         """Il registro leggero non ne ha bisogno: lo riceve Splunk, quando il suo plugin sa cosa farne, o un SIEM esterno."""
         if self.svc.logs:
             s = self.svc.logs.status()
+            self.level = s.get("feed") or 0
             if not s.get("feed"): return
             self.tell_rules(s)
         if self.svc.trap: self.tell_trap()
 
+    def ring(self):
+        """Gli avvisi di Splunk diventano notifiche. Un avviso si toglie da la' solo dopo averlo preso; se il plugin cade in mezzo, non si ripete."""
+        took = self.store.meta("feed_rung") or []
+        found = self.svc.logs.call("/fired")["rows"]
+        if not found: return
+        new, now, more = [x for x in found if x["id"] not in took and time.time() - x["ts"] < 86400], time.time(), 0
+        for x in new:
+            if len(self.rung) == MOST and now - self.rung[0] < HOUR: more += 1; continue
+            title, text = words(x)
+            self.svc.notify.push("splunk", title, text, "status" if x["name"] == "EzyOpn - No events" else "logs")
+            self.rung.append(now)
+        if more: log.warning("avvisi di Splunk oltre i %s all'ora, non inviati: %s", MOST, more)
+        ids = [x["id"] for x in found]
+        self.store.set_meta("feed_rung", (took + ids)[-200:])
+        self.svc.logs.call("/fired", {"done": ids})
+
     def run(self):
         self.svc.stop.wait(20)
+        due = 0
         while not self.svc.stop.is_set():
-            try: self.tick()
+            try:
+                if time.time() >= due:
+                    due = time.time() + EVERY
+                    self.tick()
+                if self.level >= 2: self.ring()
             except PluginError as e: log.info("registro: %s", e)
             except Exception: log.exception("registro")
-            self.svc.stop.wait(EVERY)
+            self.svc.stop.wait(RING)

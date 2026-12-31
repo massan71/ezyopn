@@ -376,6 +376,7 @@ It keeps firewall blocks, alarms and changes for months in [Splunk Enterprise](h
 - **License:** Splunk is not open source and its license is between you and Splunk. A full 60-day trial starts; after that you choose another one, otherwise searches stop. EzyOpn reminds you two weeks before.
 - **Keeps:** 90 days and 10 GB at most; from the app you choose from 30 days to a year, or delete everything. If Splunk stops, events wait in EzyOpn.
 - **Ready inside:** attack map, a card for each attacker and device, a page for the trap, six alerts turned off and three reports, with the names of OPNsense's rules.
+- **On your phone:** the alerts that fire in Splunk arrive with EzyOpn's notifications, yours included.
 - **From the trap:** one summary per visit, with our words, numbers and fingerprints only. What the attackers wrote and the passwords they tried do not leave EzyOpn.
 - **Leaves out:** visited sites and site alerts. The text of a change may however mention a site you blocked.
 - **Who gets in:** EzyOpn reads with a user that sees only its own index, through a small agent with its own certificate and token. You open Splunk at `https://ADDRESS:8000`. Never open it to the Internet.

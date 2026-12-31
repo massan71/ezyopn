@@ -1,4 +1,14 @@
 {
+ "0.75": {
+  "en": [
+   "Splunk's alerts reach your phone, with EzyOpn's notifications. They can be turned off in Settings, Notifications.",
+   "In Splunk, any alert of yours can use the new «Phone (EzyOpn)» action, with a message of your choice."
+  ],
+  "it": [
+   "Gli avvisi di Splunk arrivano sul telefono, con le notifiche di EzyOpn. Si spengono da Impostazioni, Notifiche.",
+   "In Splunk, ogni tuo avviso può usare la nuova azione «Phone (EzyOpn)», con un messaggio a tua scelta."
+  ]
+ },
  "0.74": {
   "en": [
    "Splunk: attack map, a card for each attacker and for each device, and a page for the trap.",

@@ -18,6 +18,12 @@ These are the names of the CIM, Splunk's standard: you will meet them at work. T
 
 **Alerts and reports.** Under Alerts there are six ready ones, turned off: port scan, scan shared among neighbours, device out of its average, sudden peak, AI agent or someone from home in the trap, no events. Turn on those you want with Edit, Enable; when they fire you find them in Activity, Triggered Alerts. Under Reports there are three searches already written.
 
+**On your phone.** Alerts arrive within a minute or two with EzyOpn's notifications, if you turned them on. The trap one does not, because EzyOpn already alerts you by itself. For your own alerts: Add Actions, «Phone (EzyOpn)»; the message can contain fields, such as `$result.src$`. Twelve an hour at most. If EzyOpn itself is off, it cannot alert you. To try it, search:
+
+```
+| makeresults | eval test="it works" | table test | sendalert ezyopn
+```
+
 **The trap.** One event per visit arrives, a few minutes after it ends: who it was, services touched, flaws tried, baits opened, fingerprints. What the attackers wrote and the passwords they tried do not arrive.
 
 ## The license

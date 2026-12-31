@@ -18,6 +18,12 @@ Sono i nomi del CIM, lo standard di Splunk: li ritrovi al lavoro. Restano validi
 
 **Avvisi e rapporti.** In Alerts ce ne sono sei pronti, spenti: scansione di porte, scansione divisa tra vicini, dispositivo fuori dalla sua media, picco improvviso, agente AI o qualcuno di casa nella trappola, nessun evento. Accendi quelli che vuoi con Edit, Enable; quando scattano li trovi in Activity, Triggered Alerts. In Reports ci sono tre ricerche già scritte.
 
+**Sul telefono.** Gli avvisi arrivano entro un minuto o due con le notifiche di EzyOpn, se le hai accese. Quello della trappola no, perché EzyOpn avvisa già da sé. Per i tuoi avvisi: Add Actions, «Phone (EzyOpn)»; il messaggio può contenere campi, come `$result.src$`. Al massimo dodici all'ora. Se è EzyOpn a essere spento, non può avvisarti. Per provare, cerca:
+
+```
+| makeresults | eval prova="funziona" | table prova | sendalert ezyopn
+```
+
 **La trappola.** Arriva un evento per visita, qualche minuto dopo che è finita: chi era, servizi toccati, falle provate, esche aperte, impronte. I testi degli attaccanti e le password provate non arrivano.
 
 ## La licenza
