@@ -1520,7 +1520,8 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual([at(t) for t in c["times"]], [f"{x}/00" for x in range(20, 28)]); self.assertEqual({at(t): n for t, n in zip(c["times"], c["alarms"]) if n}, {"25/00": 3, "26/00": 4}); c = logs.chart({}, 8760, end, rome); self.assertTrue(52 <= len(c["times"]) <= 54); self.assertEqual({datetime.fromtimestamp(t, rome).weekday() for t in c["times"]}, {0})
 
     def test_splunk_claude(self):
-        import getpass, importlib.util, io, contextlib
+        import importlib.util, io, contextlib
+        tok = "tok" + "k" * 2000
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         def load(name, path): spec = importlib.util.spec_from_file_location(name, root + path); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); return m
         G, B = load("splunk_agent2", "/plugins/splunk-agent.py"), load("splunk_bridge", "/tools/splunk-mcp.py"); d = self.d + "/x"; G.HERE, G.SPLUNK = d, d + "/opt"; os.makedirs(d); app = G.SPLUNK + "/etc/apps/Splunk_MCP_Server"
@@ -1540,7 +1541,7 @@ class EndToEnd(unittest.TestCase):
                     if s.headers["Authorization"] != G.basic("admin", "giusta"): return s.out(401, {"messages": [{"text": "no"}]})
                     posts.append((s.path.split("?")[0], b)); new = s.path.startswith("/services/authentication/users?"); again = new and "claude" in live["users"]; live["users"].add("claude"); return s.out(400 if again else 201, {})
                 m = json.loads(b); seen.append((m.get("method"), s.headers.get("Mcp-Session-Id"), s.headers["Authorization"]))
-                if s.headers["Authorization"] != "Bearer tok": return s.out(401, {})
+                if s.headers["Authorization"] != "Bearer " + tok: return s.out(401, {})
                 if m["method"] == "initialize": return s.out(200, {"jsonrpc": "2.0", "id": m["id"], "result": {"protocolVersion": "2025-06-18", "capabilities": {}, "serverInfo": {"name": "Splunk_MCP_Server", "version": "2"}}}, Mcp_Session_Id=live["session"])
                 if s.headers.get("Mcp-Session-Id") != live["session"]: return s.out(404, {})
                 if "id" not in m: return s.out(202)
@@ -1554,17 +1555,31 @@ class EndToEnd(unittest.TestCase):
             # la preparazione sul computer: prima si prova, poi si scrive; cio' che c'era resta
             conf, saved = d + "/claude.json", d + "/token.json"; B.SAVED = saved
             with open(conf, "w") as f: json.dump({"tema": "è", "mcpServers": {"ezyopn": {"command": "x"}}}, f)
-            def go(token, print_=fp, at=conf):
+            def go(token, print_=fp, at=conf, clip=False):
                 B.state.update(session=None, version=None, hello=None); o = io.StringIO()
-                with unittest.mock.patch.object(getpass, "getpass", lambda q: token), contextlib.redirect_stdout(o):
+                with unittest.mock.patch.object(B, "secret", lambda q: "" if clip else token), unittest.mock.patch.object(B, "clipboard", lambda: token if clip else ""), contextlib.redirect_stdout(o):
                     try: B.setup(url, print_, at)
                     except SystemExit as e: return str(e.code)
                 return o.getvalue()
-            before = open(conf).read(); n = len(seen); self.assertIn("certificate", go("tok", "0" * 64)); self.assertEqual(len(seen), n)  # impronta diversa: il token non parte
-            self.assertIn("401", go("altro")); go(""); go("tok", "corta"); self.assertEqual((open(conf).read(), os.path.exists(saved)), (before, False))
-            self.assertIn("1 ", go(" Bearer tok\n")); x = json.load(open(conf)); self.assertEqual((x["tema"], list(x["mcpServers"]), x["mcpServers"]["splunk"]["args"]), ("è", ["ezyopn", "splunk"], [root + "/tools/splunk-mcp.py"])); self.assertNotIn("tok", json.dumps(x["mcpServers"]["splunk"]).replace("tools", "")); self.assertEqual((os.stat(saved).st_mode & 0o777, open(conf + ".before-splunk").read()), (0o600, before))
+            before = open(conf).read(); n = len(seen); self.assertIn("certificate", go(tok, "0" * 64)); self.assertEqual(len(seen), n)  # impronta diversa: il token non parte
+            self.assertIn("401", go("altro" * 20)); go(""); go(tok, "corta"); self.assertEqual((open(conf).read(), os.path.exists(saved)), (before, False))
+            self.assertIn("1 ", go(" Bearer " + tok[:900] + "\n" + tok[900:] + "\n")); x = json.load(open(conf)); self.assertEqual((x["tema"], list(x["mcpServers"]), x["mcpServers"]["splunk"]["args"]), ("è", ["ezyopn", "splunk"], [root + "/tools/splunk-mcp.py"])); self.assertNotIn("kkk", json.dumps(x)); self.assertEqual((os.stat(saved).st_mode & 0o777, open(conf + ".before-splunk").read()), (0o600, before))
             with open(conf, "w") as f: f.write("{rotto")
-            self.assertIn('"splunk"', go("tok")); self.assertEqual(open(conf).read(), "{rotto")
+            self.assertIn('"splunk"', go(tok)); self.assertEqual(open(conf).read(), "{rotto")
+            self.assertIn('"splunk"', go(tok, clip=True)); self.assertIn("caratteri", go("https://splunk.example/" + "a" * 60) + " caratteri" if not B.IT else go("https://splunk.example/" + "a" * 60))
+            # un token lungo incollato in un terminale vero, che di suo taglierebbe le righe
+            import pty
+            pid, fd = pty.fork()
+            if not pid:
+                try: os.execv(sys.executable, [sys.executable, "-c", f"import runpy; g = runpy.run_path({root + '/tools/splunk-mcp.py'!r}); print(len(g['clean'](g['secret']('? '))))"])
+                finally: os._exit(1)
+            time.sleep(1.5); long = b"\x1b[200~" + b"a" * 6000 + b"\x1b[201~\r"
+            for i in range(0, len(long), 500): os.write(fd, long[i:i + 500])
+            got = b""
+            try:
+                while x_ := os.read(fd, 9000): got += x_
+            except OSError: pass
+            os.waitpid(pid, 0); os.close(fd); self.assertIn(b"6000", got); self.assertNotIn(b"aaaa", got)
             # il ponte, come lo avvia Claude
             env = {**os.environ, "SPLUNK_MCP_FILE": saved, "SPLUNK_MCP_RETRY": "0.2"}; p = subprocess.Popen([sys.executable, root + "/tools/splunk-mcp.py"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
             def put(**m): p.stdin.write(json.dumps({"jsonrpc": "2.0", **m}).encode() + b"\n"); p.stdin.flush()

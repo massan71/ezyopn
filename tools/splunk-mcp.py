@@ -6,7 +6,7 @@
 The token stays in ~/.splunk-mcp.json, readable only by you. Splunk's home-made certificate is recognised by its
 SHA-256 fingerprint, before the token is sent: the check is never turned off.
 """
-import errno, getpass, hashlib, http.client, json, os, shutil, ssl, sys, threading, time
+import errno, getpass, hashlib, http.client, json, os, shutil, ssl, subprocess, sys, threading, time
 from urllib.parse import urlsplit
 
 SAVED = os.environ.get("SPLUNK_MCP_FILE") or os.path.expanduser("~/.splunk-mcp.json")
@@ -151,12 +151,48 @@ def private(path, text):
     os.replace(tmp, path)
 
 
+def clipboard():
+    for a in (["pbpaste"], ["wl-paste", "-n"], ["xclip", "-o", "-selection", "clipboard"], ["powershell", "-NoProfile", "-Command", "Get-Clipboard -Raw"]):
+        if shutil.which(a[0]):
+            try: return subprocess.run(a, capture_output=True, timeout=15).stdout.decode("utf-8", "replace")
+            except (OSError, subprocess.SubprocessError): pass
+    return ""
+
+
+def secret(q):
+    """A line without showing it. Terminals cut lines at 1024 characters on a Mac, and Splunk's tokens are longer: so it reads one character at a time."""
+    try:
+        import termios
+        fd = os.open("/dev/tty", os.O_RDWR | os.O_NOCTTY)
+    except (ImportError, OSError): return getpass.getpass(q)
+    old, out = termios.tcgetattr(fd), b""
+    new = termios.tcgetattr(fd)
+    new[3] &= ~(termios.ICANON | termios.ECHO)
+    new[6][termios.VMIN], new[6][termios.VTIME] = 1, 0
+    try:
+        os.write(fd, q.encode())
+        termios.tcsetattr(fd, termios.TCSAFLUSH, new)
+        while True:
+            b = os.read(fd, 4096)
+            if not b or b"\x04" in b: break
+            out += b
+            if b.endswith((b"\n", b"\r")): break
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+        os.write(fd, b"\n")
+        os.close(fd)
+    return out.replace(b"\x1b[200~", b"").replace(b"\x1b[201~", b"").decode("utf-8", "replace")
+
+
+def clean(token): return "".join(token.split()).strip("\"'").removeprefix("Authorization:").removeprefix("Bearer")
+
+
 def setup(url, fingerprint, target=None):
     u, fp = urlsplit(url), fingerprint.replace(":", "").lower()
     if u.scheme != "https" or not u.hostname or len(fp) != 64 or set(fp) - set("0123456789abcdef"): sys.exit(t("Copy the whole command that Proxmox printed: address and fingerprint.", "Copia per intero il comando stampato da Proxmox: indirizzo e impronta."))
-    token = "".join(getpass.getpass(t("Paste the token created in the Splunk MCP Server app (it is not shown): ", "Incolla il token creato nell'app Splunk MCP Server (non si vede): ")).split())
-    token = token.removeprefix("Bearer").strip()
-    if not token or not token.isascii(): sys.exit(t("No token: nothing changed.", "Nessun token: non è cambiato niente."))
+    token = clean(secret(t("Copy the token in Splunk, then come back here and just press Enter: I read it from the clipboard. ", "Copia il token in Splunk, poi torna qui e premi solo Invio: lo leggo dagli appunti. "))) or clean(clipboard())
+    if len(token) < 40 or not token.isascii() or not token.isprintable() or "://" in token: sys.exit(t(f"What was copied does not look like a token ({len(token)} characters). Copy only the token and try again: nothing changed.", f"Ciò che hai copiato non sembra un token ({len(token)} caratteri). Copia solo il token e riprova: non è cambiato niente."))
+    print(t(f"Token read: {len(token)} characters. Trying it...", f"Token letto: {len(token)} caratteri. Lo provo..."))
     c = {"url": f"https://{u.netloc}", "fingerprint": fp, "token": token}
     hello = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "splunk-mcp-setup", "version": "1"}}}
     try:
