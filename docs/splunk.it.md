@@ -8,13 +8,17 @@ EzyOpn mette in Splunk i blocchi del firewall, gli allarmi e le modifiche. Nell'
 
 Apri `https://INDIRIZZO:8000`, dove l'indirizzo è quello scritto alla fine dell'installazione. L'utente è `admin`, la password è quella che hai scelto. Il browser avvisa del certificato, perché è fatto in casa.
 
-L'app «EzyOpn» ha un cruscotto pronto. Sotto ogni riquadro, la lente apre la ricerca che lo disegna: leggerle è il primo esercizio.
+L'app «EzyOpn» ha cinque cruscotti: rete di casa, mappa degli attacchi, scheda di un attaccante, scheda di un dispositivo, trappola. Toccando un indirizzo o un dispositivo si apre la sua scheda. Sotto ogni riquadro, la lente apre la ricerca che lo disegna: leggerle è il primo esercizio.
 
 - **Indice:** `ezyopn`. Ogni ricerca comincia con `index=ezyopn`.
-- **Tipo di evento:** `kind`, che vale `blocks`, `passes`, `alarms` o `changes`.
-- **Campi utili:** `source.ip`, `source.domain` (il nome del dispositivo), `destination.ip`, `destination.port`, `network.transport`, `event.action`, `message`.
+- **Tipo di evento:** `kind`, che vale `blocks`, `passes`, `alarms`, `changes` o `trap`.
+- **Campi utili:** `src`, `src_host` (il nome del dispositivo), `src_zone` (`home` o `internet`), `dest`, `dest_port`, `transport`, `action`, `rule_name`, `message`.
 
-Un campo con il punto nel nome va tra apici singoli dentro `eval` e `where`: `where 'destination.port' < 1024`.
+Sono i nomi del CIM, lo standard di Splunk: li ritrovi al lavoro. Restano validi anche quelli originali, come `source.ip`; se hanno un punto, dentro `eval` e `where` vanno tra apici singoli.
+
+**Avvisi e rapporti.** In Alerts ce ne sono sei pronti, spenti: scansione di porte, scansione divisa tra vicini, dispositivo fuori dalla sua media, picco improvviso, agente AI o qualcuno di casa nella trappola, nessun evento. Accendi quelli che vuoi con Edit, Enable; quando scattano li trovi in Activity, Triggered Alerts. In Reports ci sono tre ricerche già scritte.
+
+**La trappola.** Arriva un evento per visita, qualche minuto dopo che è finita: chi era, servizi toccati, falle provate, esche aperte, impronte. I testi degli attaccanti e le password provate non arrivano.
 
 ## La licenza
 
@@ -47,18 +51,17 @@ index=ezyopn | stats count by kind
 <details><summary>Soluzione</summary>
 
 ```
-index=ezyopn kind=blocks source.domain=* | top limit=10 source.domain
+index=ezyopn kind=blocks src_host=* | top limit=10 src_host
 ```
 </details>
 
-**3. Quali porte provano da Internet?** Serve scartare gli indirizzi di casa.
+**3. Quali porte provano da Internet?** Serve scartare gli indirizzi di casa: c'è un campo che li distingue.
 
 <details><summary>Soluzione</summary>
 
 ```
-index=ezyopn kind=blocks
-| where NOT cidrmatch("192.168.0.0/16", 'source.ip') AND NOT cidrmatch("10.0.0.0/8", 'source.ip')
-| top limit=15 destination.port
+index=ezyopn kind=blocks src_zone=internet
+| top limit=15 dest_port
 ```
 </details>
 
@@ -68,7 +71,7 @@ index=ezyopn kind=blocks
 
 ```
 index=ezyopn kind=blocks
-| stats dc(destination.port) as porte, count by source.ip
+| stats dc(dest_port) as porte, count by src
 | where porte > 10
 | sort - porte
 ```
@@ -99,8 +102,7 @@ index=ezyopn | timechart span=1h count by kind
 
 ```
 index=ezyopn kind=blocks
-| rename source.ip as ip
-| iplocation ip
+| iplocation src
 | where isnotnull(Country) AND Country != ""
 | top limit=15 Country
 ```
@@ -113,7 +115,7 @@ index=ezyopn kind=blocks
 ```
 index=ezyopn kind=blocks
 | bin _time span=1d as giorno
-| stats dc(giorno) as giorni, count by source.ip
+| stats dc(giorno) as giorni, count by src
 | where giorni >= 5
 | sort - giorni, - count
 ```
@@ -124,10 +126,10 @@ index=ezyopn kind=blocks
 <details><summary>Soluzione</summary>
 
 ```
-index=ezyopn kind=blocks source.domain=*
+index=ezyopn kind=blocks src_host=*
 | bin _time span=1h
-| stats count by _time source.domain
-| eventstats avg(count) as media, stdev(count) as scarto by source.domain
+| stats count by _time src_host
+| eventstats avg(count) as media, stdev(count) as scarto by src_host
 | where count > media + 3 * scarto AND count > 20
 | sort - count
 ```

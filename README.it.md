@@ -379,6 +379,8 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plu
 - **Serve:** un container con fino a 6 GB di memoria e 50 GB di disco, un processore Intel o AMD, un account gratuito su splunk.com. Lo script chiede il collegamento che ti dà Splunk, verifica l'impronta del file e non chiede mai il tuo account Splunk.
 - **Licenza:** Splunk non è open source, e la licenza è tra te e Splunk. Parte una prova completa di 60 giorni; poi ne scegli un'altra, altrimenti le ricerche si fermano. EzyOpn te lo ricorda due settimane prima.
 - **Conserva:** 90 giorni e al massimo 10 GB; dall'app scegli da 30 giorni a un anno, o cancelli tutto. Se Splunk si ferma, gli eventi aspettano in EzyOpn.
+- **Già pronti:** mappa degli attacchi, scheda di ogni attaccante e dispositivo, pagina della trappola, sei avvisi spenti e tre rapporti, con i nomi delle regole di OPNsense.
+- **Dalla trappola:** un riassunto per visita, fatto solo di parole nostre, numeri e impronte. I testi degli attaccanti e le password provate non escono da EzyOpn.
 - **Lascia fuori:** i siti visitati e gli avvisi sui siti. Il testo di una modifica può però citare un sito che hai bloccato.
 - **Chi entra:** EzyOpn legge con un'utenza che vede solo il suo indice, tramite un piccolo agente con certificato e token propri. Splunk lo apri a `https://INDIRIZZO:8000`. Non aprirlo mai verso Internet.
 - **Claude:** se è collegato a EzyOpn, può cercare blocchi e allarmi, non le modifiche.

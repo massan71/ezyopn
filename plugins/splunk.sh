@@ -97,6 +97,19 @@ I
   fi
 }
 
+hour() { # la stessa ora di casa di EzyOpn: senza, le giornate di Splunk seguono l'ora UTC
+  local z
+  [ -n "$EZY" ] || return 0
+  z=$(pct exec "$EZY" -- python3 -c 'import tomllib; print(tomllib.load(open("/etc/ezyopn/ezyopn.toml","rb")).get("control",{}).get("timezone","Europe/Rome"))' </dev/null) || return 0
+  [[ "$z" =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$ ]] || return 0
+  pct exec "$CT" -- sh -s -- "$z" <<'I' || say "The time zone was not set: Splunk keeps its own." "Il fuso orario non è cambiato: Splunk tiene il suo."
+set -eu
+[ -e "/usr/share/zoneinfo/$1" ] || { apt-get update -qq; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq tzdata >/dev/null; }
+[ -e "/usr/share/zoneinfo/$1" ]
+ln -sfn "/usr/share/zoneinfo/$1" /etc/localtime; echo "$1" > /etc/timezone
+I
+}
+
 copy() { # gli eventi di VictoriaLogs, dal giorno piu' recente, finche' c'e' posto nella licenza
   local now d a z n sum=0 empty=0
   [ -n "$OLD" ] || return 0
@@ -148,7 +161,7 @@ update|copy|claude)
     pct exec "$CT" -- test -d /opt/splunk/etc/apps/Splunk_MCP_Server </dev/null || die "first install the «Splunk MCP Server» app in Splunk: Apps, Find More Apps. Then repeat this command" "prima installa l'app «Splunk MCP Server» in Splunk: Apps, Find More Apps. Poi ripeti questo comando"
     read -rsp "$(t "Password of the Splunk user admin (it is not shown, nor kept): " "Password dell'utente admin di Splunk (non si vede e non si conserva): ")" PW; echo
     [ -n "$PW" ] || die "no password: nothing changed" "nessuna password: non è cambiato niente"
-    pieces
+    pieces; hour
     agent --claude; ready
     FP=$(agent --claude-user <<<"$PW"); PW=
     pct exec "$CT" -- systemctl restart ezyopn-plugin
@@ -187,7 +200,7 @@ T
     say "Updating Splunk..." "Aggiorno Splunk..."
     pct exec "$CT" -- sh -ec 'systemctl stop splunk; dpkg -i /var/tmp/splunk/splunk.deb >/dev/null; rm -rf /var/tmp/splunk; chown -R splunk:splunk /opt/splunk'
   fi
-  agent --app; ready; pct exec "$CT" -- systemctl restart ezyopn-plugin
+  hour; agent --app; ready; pct exec "$CT" -- systemctl restart ezyopn-plugin
   say "Done: plugin updated, the log is kept." "Fatto: plugin aggiornato, il registro resta."; exit ;;
 "") ;;
 *) die "unknown option: $1" "opzione sconosciuta: $1" ;;
@@ -337,7 +350,7 @@ say "Installing Splunk..." "Installo Splunk..."
 pct exec "$CT" -- sh -ec 'dpkg -i /var/tmp/splunk/splunk.deb >/dev/null; rm -rf /var/tmp/splunk; id splunk >/dev/null 2>&1 || useradd --system --home-dir /opt/splunk --shell /bin/bash splunk'
 # la password passa da stdin, mai sulla riga di comando; nel file finisce solo cifrata, e il file si toglie dopo il primo avvio
 pct exec "$CT" -- sh -ec 'umask 077; { printf "[user_info]\nUSERNAME = admin\nHASHED_PASSWORD = "; openssl passwd -6 -stdin; } > /opt/splunk/etc/system/local/user-seed.conf; chown -R splunk:splunk /opt/splunk' <<<"$PW"
-pieces
+pieces; hour
 agent --app
 pct exec "$CT" -- sh -ec 'systemctl daemon-reload; systemctl enable -q splunk ezyopn-plugin'
 ready

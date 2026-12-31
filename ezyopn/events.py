@@ -3,7 +3,7 @@ import json
 from datetime import datetime, timezone
 from .lang import tr
 
-VERSION = "0.73"
+VERSION = "0.74"
 SEV = {"new_device": 5, "blocks": 5, "upload": 7, "line": 4, "threat": 8, "strange": 6, "port": 7, "trap": 8, "firewall_down": 6, "phone": 6, "wifi": 5}
 
 
@@ -59,6 +59,15 @@ def audit(text, who, host):
     return {"@timestamp": now(), "ecs": {"version": "8.11.0"}, "message": tr(text),
             "event": {"kind": "event", "module": "ezyopn", "dataset": "ezyopn.audit", "category": ["configuration"], "type": ["change"], "action": "change"},
             "observer": {"vendor": "Deciso", "product": "OPNsense", "type": "firewall", "name": host}, "labels": {"origin": who}}
+
+
+def trap(ip, ts, dev, found, host):
+    """Una visita alla trappola. L'ora e' quella dell'ultimo gesto di chi e' passato."""
+    who = {"ai": "Agente AI", "maybe": "Probabile agente AI", "human": "Persona alla tastiera", "bot": "Programma automatico", "touch": "Ha solo bussato"}[found["verdict"]]
+    return {"@timestamp": datetime.fromtimestamp(ts, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"), "ecs": {"version": "8.11.0"},
+            "message": f"{tr('Trappola')}: {(dev or {}).get('name') or ip}, {tr(who)}",
+            "event": {"kind": "alert", "module": "ezyopn", "dataset": "ezyopn.trap", "category": ["intrusion_detection"], "type": ["info"], "action": "trap_visit"},
+            "observer": {"vendor": "EzyOpn", "product": "EzyOpn", "type": "honeypot", "name": host}, "source": _side(ip, None, dev), "trap": found}
 
 
 def _hdr(e):

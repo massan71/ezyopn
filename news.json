@@ -1,4 +1,18 @@
 {
+ "0.74": {
+  "en": [
+   "Splunk: attack map, a card for each attacker and for each device, and a page for the trap.",
+   "Splunk: the names of OPNsense's rules, the standard field names, and the time of your home.",
+   "Splunk: six alerts and three reports ready to use. The alerts are off until you turn them on.",
+   "Visits to the trap reach Splunk, without what the attackers wrote or the passwords they tried."
+  ],
+  "it": [
+   "Splunk: mappa degli attacchi, una scheda per ogni attaccante e per ogni dispositivo, e una pagina per la trappola.",
+   "Splunk: i nomi delle regole di OPNsense, i nomi standard dei campi, e l'ora di casa.",
+   "Splunk: sei avvisi e tre rapporti pronti. Gli avvisi sono spenti finché non li accendi.",
+   "Le visite alla trappola arrivano in Splunk, senza i testi degli attaccanti e senza le password provate."
+  ]
+ },
  "0.73": {
   "en": [
    "Claude can talk to Splunk, through Splunk's own MCP server: one command prepares it.",
