@@ -3,6 +3,7 @@
 #   menu:             bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins.sh)"
 #   Italian:          add  -- it
 #   Claude in Splunk: add  -- claude splunk
+#   before updating the Omada controller, is the system ready? add  -- check omada
 #   without the menu: add  -- install|update|remove PLUGIN...     (trap logs splunk ntopng gluetun)
 # Each plugin keeps its own script in plugins/: this one shows what is installed and runs them, always from the latest release.
 set -euo pipefail
@@ -88,8 +89,32 @@ one() { # il registro e' uno solo
 }
 pause() { read -rp "$(t "Press Enter to go back to the menu. " "Premi Invio per tornare al menu. ")" _; }
 
+omada_facts() { # nel container del controller, in sola lettura: una riga chiave=valore per ogni cosa da confrontare
+  cat <<'SH'
+b=/opt/tplink/EAPController
+. /etc/os-release; echo "os=$ID"; echo "release=$VERSION_ID"; echo "arch=$(uname -m)"
+if grep -qw avx /proc/cpuinfo; then echo avx=1; else echo avx=0; fi
+j=$(for x in "$b/jre/bin/java" "${JAVA_HOME:-/none}/bin/java" java; do command -v "$x" >/dev/null 2>&1 && "$x" -version 2>&1 | sed -n 's/.*version "\([0-9]*\).*/\1/p' | head -n1 && break; done); echo "java=$j"
+m=$(for x in "$b/bin/mongod" mongod; do command -v "$x" >/dev/null 2>&1 && "$x" --version 2>/dev/null | sed -n 's/.*db version v\([0-9.]*\).*/\1/p' | head -n1 && break; done); echo "mongo=$m"
+echo "disk=$(df -Pm "$b" | awk 'NR==2 {print $4}')"; echo "memory=$(awk '/MemTotal/ {print int($2 / 1024)}' /proc/meminfo)"
+echo "package=$(dpkg-query -W -f '${Version}' omadac 2>/dev/null || true)"
+SH
+}
+check_omada() {
+  local id ct='' out
+  while read -r id; do
+    if pct exec "$id" -- test -d /opt/tplink/EAPController 2>/dev/null </dev/null; then ct=$id; break; fi
+  done < <(pct list | awk 'NR>1 && $2=="running" {print $1}')
+  [ -n "$ct" ] || die "no running container with the Omada software controller found" "non trovo un container acceso con il controller Omada software"
+  say "Omada controller: container $ct. Reading only, nothing changes." "Controller Omada: container $ct. Solo lettura, non cambia niente."
+  out=$(omada_facts | pct exec "$ct" -- sh) || die "the controller's container did not answer" "il container del controller non ha risposto"
+  printf '%s\n\n' "$out"
+  printf '%s\n' "$out" | pct exec "$EZY" -- /usr/local/sbin/ezyopn --omada-facts 2>/dev/null || say "EzyOpn did not read them: update it to 0.83 or later from the app, then repeat." "EzyOpn non li ha letti: aggiornalo dall'app alla 0.83 o successiva, poi ripeti."
+}
+
 if [ $# -gt 0 ]; then
   do=$1; shift
+  if [ "$do" = check ]; then [ "$*" = omada ] || die "check only works with omada" "check funziona solo con omada"; check_omada; exit; fi
   [[ "$do" =~ ^(install|update|remove|copy|claude)$ ]] && [ $# -gt 0 ] || die "write install, update or remove, then the plugins: ${PLUGINS[*]}" "scrivi install, update o remove, poi i plugin: ${PLUGINS[*]}"
   if [ "$do" = claude ] && [ "$*" != splunk ]; then die "claude only works with splunk" "claude funziona solo con splunk"; fi
   for p in "$@"; do [[ " ${PLUGINS[*]} " == *" $p "* ]] || die "unknown plugin: $p" "plugin sconosciuto: $p"; done

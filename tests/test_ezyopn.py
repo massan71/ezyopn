@@ -182,7 +182,7 @@ known.Known.run = lambda self: None  # nelle prove niente elenchi da Internet
 
 class EndToEnd(unittest.TestCase):
     def setUp(self):
-        self.t = tempfile.TemporaryDirectory(); d = self.d = self.t.name
+        self.t = tempfile.TemporaryDirectory(); d = self.d = self.t.name; x = unittest.mock.patch("ezyopn.upkeep.fetch", side_effect=OSError("senza rete")); x.start(); self.addCleanup(x.stop)
         self.cert, self.pk = d + "/c.pem", d + "/k.pem"
         subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=localhost",
                         "-addext", "subjectAltName=DNS:localhost", "-keyout", self.pk, "-out", self.cert], check=True, capture_output=True)
@@ -1480,6 +1480,46 @@ class EndToEnd(unittest.TestCase):
             s.store.write("UPDATE devices SET p2p=1 WHERE mac=?", (self.TV,)); s.traffic.measure([st(port="51413")]); self.assertEqual((len(al()), len(out_)), (1, n)); self.assertIn("BitTorrent", s.store.one("SELECT detail FROM threats WHERE cat='other' AND other='203.0.114.9'")["detail"])
             with unittest.mock.patch.object(B, "_touch", side_effect=KeyError): self.assertTrue(s.traffic.measure([st(port="99")]) is not None)
         finally: s.store.push, s.siem_on = push, on; s.logs = s.feed = None; s.stop.set(); th.join(20); srv.shutdown()
+
+    PAGE = '<h3>Download the latest version: 6.4.0.57</h3><a href="https://static.tp-link.com/upload/software/2026/202612/20261230/Omada_Network_Application_v6.4.0.57_linux_x64.deb">x</a><a href="https://male.example/Omada v6.4.0.57.pdf"></a><a href="https://static.tp-link.com/upload/software/2026/202612/20261230/Omada Software Controller v6.4.0.57 Release Note.pdf">n</a><p>6.3.0.112</p>'
+
+    def test_upkeep(self):
+        from ezyopn import upkeep as U
+        x = U.latest(self.PAGE); self.assertEqual((x["version"], x["date"], x["notes"]), ("6.4.0.57", "2026-12-30", "https://static.tp-link.com/upload/software/2026/202612/20261230/Omada%20Software%20Controller%20v6.4.0.57%20Release%20Note.pdf")); self.assertRaises(ValueError, U.latest, "<h1>Altro</h1> 6.4.0.57")
+        good = "os=debian\nrelease=12\narch=x86_64\navx=1\njava=21\nmongo=7.0.28\ndisk=9000\nmemory=3000\npackage=6.3.0.112\n"; f = U.facts(good + "java2=1\nos=$(rm)\nboh"); self.assertEqual((f["os"], f["java"], len(f)), ("debian", "21", 9))
+        red = lambda now, text: [c["what"] for c in U.checks(now, "6.4.0.57", U.facts(text)) if c["ok"] is not True]
+        self.assertEqual(red("6.3.0.112", good), []); self.assertEqual(red("6.2.14.11", good), ["Versione di partenza"])
+        self.assertEqual(red("6.3.0.112", "os=debian\nrelease=10\narch=aarch64\navx=0\njava=17\nmongo=3.6.23\ndisk=500"), ["Sistema", "Processore", "Java", "MongoDB", "Spazio libero"]); self.assertIn("4.4", next(c["text"] for c in U.checks("6.3.0.1", "6.4.0.57", U.facts("avx=0\nmongo=3.6.23")) if c["what"] == "MongoDB"))
+        self.assertEqual([c["ok"] for c in U.checks("6.4.0.57", "7.0.0.1", f)], [None])
+        st, said, t = Store(self.d + "/up.db"), [], time.time(); K = U.Upkeep(st, lambda x, push: said.append(x)); K.look("6.3.0.112", t); self.assertEqual((K.view("6.3.0.112")["state"], said, K.error), ("unknown", [], "senza rete"))
+        U.fetch.side_effect = lambda u: iter([self.PAGE]); K.look("6.3.0.112", t); K.look("6.3.0.112", t); self.assertEqual((K.view("6.3.0.112")["state"], len(said)), ("check", 1)); self.assertIn("Prima controlla", said[0])
+        st.set_meta("omada_version", "6.3.0.112"); cfg = self.d + "/u.toml"; open(cfg, "w").write(f'database = "{self.d}/up.db"\n')
+        def take(text):
+            o = io.StringIO()
+            with unittest.mock.patch("sys.stdin", io.StringIO(text)), unittest.mock.patch("sys.stdout", o): U.take(cfg)
+            return o.getvalue()
+        self.assertRaises(SystemExit, take, "boh"); o = take(good.replace("java=21", "java=17")); self.assertIn("NO  Java", o); self.assertIn("Non aggiornare ancora", o); K.tell("6.3.0.112"); self.assertIn("serve la 21", said[-1])
+        self.assertIn("pronto", take(good)); K.tell("6.3.0.112"); K.tell("6.3.0.112"); self.assertEqual(len(said), 3); self.assertIn("pronto", said[-1]); self.assertEqual(K.view("6.3.0.112", t + 31 * 86400)["state"], "check"); K.tell("6.3.0.112", t + 31 * 86400); self.assertEqual((len(said), K.view("6.4.0.57")["state"]), (3, "ok"))
+
+    def test_preflight(self):
+        port = self.omadas(me := {"devices": [dict(d) for d in self.OMADA], "clients": [], "fw": "9.9"})
+        with unittest.mock.patch.dict(os.environ, {"EZYOPN_OMADA_SECRET": "s" * 32}), unittest.mock.patch("ezyopn.omada.address", lambda h: "127.0.0.1"): s, th = self.controlled(omada={"enabled": True, "host": "192.168.1.9", "port": port, "fingerprint": self.fp, "controller": "ab12cd34ef56", "client": "cliente", "site": "sito1"})
+        try:
+            self.assertTrue(wait(lambda: s.omada.at and s.omada.version, 20)); P = s.preflight; A = "aa:bb:cc:dd:ee:01"; V = lambda kind, m="": (v := P.view({"kind": kind, "mac": m})) and (v["word"], {x["what"]: x["ok"] for x in v["items"]})
+            w, x = V("ezyopn"); self.assertNotEqual(w, "stop"); self.assertEqual((x["OPNsense"], x["Ritorno indietro"], x["Copia di sicurezza"]), (True, True, None)); self.assertRaises(KeyError, P.view, {"kind": "boh"})
+            w, x = V("omada", A); self.assertEqual((w, x["Wi-Fi durante l'aggiornamento"]), ("warn", None)); self.assertEqual(V("omada", "aa:bb:cc:dd:ee:09")[0], "stop")
+            # OPNsense muto: EzyOpn si puo' aggiornare, il resto no
+            real, s.fw_error = s.fw_error, "muto"
+            with unittest.mock.patch.object(type(s.line) if s.line else type("L", (), {}), "view", lambda z: {"down": False}, create=True): self.assertEqual((V("omada", A)[1]["OPNsense"], V("ezyopn")[1]["OPNsense"]), (False, None))
+            s.fw_error = real
+            # un altro aggiornamento in corso ferma tutto, e il motivo arriva alla persona
+            s.store.set_meta("omada_fw_run", {"x": {"name": "Salotto", "ts": time.time(), "from": "1", "to": "2"}}); self.assertEqual(V("ezyopn")[0], "stop"); self.assertRaisesRegex(rules.RuleError, "Salotto", s.update_start, {}); self.assertRaisesRegex(rules.RuleError, "Prima di aggiornare", s.omada_do, "firmware", {"mac": A}); self.assertNotIn("done", me); s.store.set_meta("omada_fw_run", {})
+            s.omada.error = "il controller non risponde"; self.assertRaisesRegex(rules.RuleError, "non risponde", s.omada_do, "firmware", {"mac": A}); s.omada.error = None
+            # il controller: requisiti, comandi e apparecchi
+            s.store.set_meta("omada_new", {"version": "6.4.0.57"}); s.omada.version = "6.2.0.17"; w, x = V("controller"); self.assertEqual((w, x["Versione di partenza"], x["Comandi usati da EzyOpn"], x["Container del controller"]), ("stop", False, True, False)); self.assertEqual(s.omada_page(None)["controller"]["state"], "stop")
+            s.omada.version = "6.3.0.112"; w, x = V("controller"); self.assertEqual((w, x["Container del controller"]), ("stop", False)); text, bad = mcp.Server(s)._run("leggi_omada", {}); self.assertEqual(json.loads(text)["controller"]["compatibilita"], "da controllare")
+            s.backup.view = lambda: 1 / 0; self.assertIsNone(V("ezyopn")[1]["Un controllo non è riuscito"])
+        finally: s.stop.set(); th.join(20)
 
     def test_advice(self):
         from ezyopn import mcp

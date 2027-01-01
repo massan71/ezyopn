@@ -1,7 +1,7 @@
 import argparse, base64, getpass, hashlib, json, logging, os, queue, signal, socket, ssl, sys, threading, time, tomllib
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from . import address, advice, api, apps, auth, backup, census, cipher, clock, console, control, detective, dns, doors, ettore, events, faces, feed, filterlog, fingerbank, fixed, globe, habits, health, household, impostor, inventory, knocks, known, lang, leaks, life, line, logs, lookout, mcp, mirror, misp, naming, notify, nuclei, omada, phone, protect, remote, reputation, rules, share, shaper, shield, sites, speed, stats, tail, traffic, trap, tunnel, update, upgrade, watch, signs
+from . import preflight, address, advice, api, apps, auth, backup, census, cipher, clock, console, control, detective, dns, doors, ettore, events, faces, feed, filterlog, fingerbank, fixed, globe, habits, health, household, impostor, inventory, knocks, known, lang, leaks, life, line, logs, lookout, mcp, mirror, misp, naming, notify, nuclei, omada, phone, protect, remote, reputation, rules, share, shaper, shield, sites, speed, stats, tail, traffic, trap, tunnel, update, upgrade, watch, signs
 from .guard import Guard
 from .opnsense import Opnsense, OpnError
 from .siem import Sender
@@ -74,6 +74,7 @@ class Service:
         self.doors, self.remote = doors.Doors(self), remote.Remote(self)
         self.feed = feed.Feed(self) if self.siem_on else None
         self.shield, self.mirror, self.advice = shield.Shield(self), mirror.Mirror(self), advice.Advisor(self)
+        self.preflight = preflight.Preflight(self)
         self.life = life.Life(self, os.path.dirname(os.path.abspath(cfg.get("database", "/var/lib/ezyopn/ezyopn.db"))))
         self.faces = faces.Faces(self)
         x = cfg.get("share", {})
@@ -91,7 +92,7 @@ class Service:
         reads = {"/api/status": lambda q: self.status(), "/api/home": self.home, "/api/devices": self.devices,
                  "/api/device": self.device, "/api/alarms": self.alarms}
         writes = {"/api/alarm": self.handle_alarm, "/api/device": self.rename, "/api/omada/exclude": self.omada_exclude, **{f"/api/omada/{k}": (lambda b, k=k: self.omada_do(k, b)) for k in ("guest", "reconnect", "reboot", "firmware", "tune", "auto")}, "/api/rule/preview": self.preview, "/api/ask": self.ask}
-        reads |= {"/api/caps": self.caps, "/api/twofa": lambda q: self.login.two.view(), "/api/phone": self.phone_page, "/api/omada": self.omada_page, "/api/omada/diary": self.omada_diary, "/api/rules": self.rules_page, "/api/people": self.people, "/api/settings": self.settings, "/api/filters": lambda q: self.filters.view() if self.filters else self.need(),
+        reads |= {"/api/caps": self.caps, "/api/twofa": lambda q: self.login.two.view(), "/api/phone": self.phone_page, "/api/omada": self.omada_page, "/api/omada/diary": self.omada_diary, "/api/preflight": self.preflight.view, "/api/rules": self.rules_page, "/api/people": self.people, "/api/settings": self.settings, "/api/filters": lambda q: self.filters.view() if self.filters else self.need(),
                   "/api/traffic": lambda q: self.traffic.day(q.get("mac")) if self.traffic else None, "/api/logs": self.logs_view, "/api/world": self.globe.view, "/api/knocks": self.knocks.view, "/api/shield": lambda q: self.shield.view(), "/api/review": lambda q: self.need() and self.advice.view(), "/api/mirror": lambda q: self.mirror.view(), "/api/impostors": lambda q: self.impostors.view(), "/api/guard": lambda q: self.need() and self.guard.view(), "/api/share": lambda q: self.share.view() if self.share else {"linked": False}, "/api/misp": lambda q: self.misp.view() if self.misp else {"linked": False}, "/api/trap/bait": lambda q: self.trap.bait(q) if self.trap else None, "/api/trap": lambda q: self.trap.view(q) if self.trap else None, "/api/where": lambda q: self.traffic.where(str(q["mac"]), q.get("by")) if self.traffic else None, "/api/line": lambda q: {**(self.line.view() if self.line else {"off": True}), "test": self.speed.view(self.metered())},
                   "/api/security": lambda q: self.watch.security(), "/api/vpn": self.vpn, "/api/vpn/providers": lambda q: self.module().providers(q), "/api/vpn/places": lambda q: self.module().places(q), "/api/health": lambda q: self.health.view(), "/api/address": lambda q: self.address.view(), "/api/census": lambda q: self.census.view(), "/api/cipher": lambda q: self.need() and self.cipher.view(), "/api/fluid": lambda q: self.need() and self.fluid.view(), "/api/clock": lambda q: self.clock.view(), "/api/ready": lambda q: self.need() and self.lookout.ready(), "/api/doors": lambda q: self.doors.view(), "/api/fixed": lambda q: self.need() and self.fixed.view(str(q["mac"])), "/api/opnsense": lambda q: self.need() and self.upgrade.view(), "/api/backup": lambda q: self.backup.view(), "/api/backup/file": self.backup.read, "/api/inquiry": lambda q: self.detective and self.detective.get(q), "/api/brain": lambda q: self.claude_ai.view() if self.claude_ai else {"off": True}, "/api/tailscale": lambda q: self.need() and self.tail.view(), "/api/countries": self.countries, "/api/habits": lambda q: self.habits.view(), "/api/sites": self.sites.view, "/api/watch": lambda q: self.need() and self.lookout.view(), "/api/scan": lambda q: self.scanner().view(q), "/api/apps": lambda q: self.ntopng().view(q), "/api/stats/dns": lambda q: self.stats.dns(), "/api/stats/blocks": self.stats.blocks, "/api/protection": lambda q: self.need() and self.protect.view(), "/api/update": lambda q: self.updates.view(q.get("now") == "1"), "/api/proposals": self.proposals}
         guard = {"/api/logs": self.logs_save, "/api/shield": self.shield.save, "/api/review": self.advice.keep, "/api/mirror": self.mirror.save, "/api/impostors": self.impostors.save, "/api/guard": self.guard.save, "/api/faces": self.faces.save, "/api/share": lambda b: self.share.save(b) if self.share else None, "/api/trap": lambda b: self.trap.save(b) if self.trap else None, "/api/trait": self.trait, "/api/hold": lambda b: self.need().hold(str(b["mac"]), b["mode"], int(b["minutes"]) if b.get("minutes") else None),
@@ -234,8 +235,10 @@ class Service:
                 o.reconnect(m)
                 self.audit("Ricollegato al Wi-Fi: " + self.world().name(m), "app")
             elif what == "reboot": self.audit(f"Riavvio dell'access point «{o.reboot(m)}»", "app")
-            elif what == "firmware" and not m: o.firmware()
-            elif what == "firmware": self.audit("Aggiornamento di «{}» alla {}".format(*o.install(m)), "app")
+            elif what == "firmware" and not m: o.firmware(); self.store.set_meta("omada_new_at", 0); o.mind(time.time())
+            elif what == "firmware":
+                self.preflight.need("omada", m)
+                self.audit("Aggiornamento di «{}» alla {}".format(*o.install(m)), "app")
             elif what == "tune":
                 o.tune()
                 self.audit("Ottimizzazione dei canali Wi-Fi avviata", "app")
@@ -423,6 +426,7 @@ class Service:
         return {"ok": True}
 
     def update_start(self, b):
+        self.preflight.need("ezyopn")
         if self.store.meta("backup_key"):
             try: self.backup.make("aggiornamento")
             except backup.BackupError as e: log.warning("copia prima dell'aggiornamento: %s", e)  # non ferma l'aggiornamento
@@ -815,11 +819,15 @@ def run_cli():
              "enable_trap": "collega la trappola (lo fa il suo script di installazione)", "disable_trap": "scollega la trappola e chiude le sue porte",
              "enable_ntopng": "collega il plugin delle app usate (lo fa il suo script di installazione)", "disable_ntopng": "scollega il plugin delle app usate"}
     for k, v in extra.items(): ap.add_argument("--" + k.replace("_", "-"), action="store_true", help=lang.tr(v))
+    ap.add_argument("--omada-facts", action="store_true", help=lang.tr("riceve da plugins.sh i dati del container del controller Omada"))
     ap.add_argument("--restore", metavar="FILE", help=lang.tr("rimette una copia di sicurezza"))
     ap.add_argument("--lang", nargs="?", const="?", choices=("?", *lang.LANGS), help="language: en or it")
     a = ap.parse_args()
     lang.cli(a.config, a.lang)
     if a.lang: return print(lang.current)
+    if a.omada_facts:
+        from . import upkeep
+        return upkeep.take(a.config)
     if a.restore:
         from . import setup
         try: return setup.restore(a.config, a.restore)

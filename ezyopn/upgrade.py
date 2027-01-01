@@ -99,6 +99,7 @@ class Upgrade(threading.Thread):
             if self.svc.updates and self.svc.updates.view().get("busy"): raise RuleError("Si sta aggiornando EzyOpn: riprova tra un minuto.")
             can, _ = self.snapshots()
             if not can and b.get("sure") is not True: raise RuleError("Non posso creare un punto di ripristino: conferma di voler continuare senza.")
+            self.svc.preflight.need("opnsense")
             self.store.set_meta("fw_update", {"from": f["now"], "to": f["to"], "reboot": f["reboot"], "started": time.time()})
             self._say("snapshot" if can else "install", "Creo il punto di ripristino" if can else "Avvio l'aggiornamento", snapshot="")
         self.svc.audit(f"Aggiornamento di OPNsense avviato: da {f['now']} a {f['to'] or 'pacchetti nuovi'}", "app")

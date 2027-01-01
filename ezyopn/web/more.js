@@ -343,6 +343,9 @@ function vtCard(p, sw) {
     el("form", { class: "stack", onsubmit: async e => { e.preventDefault(); const go = e.submitter; go.disabled = true; say.textContent = ""; try { found.replaceChildren(...(await api("/api/verify", { target: field.value })).results.map(vtRow)); } catch (x) { fail(x, say); } go.disabled = false; } }, el("label", { for: "vt" }, "Sito o indirizzo da verificare"), field, el("button", {}, "Verifica"), found, say),
     el("div", { class: "mute" }, `Ricerche di oggi: ${p.virustotal.today} su 500`));
 }
+// Il controllo di salute prima di un aggiornamento: verde, da sapere, da sistemare
+const healthRows = items => el("div", { class: "list" }, ...items.map(x => el("div", { class: "row" }, el("div", {}, el("b", { class: "key" }, el("i", { class: "dot " + (x.ok === true ? "ok" : x.ok === false ? "bad" : "wait") }), x.what), el("small", {}, x.text)), el("div", { class: "num" }, x.ok === true ? "A posto" : x.ok === false ? "Da sistemare" : "Da sapere"))));
+const healthCard = (title, h, more) => el("div", { class: "card" + (h.word === "stop" ? " warn" : "") }, el("b", {}, title), el("div", { class: "mute" }, { ready: "Tutto a posto: puoi aggiornare.", warn: "Puoi aggiornare. Leggi prima i punti «Da sapere».", stop: "Non si aggiorna finché non sistemi i punti «Da sistemare»." }[h.word]), healthRows(h.items), ...[].concat(more || []));
 // Un indirizzo o una rete intera da bloccare a mano, in entrata e in uscita
 function blockCard(p) {
   const field = el("input", { id: "ban", autocomplete: "off", autocapitalize: "none", spellcheck: "false", placeholder: "Per esempio 203.0.113.0/24", maxlength: 49 }), say = saying(), n = p.blocked.length;
@@ -617,6 +620,7 @@ Object.assign(pages, {
       if (!confirm(`Aggiornare OPNsense${f.to ? " alla " + f.to : ""}?\n\n` + (f.reboot ? "Si riavvia: la casa resta senza Internet per qualche minuto." : "Alcuni servizi ripartono: Internet può fermarsi per qualche secondo.") + (u.snapshot ? "\n\nPrima creo un punto di ripristino." : "\n\nATTENZIONE: non posso creare un punto di ripristino."))) return show();
       await api("/api/opnsense", { start: true, sure: !u.snapshot }); await show();
     };
+    const pre = f?.kind === "update" ? await api("/api/preflight?kind=opnsense") : null;
     return [...top, l?.step === "failed" ? el("div", { class: "warn" }, l.text, l.snapshot ? el("div", {}, `Per tornare a prima: in OPNsense, System, Snapshots, attiva «${l.snapshot}» e riavvia. Se non si apre, scegli lo stesso nome nel menu di avvio, voce Boot Environments.`) : null) : l?.step === "done" ? el("div", { class: "card pale" }, `${l.text}, ${when(l.ts)}.`, l.snapshot ? el("div", { class: "mute" }, "Punto di ripristino conservato: " + l.snapshot) : null) : null,
       u.error ? el("div", { class: "warn" }, u.error) : null,
       el("div", { class: "card" }, el("b", {}, !f || f.kind === "error" ? "Non ancora controllato" : f.kind === "none" ? "Nessun aggiornamento" : f.kind === "upgrade" ? "C'è una versione nuova di OPNsense" : `C'è un aggiornamento${f.to ? ": " + f.to : ""}`),
@@ -624,7 +628,8 @@ Object.assign(pages, {
         f?.kind === "upgrade" ? el("div", {}, "È un salto di versione: fallo da OPNsense, in System, Firmware, leggendo prima le note.") : null,
         f?.kind === "update" ? el("div", {}, (f.count === 1 ? "Un pacchetto" : `${num(f.count)} pacchetti`) + (f.reboot ? ", con riavvio di OPNsense" : ", senza riavvio")) : null,
         f?.kind === "update" ? el("button", { onclick: async ev => { const k = ev.currentTarget; k.disabled = true; try { const n = (await api("/api/opnsense", { news: true })).news; list.replaceChildren(...(n.length ? n.map(t => el("div", { translate: "no" }, t)) : [el("div", { class: "mute" }, "Note non disponibili.")])); k.remove(); } catch (x) { k.disabled = false; fail(x, say); } } }, "Cosa cambia") : null, list,
-        f?.kind === "update" ? act("Aggiorna OPNsense", "main", go, say) : null, check, say),
+        pre && pre.word !== "stop" ? act("Aggiorna OPNsense", "main", go, say) : null, check, say),
+      pre ? healthCard("Controllo prima di aggiornare", pre) : null,
       f?.kind === "update" && !u.snapshot ? el("div", { class: "warn" }, u.snapshot === null ? "Per il punto di ripristino aggiungi all'utente ezyopn il permesso «System: Snapshots»." : "Niente punto di ripristino: serve OPNsense installato su ZFS. Fai prima una copia della macchina in Proxmox.") : null,
       el("div", { class: "card row1" }, el("div", {}, el("b", {}, "Controlla ogni giorno"), el("div", { class: "mute" }, "Ti avviso quando c'è qualcosa. L'installazione parte solo da te")), el("button", { type: "button", role: "switch", class: "switch", "aria-checked": String(u.auto), "aria-label": "Controlla ogni giorno", onclick: async () => { try { await api("/api/opnsense", { auto: !u.auto }); await show(); } catch (x) { fail(x, say); } } })),
       el("div", { class: "mute" }, "Tengo gli ultimi due punti di ripristino creati da qui; quelli fatti da te non li tocco.")];
@@ -989,15 +994,28 @@ Object.assign(pages, {
         v.full ? el("div", { class: "mute" }, "Ce ne sono altri, più vecchi: li trovi nel controller, in Logs.") : null,
         el("div", { class: "mute" }, "Li scrive Omada, nella sua lingua. EzyOpn li legge adesso dal controller e non li conserva.")];
     }
+    if (id === "controller") {
+      const k = o.controller, pre = k.state === "ok" || k.state === "unknown" ? null : await api("/api/preflight?kind=controller");
+      return [back("Wi-Fi", "#omada"), el("h1", {}, "Controller Omada"),
+        el("div", { class: "card" }, el("b", {}, { ok: "Hai l'ultima versione", unknown: "Non so ancora se c'è una versione nuova", ready: "Pronto per l'aggiornamento", stop: "Non aggiornarlo ancora", check: "C'è una versione nuova: prima controlla il sistema", unsure: "C'è una versione nuova, con qualche dubbio" }[k.state]),
+          el("div", { class: "mute" }, [k.now ? `Installata la ${k.now}` : "", pre ? `disponibile la ${k.new}` : "", pre && k.date ? "uscita il " + new Date(k.date).toLocaleDateString() : ""].filter(Boolean).join(", ")),
+          pre && k.notes ? el("a", { href: k.notes, target: "_blank", rel: "noopener noreferrer" }, "Note di TP-Link, in inglese") : null, k.error ? el("div", { class: "mute" }, "Ultimo controllo non riuscito: " + k.error) : null),
+        pre ? healthCard("Controllo prima di aggiornare", pre) : null,
+        pre ? el("div", { class: "card" }, el("b", {}, k.facts_at ? "Ripeti il controllo del container" : "Controlla il container del controller"), el("div", {}, "Java, MongoDB, sistema e spazio si vedono solo da lì. Dalla shell di Proxmox, in sola lettura:"), el("pre", {}, 'bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins.sh)" -- check omada'), k.facts_at ? el("div", { class: "mute" }, "Ultimo controllo " + when(k.facts_at) + ". Vale 30 giorni") : null) : null,
+        pre && k.state === "ready" ? el("div", { class: "card" }, el("b", {}, "Come aggiornare"), el("ol", {}, el("li", {}, "In Proxmox fai una copia del container del controller."), el("li", {}, "In Omada: Settings, Maintenance, Backup & Restore, esporta la configurazione."), el("li", {}, "Installa il pacchetto .deb seguendo le note di TP-Link."), el("li", {}, "Se EzyOpn dice che il certificato è cambiato, ripeti ezyopn --enable-omada."))) : null,
+        el("div", { class: "mute" }, "EzyOpn guarda una volta al giorno la pagina dei download di TP-Link, senza inviare niente di casa tua. Non installa il controller: quello lo fai tu.")];
+    }
     if (id) {
       const d = o.devices.find(x => x.mac === decodeURIComponent(id)), up = d && fw.found[d.mac];
       if (!d) return [back("Wi-Fi", "#omada"), el("h1", {}, "Apparecchio non trovato")];
+      const pre = up && busyFw !== d.mac ? await api("/api/preflight?kind=omada&mac=" + encodeURIComponent(d.mac)) : null;
       if (busyFw === d.mac || d.state === "busy") setTimeout(() => location.hash === "#omada/" + id && show(), 10000);
       return [back("Wi-Fi", "#omada"), el("div", {}, el("h1", {}, d.name), el("div", { class: "mute" }, [d.model, word[d.state], d.since ? "da " + when(d.since) : null].filter(Boolean).join(", "))),
         busyFw === d.mac ? el("div", { class: "card pale", role: "status" }, el("b", {}, `Si aggiorna alla ${fw.run[d.mac].to}…`), el("div", { class: "mute" }, "Dura di solito meno di dieci minuti. Non togliere corrente. Ti avviso quando ha finito.")) : null,
         el("div", { class: "card list" }, ...d.air.map(r => info(r.band, "Canale " + r.channel, r.busy == null ? "n.d." : `occupato al ${r.busy}%`)), info("Versione", "", d.version || "n.d.")),
         up && busyFw !== d.mac ? el("div", { class: "card" }, el("b", {}, `Aggiornamento pronto: ${up.last}`), up.notes.length ? el("details", {}, el("summary", {}, "Cosa cambia"), el("div", {}, ...up.notes.map(n => el("div", {}, n)))) : null,
-          act("Aggiorna", "main", async () => { if (!confirm(`Aggiornare «${d.name}»?\n\n` + (d.type === "switch" ? "Tutto ciò che è collegato a questo switch resta senza rete per qualche minuto. Se ci passano OPNsense o EzyOpn, si ferma anche l'app." : "Chi è su questo access point passa agli altri, o resta senza Wi-Fi per qualche minuto."))) return show(); await api("/api/omada/firmware", { mac: d.mac }); await show(); }, say)) : null,
+          pre.word === "stop" ? null : act("Aggiorna", "main", async () => { if (!confirm(`Aggiornare «${d.name}»?\n\n` + (d.type === "switch" ? "Tutto ciò che è collegato a questo switch resta senza rete per qualche minuto. Se ci passano OPNsense o EzyOpn, si ferma anche l'app." : "Chi è su questo access point passa agli altri, o resta senza Wi-Fi per qualche minuto."))) return show(); await api("/api/omada/firmware", { mac: d.mac }); await show(); }, say)) : null,
+        pre ? healthCard("Controllo prima di aggiornare", pre) : null,
         d.type === "ap" && d.state === "ok" && busyFw !== d.mac ? el("div", { class: "card" }, el("b", {}, "Riavvia"), el("div", { class: "mute" }, "Utile se il Wi-Fi qui va male per più dispositivi. Dura un paio di minuti."),
           act("Riavvia l'access point", "", async () => { if (!confirm(`Riavviare «${d.name}»?\n\nChi è collegato qui resta senza Wi-Fi per un paio di minuti.`)) return show(); await api("/api/omada/reboot", { mac: d.mac }); await show(); }, say)) : null, say,
         el("h2", {}, "Collegati qui"), d.users.length ? el("div", { class: "card list" }, ...d.users.sort((a, b) => (b.rssi || 0) - (a.rssi || 0)).map(u => el("a", { class: "row", href: "#device/" + encodeURIComponent(u.mac) }, el("div", {}, el("b", {}, u.name), u.rssi ? el("small", {}, "Segnale " + signal(u.rssi)) : null), u.rssi ? el("div", { class: "num" }, u.rssi + " dBm") : null))) : el("div", { class: "card" }, "Nessuno.")];
@@ -1030,6 +1048,7 @@ Object.assign(pages, {
         G.found && G.on ? act("Spegni", "stop", async () => { await api("/api/omada/guest", { on: false }); await show(); }, say) : null,
         el("details", { class: "keep" }, el("summary", {}, G.found ? "Cambia rete" : "Scegli la rete"), el("div", {}, el("div", { class: "mute" }, "Non scegliere quella che usi tu: spegnendola perderesti il collegamento."), el("div", { class: "opts" }, ...G.nets.map(n => el("button", { type: "button", "aria-pressed": String(n === G.ssid), onclick: flip("/api/omada/guest", { pick: n }) }, n)))))) : null,
       ...group("Access point", ["ap"]), ...group("Switch", ["switch"]), ...group("Altri", ["gateway", "other"]),
+      o.controller.now ? el("a", { class: "card row1" + (o.controller.state === "stop" ? " warn" : ""), href: "#omada/controller" }, el("div", {}, el("b", {}, "Controller Omada"), el("div", { class: "mute" }, `Versione ${o.controller.now}` + ({ ok: ", aggiornata", ready: `. Pronto per la ${o.controller.new}`, stop: `. La ${o.controller.new} non è ancora adatta al tuo sistema`, check: `. C'è la ${o.controller.new}: prima controlla il sistema`, unsure: `. C'è la ${o.controller.new}` }[o.controller.state] || ""))), "›") : null,
       el("a", { class: "card row1", href: "#omada/events" }, el("div", {}, el("b", {}, "Eventi"), el("div", { class: "mute" }, "Quando un apparecchio si è scollegato, riavviato o ha cambiato canale")), "›"),
       o.at ? el("div", { class: "row1" }, el("div", { class: "mute" }, fw.at ? `Aggiornamenti cercati ${when(fw.at)}. Si ripete ogni giorno` : "Aggiornamenti non ancora cercati"), act("Cerca", "", async () => { await api("/api/omada/firmware", {}); await show(); }, say)) : null,
       o.out.length ? el("h2", {}, "Esclusi dal Wi-Fi") : null, o.out.length ? el("div", { class: "card list" }, ...o.out.map(x => el("a", { class: "row", href: "#device/" + encodeURIComponent(x.mac) }, el("div", {}, el("b", {}, x.name), el("small", {}, "da " + when(x.since))), el("div", { class: "num" }, "›")))) : null,
@@ -1347,7 +1366,7 @@ Object.assign(pages, {
       part("ids", "Rilevamento delle intrusioni", "Suricata riconosce malware e attacchi a falle note. Solo avvisi: non blocca nulla", [p.busy === "ids" ? el("div", { class: "mute", role: "status" }, (p.step || "Tra poco comincio") + "…") : null,
         p.ids && p.ids_ready && !p.busy ? el("div", { class: "mute" }, "Attivo.") : null,
         p.ids && p.ids_own ? el("div", { class: "mute" }, "Era già acceso: EzyOpn legge gli avvisi e non cambia le tue impostazioni.") : null, p.errors.alerts ? el("div", { class: "mute" }, "Avvisi non leggibili: " + p.errors.alerts) : null],
-        "Accendere Suricata in OPNsense?\n\nUsa parecchia memoria, in media tra mezzo e un gigabyte, e un po' di processore. Controlla la Home dopo qualche minuto."),
+        "Accendere Suricata in OPNsense?\n\nUsa parecchia memoria, da mezzo a più di due gigabyte, e un po' di processore. Controlla la Home dopo qualche minuto."),
       p.plugin ? part("signs", "Segnali di ntopng", "Indirizzi malevoli, malware noti, dati nascosti nel DNS, siti dai nomi casuali. Avvisa e propone il blocco", [p.signs && p.signs_error ? el("div", { class: "warn" }, "Non disponibili: " + p.signs_error) : null, p.signs ? el("div", { class: "mute" }, "Quello che segnala anche Suricata compare una volta sola. I segnali incerti restano qui sotto, senza avvisarti, a meno che lo stesso dispositivo non ne abbia dato anche uno serio.") : null],
         "Accendere i segnali di ntopng?\n\nIl plugin analizza la copia del traffico di casa. Le app usate restano spente, se lo sono.")
         : el("a", { class: "card row1", href: "#apps" }, el("div", {}, el("b", {}, "Segnali di ntopng"), el("div", { class: "mute" }, "Facoltativi: servono i dati del plugin")), "›"),
@@ -1409,6 +1428,7 @@ Object.assign(pages, {
   async update(now) {
     const u = await api("/api/update" + (now ? "?now=1" : "")), say = saying(), l = u.last;
     if (u.busy) { follow(); return [up(), el("h1", {}, "Aggiornamento"), el("div", { class: "card", role: "status" }, el("b", {}, l.text), el("div", { class: "mute" }, "Dura circa un minuto. L'app si riavvia e torna da sola: puoi lasciare aperta questa pagina."))]; }
+    const pre = u.ready && u.available ? await api("/api/preflight?kind=ezyopn") : null;
     return [back("Impostazioni", "#settings"), el("h1", {}, "Aggiornamento"),
       l?.step === "failed" ? el("div", { class: "warn" }, l.text) : null, l?.step === "done" && !u.available ? el("div", { class: "card pale" }, `Aggiornato ${when(l.ts)}.`) : null,
       el("div", { class: "card" }, el("b", {}, u.error ? "Non riesco a controllare su GitHub" : u.available ? "C'è una nuova versione" : "Hai l'ultima versione"),
@@ -1416,8 +1436,9 @@ Object.assign(pages, {
         u.available ? el("a", { href: "https://github.com/massan71/ezyopn/releases", target: "_blank", rel: "noopener noreferrer" }, "Note della versione") : null,
         u.news.length ? el("ul", { translate: "no" }, ...u.news.map(t => el("li", {}, t))) : null, say,
         !u.ready ? el("div", { class: "mute" }, "Per attivare l'aggiornamento da qui, aggiorna una volta dalla shell di Proxmox.")
-          : u.available ? act("Aggiorna adesso", "main", async () => { await api("/api/update", { ok: true }); await show(); }, say) : null,
+          : pre && pre.word !== "stop" ? act("Aggiorna adesso", "main", async () => { await api("/api/update", { ok: true }); await show(); }, say) : null,
         el("a", { href: "#update/now" }, "Controlla di nuovo")),
+      pre ? healthCard("Controllo prima di aggiornare", pre) : null,
       u.ready && u.previous ? el("details", { class: "card" }, el("summary", {}, el("b", {}, "Qualcosa non va dopo l'aggiornamento?")), el("div", {}, el("div", {}, `Hai la ${u.version}. È ancora qui anche la ${u.previous}: puoi tornarci in un minuto. Impostazioni e regole restano.`),
         act(`Torna alla ${u.previous}`, "stop", async () => { if (!confirm(`Tornare alla versione ${u.previous}?\n\nLe funzioni aggiunte dopo spariscono finché non aggiorni di nuovo.`)) return show(); await api("/api/update/back", { ok: true }); await show(); }, say))) : null,
       el("div", { class: "mute" }, "Impostazioni, regole e nomi restano. Se la nuova versione non risponde, torna da sola quella di prima. Le regole già scritte in OPNsense continuano a valere durante il riavvio.")];

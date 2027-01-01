@@ -1,4 +1,16 @@
 {
+ "0.83": {
+  "en": [
+   "A health check before every update: EzyOpn, OPNsense, access points and switches. If something has to be fixed first, the update does not start and it tells you what.",
+   "Omada controller: an alert when TP-Link releases a new version, compared with your system: starting version, Java, MongoDB, operating system, free space.",
+   "Suricata: the real memory it uses, up to more than two gigabytes."
+  ],
+  "it": [
+   "Un controllo di salute prima di ogni aggiornamento: EzyOpn, OPNsense, access point e switch. Se prima c'è qualcosa da sistemare l'aggiornamento non parte, e ti dice cosa.",
+   "Controller Omada: un avviso quando TP-Link pubblica una versione nuova, con il confronto con il tuo sistema: versione di partenza, Java, MongoDB, sistema operativo, spazio libero.",
+   "Suricata: la memoria che usa davvero, anche più di due gigabyte."
+  ]
+ },
  "0.82": {
   "en": [
    "Wi-Fi and switches, Events: when an access point or switch disconnected, restarted or changed channel, as written by the Omada controller.",

@@ -2,6 +2,7 @@
 import logging, time
 from datetime import datetime
 from .rules import RuleError
+from .upkeep import Upkeep
 
 log = logging.getLogger("wifi")
 VIEWER = (403, -1005, -1007)  # il ruolo non permette modifiche
@@ -21,6 +22,7 @@ class Wifi:
     """Si appoggia a Omada: box, store, devices, where, air, lock."""
     def setup(self, said=None, tz=None):
         self.said, self.tz = said or (lambda text, push=False: None), tz
+        self.upkeep, self.version = Upkeep(self.store, self.said), self.store.meta("omada_version")
         self.nets, self.firm, self.grace, self.plain, self.unread = {}, self.store.meta("omada_fw") or {}, {}, {}, []
 
     # --- aiuti
@@ -250,7 +252,7 @@ class Wifi:
     def extras(self):
         now, g, t = time.time(), self.guest(), self.store.meta("omada_tune") or {}
         at = self.nets.get(g["ssid"], [])
-        return {"verdict": self.verdict(now), "charts": self.charts(now), "firmware": {"found": self.firm, "at": self.store.meta("omada_fw_at"), "run": self.store.meta("omada_fw_run") or {}}, "tune": t, "auto": bool(self.store.meta("omada_auto")), "crowded_now": bool(self.crowded(now)),
+        return {"controller": self.upkeep.view(self.version), "verdict": self.verdict(now), "charts": self.charts(now), "firmware": {"found": self.firm, "at": self.store.meta("omada_fw_at"), "run": self.store.meta("omada_fw_run") or {}}, "tune": t, "auto": bool(self.store.meta("omada_auto")), "crowded_now": bool(self.crowded(now)),
                 "guest": {**g, "found": bool(at), "on": sum(a["on"] for a in at), "total": len(at), "special": [a["name"] for a in at if a["special"]], "nets": sorted(self.nets), "isolated": self.plain.get(g["ssid"])}}
 
     def extra_step(self, now, slow):
@@ -266,6 +268,14 @@ class Wifi:
         quiet(self.networks)
         if self.nets and not self.plain: quiet(self._flags)
         if now - (self.store.meta("omada_fw_at") or 0) > DAY: quiet(self.firmware, now)
+        quiet(self.mind, now)
         quiet(self.nightly, now)
+
+    def mind(self, now):
+        """La versione del controller, e una volta al giorno se ce n'e' una nuova."""
+        v = self.box.info()["version"]
+        if v and v != self.version: self.version = v; self.store.set_meta("omada_version", v)
+        if now - (self.store.meta("omada_new_at") or 0) > DAY: self.store.set_meta("omada_new_at", now); self.upkeep.look(v, now)
+        else: self.upkeep.tell(v, now)
 
     def _flags(self): self.plain = self.box.guests() or {"": None}
