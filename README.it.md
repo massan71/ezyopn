@@ -6,7 +6,7 @@
 
 [English](README.md) · Italiano
 
-Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsense.org), dal telefono o dal PC.
+Un'app semplice per vedere, governare e difendere la tua rete con [OPNsense](https://opnsense.org), dal telefono o dal PC.
 
 <p align="center"><img src="docs/computer.png" width="680" alt="EzyOpn sul computer, con il menu verticale a sinistra"></p>
 
@@ -26,6 +26,11 @@ Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsen
 <td align="center" valign="top"><img src="docs/traffico.png" width="220" alt="Traffico delle ultime 24 ore per dispositivo"><br><b>Traffico</b></td>
 <td align="center" valign="top"><img src="docs/filtri.png" width="220" alt="Interruttori dei filtri per categoria"><br><b>Filtri</b></td>
 </tr>
+<tr>
+<td align="center" valign="top"><img src="docs/trappola.png" width="220" alt="La trappola, con i visitatori degli ultimi sette giorni"><br><b>Trappola</b></td>
+<td align="center" valign="top"><img src="docs/accessi.png" width="220" alt="Chi è entrato in OPNsense e cosa è stato cambiato a mano"><br><b>Accessi a OPNsense</b></td>
+<td align="center" valign="top"><img src="docs/sicurezza.png" width="220" alt="Controlli di sicurezza, con cosa sistemare prima"><br><b>Controlli</b></td>
+</tr>
 </table>
 
 <sub>Schermate con dati inventati.</sub>
@@ -41,13 +46,11 @@ Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsen
 - **Segnali di ntopng:** con il plugin facoltativo, avvisa di malware noti, dati nascosti nel DNS, siti dai nomi casuali, e propone di bloccare il sito o l'indirizzo. I segnali incerti, che in una casa sono quasi sempre falsi allarmi, restano nello storico e avvisano solo se il dispositivo ne ha dato anche uno serio.
 - **Allarmi:** dispositivi nuovi, una telecamera che invia molto più del solito, posti mai visti, orari insoliti, contatti a intervalli regolari, collegamenti aperti per ore, DNS esterni, porte aperte, limite dati, interruzioni ([schermata](docs/allarmi.png)).
 - **Linea Internet:** ritardo, perdite, storico delle interruzioni e prova di velocità ([schermata](docs/linea.png)).
-- **Trappola, facoltativa:** un finto Windows Server con IIS, un server MCP e un modello AI, chiusi in un container che non può aprire collegamenti. Scopre chi curiosa in casa e, se la apri verso Internet, chi attacca da fuori. Riconosce gli agenti AI da come si comportano e dalle firme pubbliche di [ThreatDefence](https://github.com/ThreatDefence/agentic-attack-detections), aggiornate ogni giorno.
 - **Mappa dal vivo:** il mondo con i collegamenti aperti in blu e quelli fermati in arancione, mentre succedono. Tocchi un paese e vedi chi ci sta parlando. Gli indirizzi si localizzano in casa, con l'[elenco libero](https://github.com/sapics/ip-location-db) dei paesi scaricato intero la prima volta che la apri ([schermata](docs/mappa.png)).
 - **Dove va il traffico:** le destinazioni di ogni dispositivo, con porta e quantità, anche solo quelle in uscita.
 - **Intoccabile e Bittorrent OK:** due interruttori per dispositivo. Il primo impedisce di fermarlo per sbaglio, il secondo toglie i falsi allarmi di chi usa BitTorrent.
 - **Wi-Fi e switch Omada:** dove si trova ogni dispositivo, con che segnale, e un avviso se un access point o uno switch non è raggiungibile.
 - **Telefono:** se hai un FRITZ!Box, dice se ogni numero è operativo e avvisa quando cade e quando torna.
-- **Sicurezza:** porte aperte da Internet, dispositivi esposti, aggiornamenti di OPNsense ([schermata](docs/sicurezza.png)).
 
 **Governare**
 
@@ -57,11 +60,28 @@ Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsen
 - **Quarantena:** chi arriva resta isolato finché non lo accetti.
 - **Filtri:** pubblicità, siti pericolosi, social, giochi, video, adulti, scommesse. Per tutta la casa o per gruppo.
 - **Paesi:** blocca i collegamenti di tutta la casa verso i paesi che scegli, con dispositivi esclusi, due minuti di prova e grafici per paese.
-- **Protezione:** blocca indirizzi pericolosi noti, avvisa se un dispositivo fa scansioni e legge gli avvisi di Suricata su malware e falle note.
 - **Regole:** una procedura guidata in cinque passi. Ogni regola parte in prova e si spegne da sola se non la confermi. EzyOpn segnala quelle inutili o in conflitto.
 - **Entrare da fuori con Tailscale:** accendi, colleghi l'account e scegli le reti dall'app, senza aprire porte. Usa il plugin `os-tailscale` di OPNsense ([schermata](docs/vpn.png)).
 - **Console di OPNsense:** un terminale SSH nell'app, facoltativo e solo dalla rete di casa.
 - **Uscire da una VPN:** con il plugin facoltativo scegli provider, paese e dispositivi, o tutta la casa, senza lasciare l'app. Se la VPN cade, nessuno esce dalla linea normale. In alternativa usi una VPN già configurata in OPNsense.
+
+**Difendere**
+
+- **Protezione:** blocca indirizzi pericolosi noti, con gli elenchi di [Red Pill](https://github.com/massan71/breach-monitor) e altri e con CrowdSec. Avvisa se un dispositivo fa scansioni, e legge gli avvisi di Suricata su malware e falle note.
+- **Controlli:** porte aperte da Internet, dispositivi esposti, aggiornamenti di OPNsense, e cosa sistemare prima.
+- **[Trappola](#plugin-trappola), facoltativa:** un finto Windows Server con IIS, un server MCP e un modello AI, chiusi in un container che non può aprire collegamenti. Scopre chi curiosa in casa e, se la apri verso Internet, chi attacca da fuori. Riconosce gli agenti AI da come si comportano e dalle firme pubbliche di [ThreatDefence](https://github.com/ThreatDefence/agentic-attack-detections), aggiornate ogni giorno.
+- **Scudo:** blocca da solo, per un tempo limitato, chi attacca la trappola. Spento finché non lo accendi.
+- **Chi sono:** il nome dietro l'indirizzo di ogni attaccante, se VirusTotal lo conosce già, e se lo stesso programma è arrivato da altri indirizzi.
+- **[MISP](#misp), facoltativo:** chi attacca la trappola diventa un evento nel tuo MISP, e gli indirizzi che segnala si confrontano con il registro in Splunk.
+- **Lista nera, facoltativa:** gli indirizzi di chi attacca, pubblicati per Red Pill e per il firewall di chiunque.
+- **[Impostori](#impostori):** un avviso se qualcuno in casa finge di essere il router, un server DHCP o un altro dispositivo.
+- **[Accessi a OPNsense](#accessi-a-opnsense):** chi entra nel firewall e cosa cambia senza EzyOpn, con un avviso per chi entra da un dispositivo nuovo o da Internet.
+- **[Visto da Internet](#visto-da-internet-password-rubate-apparecchi-senza-più-aggiornamenti):** le porte che Shodan conosce sul tuo indirizzo, e quelle che non hai aperto tu.
+- **Apparecchi senza più aggiornamenti:** quali non ricevono più correzioni di sicurezza, e quali modelli hanno falle già usate negli attacchi.
+- **Attacco confermato:** un avviso se un dispositivo di casa cerca un indirizzo che serve a verificare se un attacco è riuscito.
+- **Scansione della rete:** porte aperte e servizi di tutti i dispositivi, con un avviso quando ne compare una nuova.
+- **Controllo di sicurezza** di un dispositivo con Nuclei: falle note e password di fabbrica, facoltativo.
+- **[Verifica in due passaggi](#verifica-in-due-passaggi)** per l'app e la console di OPNsense, e un controllo che la tua password non sia tra quelle rubate.
 
 **Collegare**
 
@@ -70,15 +90,13 @@ Un'app semplice per vedere e governare la tua rete con [OPNsense](https://opnsen
 - **DNS cifrato** con il fornitore che scegli, anche per chi ha impostato un altro DNS.
 - **IP fisso** ai dispositivi e **aggiornamento di OPNsense** con punto di ripristino.
 - **Linea fluida** anche durante i download, **linea lenta** al posto della pausa, **accesso d'emergenza** e **ricerca sicura**.
-- **Scansione della rete:** porte aperte e servizi di tutti i dispositivi, con un avviso quando ne compare una nuova.
-- **Controllo di sicurezza** di un dispositivo con Nuclei: falle note e password di fabbrica, facoltativo.
-- **Plugin facoltativo: registro degli eventi**, leggero con VictoriaLogs o completo con Splunk, con ricerca: blocchi, allarmi e modifiche degli ultimi mesi.
+- **Plugin facoltativo: registro degli eventi**, con ricerca per parola, nome, indirizzo e periodo: blocchi, allarmi e modifiche degli ultimi mesi. Leggero con VictoriaLogs, o completo con [Splunk](#plugin-registro-degli-eventi-in-splunk): mappa degli attacchi, schede di attaccanti e dispositivi, avvisi pronti che arrivano sul telefono, una guida con dieci esercizi.
 - **Plugin facoltativo: app usate** da ogni dispositivo e persona ([schermata](docs/app.png)).
 - **Notifiche** sul telefono con ntfy, **Home Assistant e Alexa**, **Claude** tramite MCP, **SIEM** in ECS, CEF o syslog.
 
 Appena installato legge soltanto. Tutto ciò che modifica la rete si attiva a parte. Usa l'API ufficiale e la libreria standard di Python, senza altre dipendenze.
 
-> In uso su un sistema vero con OPNsense 26.7: installazione, app, pausa, regole, traffico, linea, filtri DNS, siti visitati, blocco dei paesi, elenchi di indirizzi pericolosi, Suricata, plugin ntopng, Fingerbank, DNS cifrato, linea telefonica dal FRITZ!Box, lettura da Omada, notifiche, Ettore, Tailscale e collegamento con Claude. Provati per ora solo con un OPNsense simulato: porte a tempo, destinazione dei log, elenchi pronti, comandi di Omada, IP fissi, aggiornamento di OPNsense, ricerca sicura, accesso d'emergenza, linea fluida e lenta, orologio di casa, scansione della rete, elenchi con indirizzi e nelle regole, gruppi, modalità, quarantena, VPN per dispositivo, VirusTotal, plugin VPN (il tunnel è provato con gluetun vero, le regole solo simulate), CrowdSec, controllo dei dispositivi con Nuclei, indagini con Claude, copia di sicurezza, Home Assistant e tunnel Cloudflare. Se qualcosa non va, apri una segnalazione.
+> In uso su un sistema vero con OPNsense 26.7: installazione, app, pausa, regole, traffico, linea, filtri DNS, siti visitati, blocco dei paesi, elenchi di indirizzi pericolosi, Suricata, plugin ntopng, CrowdSec, Fingerbank, DNS cifrato, linea telefonica dal FRITZ!Box, lettura da Omada, notifiche, Ettore, Tailscale, plugin VPN, trappola e scudo, controlli su VirusTotal, lista nera per Red Pill, collegamento con MISP, accessi a OPNsense, ascolto degli impostori, registro in Splunk con gli avvisi sul telefono, copia di sicurezza e collegamento con Claude. Provati per ora solo con sistemi simulati: impostori veri, risposte di Shodan e Pwned Passwords, verifica in due passaggi con un telefono vero, confronto degli indirizzi di MISP in Splunk, elenchi pronti, comandi di Omada, IP fissi, aggiornamento di OPNsense, ricerca sicura, accesso d'emergenza, linea fluida e lenta, orologio di casa, scansione della rete, elenchi con indirizzi e nelle regole, gruppi, modalità, quarantena, VPN per dispositivo, segnalazioni a VirusTotal, controllo dei dispositivi con Nuclei, indagini con Claude, Home Assistant e tunnel Cloudflare. Se qualcosa non va, apri una segnalazione.
 
 EzyOpn è un progetto indipendente, non affiliato a OPNsense o Deciso.
 
@@ -384,7 +402,8 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plu
 - **Dalla trappola:** un riassunto per visita, fatto solo di parole nostre, numeri e impronte. I testi degli attaccanti e le password provate non escono da EzyOpn.
 - **Lascia fuori:** i siti visitati e gli avvisi sui siti. Il testo di una modifica può però citare un sito che hai bloccato.
 - **Chi entra:** EzyOpn legge con un'utenza che vede solo il suo indice, tramite un piccolo agente con certificato e token propri. Splunk lo apri a `https://INDIRIZZO:8000`. Non aprirlo mai verso Internet.
-- **Claude:** se è collegato a EzyOpn, può cercare blocchi e allarmi, non le modifiche.
+- **MISP:** se lo [colleghi](#misp), un cruscotto e un avviso per gli indirizzi che segnala.
+- **Claude:** se è collegato a EzyOpn, può cercare blocchi e allarmi, non le modifiche. Può anche [parlare con Splunk](docs/splunk.it.md#parlarci-con-claude) direttamente, con il server MCP di Splunk e un'utenza che legge solo questi eventi, modifiche comprese.
 
 EzyOpn invia a un posto solo: VictoriaLogs, Splunk o un tuo SIEM. **Se hai già il registro con VictoriaLogs**, lo script copia i suoi eventi, fino al limite giornaliero della prova, e alla fine propone di eliminare il vecchio container. Per tornare indietro togli Splunk e installa `logs`: gli eventi raccolti in Splunk si perdono.
 
@@ -417,6 +436,20 @@ pct exec 105 -- /usr/local/sbin/ezyopn --enable-ha
 ```
 
 Stampa gli interruttori da copiare nella configurazione, uno per gruppo e modalità. Il suo token può solo mettere in pausa e cambiare modalità. Alexa li vede tramite Home Assistant.
+
+### MISP
+
+[MISP](https://www.misp-project.org/) raccoglie e confronta segnalazioni sugli attacchi. Se ne hai uno, EzyOpn scambia dati con lui nei due sensi:
+
+```bash
+pct exec 105 -- /usr/local/sbin/ezyopn --enable-misp
+```
+
+- **Verso MISP:** chi attacca la [trappola](#plugin-trappola) diventa un evento al giorno, con indirizzo, CVE provate e numero di password. Restano fuori chi bussa soltanto, gli scanner di ricerca e le tue esche, e nulla parla di casa tua. L'evento è visibile solo alla tua organizzazione.
+- **Da MISP:** se usi [Splunk](#plugin-registro-degli-eventi-in-splunk), ogni ora EzyOpn gli passa gli indirizzi segnalati da MISP. Un cruscotto mostra chi è già noto, e un avviso, all'inizio spento, ti dice se un dispositivo di casa ne cerca uno. Il confronto è su ciò che arriva nel registro, quindi le connessioni permesse contano solo se il firewall le registra.
+- **La chiave:** usa un'utenza dedicata, mai quella dell'amministratore. Il certificato si riconosce dall'impronta, che confermi durante la configurazione.
+
+Non ne hai uno? [misp-lxc](https://github.com/massan71/misp-lxc) crea un piccolo MISP in un container su Proxmox, con i feed pubblici più comuni già attivi.
 
 ### Claude
 
@@ -458,6 +491,10 @@ Dentro il container:
 | `ezyopn --enable-fingerbank` | Riconosce il tipo dei dispositivi |
 | `ezyopn --enable-ha` | Interruttori per Home Assistant |
 | `ezyopn --enable-mcp` | Collegamento con Claude |
+| `ezyopn --enable-misp` | Chi attacca a MISP, indirizzi segnalati a Splunk; `--disable-misp` lo toglie |
+| `ezyopn --enable-share` | Pubblica la lista nera della trappola; `--disable-share` la toglie |
+| `ezyopn --enable-phone` | Linea telefonica da un FRITZ!Box; `--disable-phone` la toglie |
+| `ezyopn --enable-omada` | Wi-Fi e switch Omada; `--disable-omada` li toglie |
 | `journalctl -u ezyopn -f` | Mostra i log |
 
 La configurazione è in `/etc/ezyopn/ezyopn.toml`, le chiavi in `/etc/ezyopn/secrets.env`.
@@ -489,7 +526,7 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plu
 - **Lo scudo:** parte spento. Se lo accendi, EzyOpn blocca da solo per tutta la casa, in entrata e in uscita, gli indirizzi di Internet che attaccano la trappola: agenti AI, chi prova falle o indovina password. Prima li lascia giocare, da 10 minuti a un'ora. I blocchi scadono dopo 1, 7 o 30 giorni e si tolgono con un tocco; chi bussa soltanto non viene toccato.
 - **Chi sono:** di ogni attaccante EzyOpn ricava il nome dall'indirizzo e dice se è confermato, cioè se riporta allo stesso indirizzo. Con VirusTotal collegato controlla se è già noto. Puoi accendere le segnalazioni, all'inizio spente: chi ha attaccato e non è riconosciuto da nessun motore riceve un voto, un commento e una nuova analisi, pubblici e a nome del tuo account. Esce solo l'indirizzo IP con giorno e tipo di attacco, al massimo 30 al giorno; chi studia Internet per ricerca non viene segnalato.
 - **Indirizzi noti:** gli elenchi di MISP (CC0), scaricati una volta alla settimana e consultati in casa, riconoscono i servizi usati da tutti, le uscite condivise e chi studia Internet. Lo Scudo non blocca i servizi; nessuno dei tre finisce nella lista nera o su VirusTotal; se blocchi a mano un servizio, EzyOpn ti avvisa prima.
-- **MISP:** facoltativo. Con `ezyopn --enable-misp` chi attacca la trappola diventa un evento al giorno nel tuo [MISP](https://www.misp-project.org/): indirizzo, CVE provate, numero di password. Restano fuori chi bussa soltanto, gli scanner di ricerca e le tue esche, e nulla parla di casa tua. L'evento è visibile solo alla tua organizzazione. Se usi Splunk, ogni ora EzyOpn gli passa anche gli indirizzi segnalati da MISP: un cruscotto mostra chi è già noto, e un avviso ti dice se un dispositivo di casa ne cerca uno. Il confronto è su ciò che arriva nel registro, quindi le connessioni permesse contano solo se il firewall le registra. Usa la chiave di un'utenza dedicata, mai quella dell'amministratore. Per avere un piccolo MISP su Proxmox: [misp-lxc](https://github.com/massan71/misp-lxc).
+- **MISP:** facoltativo. Chi attacca la trappola diventa [un evento al giorno](#misp).
 - **La lista nera:** facoltativa. Con `ezyopn --enable-share` gli indirizzi che hanno attaccato la trappola finiscono, una volta al giorno, in un tuo archivio pubblico su GitHub, da cui [Red Pill](https://github.com/massan71/breach-monitor) ricava una fonte e una lista pronta per i firewall. Escono solo indirizzo, giorno e tipo di attacco; chi ha solo bussato non c'è, e ogni voce scade dopo 30 giorni. La chiave deve valere solo per quell'archivio.
 - **Le esche in casa:** file con password finte da lasciare nelle cartelle di casa. Le credenziali aprono solo la trappola, quindi chi le usa ha letto quel file: un malware, un intruso o un curioso. EzyOpn crea il file, dove metterlo lo decidi tu.
 - **Le esche nella trappola:** un archivio Git che non si clona e si può solo ricostruire pezzo per pezzo, con una password rimasta nella cronologia; una copia del database e un archivio zip, ognuno con una password sua; un campo nascosto da decodificare; un percorso in quattro tappe, da un avviso di sicurezza a un'API privata, dove la chiave va composta leggendo com'è fatta. Un programma comune le ignora o le scarica e basta; chi ragiona le usa, e l'app dice quale esca è stata letta e dopo quanto. Contengono solo testi e non eseguono niente sul computer del visitatore. Le idee vengono da [ArtexPot](https://github.com/NebuSec/ArtexPot), che le usa per contrattaccare; il suo codice qui non c'è.

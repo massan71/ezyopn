@@ -6,7 +6,7 @@
 
 English · [Italiano](README.it.md)
 
-A simple app to see and govern your network with [OPNsense](https://opnsense.org), from your phone or computer. In English, with Italian as an option.
+A simple app to see, govern and defend your network with [OPNsense](https://opnsense.org), from your phone or computer. In English, with Italian as an option.
 
 <p align="center"><img src="docs/computer.png" width="680" alt="EzyOpn on a computer, with the vertical menu on the left"></p>
 
@@ -26,6 +26,11 @@ A simple app to see and govern your network with [OPNsense](https://opnsense.org
 <td align="center" valign="top"><img src="docs/traffico.png" width="220" alt="Traffic of the last 24 hours per device"><br><b>Traffic</b></td>
 <td align="center" valign="top"><img src="docs/filtri.png" width="220" alt="Filter switches by category"><br><b>Filters</b></td>
 </tr>
+<tr>
+<td align="center" valign="top"><img src="docs/trappola.png" width="220" alt="The trap, with the visitors of the last seven days"><br><b>Trap</b></td>
+<td align="center" valign="top"><img src="docs/accessi.png" width="220" alt="Who logged in to OPNsense and what was changed by hand"><br><b>Access to OPNsense</b></td>
+<td align="center" valign="top"><img src="docs/sicurezza.png" width="220" alt="Security checks, with what to fix first"><br><b>Checks</b></td>
+</tr>
 </table>
 
 <sub>Screens with made-up data.</sub>
@@ -41,13 +46,11 @@ A simple app to see and govern your network with [OPNsense](https://opnsense.org
 - **ntopng signals:** with the optional plugin, alerts you about known malware, data hidden in DNS, sites with random names, and suggests blocking the site or address. Uncertain signals, which in a home are almost always false alarms, stay in the history and alert you only if the device also gave a serious one.
 - **Alarms:** new devices, a camera sending far more than usual, places never seen, unusual times, contacts at regular intervals, connections open for hours, external DNS, open ports, data limit, outages ([screen](docs/allarmi.png)).
 - **Internet line:** latency, losses, history of outages and speed test ([screen](docs/linea.png)).
-- **Trap, optional:** a fake Windows Server with IIS, an MCP server and an AI model, closed in a container that cannot open connections. It exposes who is snooping at home and, if you open it to the Internet, who attacks from outside. It recognises AI agents by how they behave and by the public signatures of [ThreatDefence](https://github.com/ThreatDefence/agentic-attack-detections), updated every day.
 - **Live map:** the world with open connections in blue and stopped ones in orange, as they happen. Tap a country to see who is talking to it. Addresses are located at home, with the [free list](https://github.com/sapics/ip-location-db) of countries downloaded whole the first time you open it.
 - **Where the traffic goes:** the destinations of each device, with port and amount, or only the outgoing ones.
 - **Untouchable and Bittorrent OK:** two switches per device. The first prevents stopping it by mistake, the second removes the false alarms of those who use BitTorrent.
 - **Omada Wi-Fi and switches:** where each device is, with what signal, and an alert if an access point or a switch is unreachable.
 - **Phone:** if you have a FRITZ!Box, it says whether each number works and alerts you when it drops and when it comes back.
-- **Security:** ports open from the Internet, exposed devices, OPNsense updates ([screen](docs/sicurezza.png)).
 
 **Govern**
 
@@ -57,11 +60,28 @@ A simple app to see and govern your network with [OPNsense](https://opnsense.org
 - **Quarantine:** newcomers stay isolated until you accept them.
 - **Filters:** ads, dangerous sites, social media, games, video, adult, betting. For the whole home or per group.
 - **Countries:** blocks the whole home's connections to the countries you choose, with excluded devices, a two-minute trial and charts per country.
-- **Protection:** blocks known dangerous addresses, alerts you if a device scans and reads Suricata's alerts on malware and known flaws.
 - **Rules:** a guided procedure in five steps. Every rule starts on trial and turns itself off unless you confirm it. EzyOpn points out useless or conflicting ones.
 - **Getting in from outside with Tailscale:** turn it on, connect the account and choose the networks from the app, without opening ports. It uses OPNsense's `os-tailscale` plugin ([screen](docs/vpn.png)).
 - **OPNsense console:** an SSH terminal in the app, optional and only from the home network.
 - **Going out through a VPN:** with the optional plugin you choose provider, country and devices, or the whole home, without leaving the app. If the VPN goes down, nobody goes out over the normal line. Otherwise you use a VPN already set up in OPNsense.
+
+**Defend**
+
+- **Protection:** blocks known dangerous addresses, with the lists of [Red Pill](https://github.com/massan71/breach-monitor) and others and with CrowdSec. It alerts you if a device scans, and reads Suricata's alerts on malware and known flaws.
+- **Checks:** ports open from the Internet, exposed devices, OPNsense updates, and what to fix first.
+- **[Trap](#plugin-trap), optional:** a fake Windows Server with IIS, an MCP server and an AI model, closed in a container that cannot open connections. It exposes who is snooping at home and, if you open it to the Internet, who attacks from outside. It recognises AI agents by how they behave and by the public signatures of [ThreatDefence](https://github.com/ThreatDefence/agentic-attack-detections), updated every day.
+- **Shield:** blocks by itself, for a limited time, whoever attacks the trap. Off until you turn it on.
+- **Who they are:** the name behind each attacker's address, whether VirusTotal already knows it, and whether the same tool came from other addresses.
+- **[MISP](#misp), optional:** whoever attacks the trap becomes an event in your MISP, and the addresses it reports are compared with the log in Splunk.
+- **Blocklist, optional:** the attackers' addresses, published for Red Pill and for anyone's firewall.
+- **[Impostors](#impostors):** an alert if someone inside the home pretends to be the router, a DHCP server or another device.
+- **[Access to OPNsense](#access-to-opnsense):** who gets into the firewall and what is changed without EzyOpn, with an alert for logins from a new device or from the Internet.
+- **[Seen from the Internet](#seen-from-the-internet-stolen-passwords-devices-without-updates):** the ports Shodan knows on your address, and those you did not open.
+- **Devices without updates:** which ones no longer get security fixes, and which models have flaws already used in attacks.
+- **Confirmed attack:** an alert if a device at home looks up an address used to check that an attack worked.
+- **Network scan:** open ports and services of all devices, with an alert when a new one appears.
+- **Security check** of a device with Nuclei: known flaws and factory passwords, optional.
+- **[Two-step verification](#two-step-verification)** for the app and the OPNsense console, and a check that your password is not among the stolen ones.
 
 **Connect**
 
@@ -70,15 +90,13 @@ A simple app to see and govern your network with [OPNsense](https://opnsense.org
 - **Encrypted DNS** with the provider you choose, even for devices set to another DNS.
 - **Fixed IP** for devices and **OPNsense update** with a restore point.
 - **Smooth line** even during downloads, **slow line** instead of the pause, **emergency access** and **safe search**.
-- **Network scan:** open ports and services of all devices, with an alert when a new one appears.
-- **Security check** of a device with Nuclei: known flaws and factory passwords, optional.
-- **Optional plugin: event log**, light with VictoriaLogs or full with Splunk, with search: blocks, alarms and changes of the last few months.
+- **Optional plugin: event log**, with search by word, name, address and period: blocks, alarms and changes of the last few months. Light with VictoriaLogs, or full with [Splunk](#plugin-event-log-in-splunk): attack map, cards of attackers and devices, ready alerts that reach your phone, a guide with ten exercises.
 - **Optional plugin: apps used** by each device and person ([screen](docs/app.png)).
 - **Notifications** on your phone with ntfy, **Home Assistant and Alexa**, **Claude** through MCP, **SIEM** in ECS, CEF or syslog.
 
 Freshly installed, it only reads. Everything that changes the network is enabled separately. It uses the official API and Python's standard library, with no other dependencies.
 
-> In use on a real system with OPNsense 26.7: installation, app, pause, rules, traffic, line, DNS filters, visited sites, country block, lists of dangerous addresses, Suricata, ntopng plugin, Fingerbank, encrypted DNS, FRITZ!Box phone line, reading from Omada, notifications, Ettore, Tailscale, trap and the connection with Claude. Tested so far only with a simulated OPNsense: timed ports, log destination, ready-made lists, Omada commands, fixed IPs, OPNsense update, safe search, emergency access, smooth and slow line, home clock, network scan, lists with addresses and in rules, groups, modes, quarantine, per-device VPN, VirusTotal reports, VPN plugin (the tunnel is tested with real gluetun, the rules only simulated), CrowdSec, device checks with Nuclei, investigations with Claude, backup, Home Assistant and Cloudflare tunnel. If something is wrong, open an issue.
+> In use on a real system with OPNsense 26.7: installation, app, pause, rules, traffic, line, DNS filters, visited sites, country block, lists of dangerous addresses, CrowdSec, Suricata, ntopng plugin, Fingerbank, encrypted DNS, FRITZ!Box phone line, reading from Omada, notifications, Ettore, Tailscale, VPN plugin, trap and shield, VirusTotal checks, blocklist for Red Pill, MISP connection, access to OPNsense, watch on impostors, event log in Splunk with alerts on the phone, backup, and the connection with Claude. Tested so far only with simulated systems: real impostors, answers from Shodan and Pwned Passwords, two-step verification with a real phone, comparison of MISP's addresses in Splunk, ready-made lists, Omada commands, fixed IPs, OPNsense update, safe search, emergency access, smooth and slow line, home clock, network scan, lists with addresses and in rules, groups, modes, quarantine, per-device VPN, VirusTotal reports, device checks with Nuclei, investigations with Claude, Home Assistant and Cloudflare tunnel. If something is wrong, open an issue.
 
 EzyOpn is an independent project, not affiliated with OPNsense or Deciso.
 
@@ -380,7 +398,8 @@ It keeps firewall blocks, alarms and changes for months in [Splunk Enterprise](h
 - **From the trap:** one summary per visit, with our words, numbers and fingerprints only. What the attackers wrote and the passwords they tried do not leave EzyOpn.
 - **Leaves out:** visited sites and site alerts. The text of a change may however mention a site you blocked.
 - **Who gets in:** EzyOpn reads with a user that sees only its own index, through a small agent with its own certificate and token. You open Splunk at `https://ADDRESS:8000`. Never open it to the Internet.
-- **Claude:** if connected to EzyOpn, it can search blocks and alarms, not changes.
+- **MISP:** if you [connect it](#misp), a dashboard and an alert for the addresses it reports.
+- **Claude:** if connected to EzyOpn, it can search blocks and alarms, not changes. It can also [talk to Splunk](docs/splunk.md#talk-to-it-with-claude) directly, through Splunk's own MCP server and with a user that reads only these events, changes included.
 
 EzyOpn sends to one place only: VictoriaLogs, Splunk or a SIEM of yours. **If you already have the log with VictoriaLogs**, the script copies its events, up to the daily limit of the trial, and offers to delete the old container at the end. To go back, remove Splunk and install `logs`: the events collected in Splunk are lost.
 
@@ -408,7 +427,7 @@ A fake server «SRV-WEB01» in a separate container.
 - **The shield:** it starts off. If you turn it on, EzyOpn blocks by itself for the whole home, incoming and outgoing, the Internet addresses that attack the trap: AI agents, those who try flaws or guess passwords. First it lets them play, from 10 minutes to an hour. Blocks expire after 1, 7 or 30 days and are removed with one tap; whoever only knocks is left alone.
 - **Who they are:** for each attacker EzyOpn derives the name from the address and says whether it is confirmed, that is, whether it leads back to the same address. With VirusTotal connected it checks whether it is already known. You can turn on reports, off at first: whoever attacked and is not recognised by any engine gets a vote, a comment and a new analysis, public and under your account's name. Only the IP address goes out, with the day and kind of attack, 30 a day at most; those who study the Internet for research are not reported.
 - **Known addresses:** MISP's warning lists (CC0), downloaded once a week and consulted at home, recognise services used by everyone, shared exits and those who study the Internet. The Shield does not block the services; none of the three ends up in the blocklist or on VirusTotal; if you block a service by hand, EzyOpn warns you first.
-- **MISP:** optional. With `ezyopn --enable-misp` whoever attacks the trap becomes one event a day in your [MISP](https://www.misp-project.org/): address, CVE tried, number of passwords. Whoever only knocked, research scanners and your baits stay out, and nothing says anything about your home. The event is visible only to your organisation. If you use Splunk, every hour EzyOpn also passes it the addresses reported by MISP: a dashboard shows who already is known, and an alert tells you if a device at home looks for one of them. It compares what reaches the log, so allowed connections count only if the firewall logs them. Use the key of a dedicated user, never the administrator's. To have a small MISP on Proxmox: [misp-lxc](https://github.com/massan71/misp-lxc).
+- **MISP:** optional. Whoever attacks the trap becomes [one event a day](#misp).
 - **The blocklist:** optional. With `ezyopn --enable-share` the addresses that attacked the trap go, once a day, into a public GitHub repository of yours, from which [Red Pill](https://github.com/massan71/breach-monitor) makes a source and a list ready for firewalls. Only address, day and kind of attack go out; whoever only knocked is not there, and each entry expires after 30 days. The key must be valid only for that repository.
 - **The baits at home:** files with fake passwords to leave in the home's folders. The credentials only open the trap, so whoever uses them has read that file: malware, an intruder or a curious person. EzyOpn creates the file, you decide where to put it.
 - **The baits in the trap:** a Git repository that cannot be cloned, only rebuilt piece by piece, with a password left in its history; a database copy and a zip archive, each with a password of its own; a hidden field to decode; a path in four stages, from a security notice to a private API, where the key must be composed by reading how it is made. A common program ignores them or just downloads them; whoever reasons uses them, and the app tells which bait was read and how long it took. They contain only text and run nothing on the visitor's computer. The ideas come from [ArtexPot](https://github.com/NebuSec/ArtexPot), which uses them to strike back; its code is not used here.
@@ -436,6 +455,20 @@ pct exec 105 -- /usr/local/sbin/ezyopn --enable-ha
 ```
 
 It prints the switches to copy into the configuration, one per group and mode. Its token can only pause and change mode. Alexa sees them through Home Assistant.
+
+### MISP
+
+[MISP](https://www.misp-project.org/) collects and compares reports on attacks. If you have one, EzyOpn exchanges data with it in both directions:
+
+```bash
+pct exec 105 -- /usr/local/sbin/ezyopn --enable-misp
+```
+
+- **To MISP:** whoever attacks the [trap](#plugin-trap) becomes one event a day, with address, CVE tried and number of passwords. Whoever only knocked, research scanners and your baits stay out, and nothing says anything about your home. The event is visible only to your organisation.
+- **From MISP:** if you use [Splunk](#plugin-event-log-in-splunk), every hour EzyOpn passes it the addresses MISP reports. A dashboard shows who is already known, and an alert, off at first, tells you if a device at home looks for one of them. It compares what reaches the log, so allowed connections count only if the firewall logs them.
+- **The key:** use a dedicated user, never the administrator's. The certificate is recognised by its fingerprint, which you confirm during the setup.
+
+Do not have one? [misp-lxc](https://github.com/massan71/misp-lxc) creates a small MISP in a container on Proxmox, with the most common public feeds already on.
 
 ### Claude
 
@@ -478,6 +511,10 @@ Inside the container:
 | `ezyopn --enable-fingerbank` | Recognises device types |
 | `ezyopn --enable-ha` | Switches for Home Assistant |
 | `ezyopn --enable-mcp` | Connection with Claude |
+| `ezyopn --enable-misp` | Attackers to MISP, reported addresses to Splunk; `--disable-misp` removes it |
+| `ezyopn --enable-share` | Publishes the trap's blocklist; `--disable-share` removes it |
+| `ezyopn --enable-phone` | Phone line from a FRITZ!Box; `--disable-phone` removes it |
+| `ezyopn --enable-omada` | Omada Wi-Fi and switches; `--disable-omada` removes them |
 | `journalctl -u ezyopn -f` | Shows the logs |
 
 The configuration is in `/etc/ezyopn/ezyopn.toml`, the keys in `/etc/ezyopn/secrets.env`.
