@@ -271,8 +271,22 @@ class Service:
         now, w = time.time(), self.world()
         names = {d["mac"]: d["name"] for d in self.omada.devices if not omada.MAC.fullmatch(d["name"])} | {m: w.name(m) for m, d in w.devices.items() if d.get("custom_name")}
         try: rows, full, partial = self.omada.box.diary(now - hours * 3600, now)
-        except omada.OmadaError as e: return {"error": "Al client di Omada manca il permesso di leggere i log" if e.code in omada.VIEWER else "Questa versione di Omada non dà gli eventi alle altre app" if e.code == 404 else str(e), "rows": [], "hours": hours}
+        except omada.OmadaError as e: return {"error": self._omada_logs(e), "rows": [], "hours": hours}
         return {"error": None, "hours": hours, "full": full, "partial": partial, "rows": [{**r, "text": omada.tell(r["text"], names.get)} for r in rows]}
+
+    def _omada_logs(self, e): return "Al client di Omada manca il permesso di leggere i log" if e.code in omada.VIEWER else "Questa versione di Omada non dà gli eventi alle altre app" if e.code == 404 else str(e)
+
+    def omada_client(self, m, hours):
+        """Il collegamento di un dispositivo visto da Omada: adesso, i collegamenti finiti e gli eventi. Letto al momento, non si conserva. Una parte che manca non nasconde le altre."""
+        o, w, now, wrong = self.omada, self.world(), time.time(), []
+        say = lambda t: omada.tell(t, lambda x: w.name(x) if x in w.devices else None)
+        def part(what, fn, *a):
+            try: return fn(*a)
+            except omada.OmadaError as e: wrong.append((what, self._omada_logs(e) if what == "Eventi" else str(e)))
+        link = part("Collegamento", o.box.link, m)
+        past = part("Collegamenti finiti", o.box.past, m, now - hours * 3600)
+        rows, full, partial = part("Eventi", o.box.diary, now - hours * 3600, now, m) or (None, False, False)
+        return {"link": link, "known": "Collegamento" not in dict(wrong), "past": past and [{**x, "why": say(x["why"])} for x in past], "rows": rows and [{**r, "text": say(r["text"])} for r in rows], "full": full, "partial": partial, "wrong": wrong, "now": now}
 
     def phone_page(self, q):
         if not self.phone: return {"none": True}

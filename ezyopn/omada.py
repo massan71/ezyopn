@@ -7,10 +7,11 @@ from .rules import RuleError
 from .wifi import BUSY, VIEWER, WEAK, Wifi
 
 log = logging.getLogger("omada")
-PORT, EVERY, REFUSED, BADLY, LIMIT, PAGES, DIARY = 8043, 60, 900, 3, 8_000_000, 20, 3
+PORT, EVERY, REFUSED, BADLY, LIMIT, PAGES, DIARY, TALE, PAST = 8043, 60, 900, 3, 8_000_000, 20, 3, 10, 100
 STALE = (-44112, -44113)  # chiave temporanea scaduta o non valida
 BANDS = {0: "2,4 GHz", 1: "5 GHz", 2: "5 GHz", 3: "6 GHz"}
 RADIOS = {"wp2g": "2,4 GHz", "wp5g": "5 GHz", "wp5g2": "5 GHz (2)", "wp6g": "6 GHz"}
+MODES = {0: "802.11a", 1: "802.11b", 2: "802.11g", 3: "Wi-Fi 4", 4: "Wi-Fi 4", 5: "Wi-Fi 5", 6: "Wi-Fi 6", 7: "Wi-Fi 6", 8: "Wi-Fi 7", 9: "Wi-Fi 7"}
 TYPES = {"ap": "ap", "switch": "switch", "gateway": "gateway"}
 
 
@@ -113,18 +114,18 @@ class Controller:
             if len(got) < 200 or len(out) >= (r.get("totalRows") or 0): break
         return out
 
-    def diary(self, start, end):
-        """Gli eventi degli apparecchi scritti dal controller, dal piu' recente: [{ts, text, alert}]. Solo lettura, niente eventi dei dispositivi collegati."""
+    def diary(self, start, end, of=None):
+        """Gli eventi scritti dal controller, dal piu' recente: [{ts, text, alert}]. Quelli di access point e switch, oppure quelli del dispositivo collegato of. Solo lettura."""
         seen, full, wrong = {}, False, None
         for what in ("alerts", "events"):
             try:
-                for page in range(1, DIARY + 1):
-                    q = {"page": page, "pageSize": 100, "filters.timeStart": int(start * 1000), "filters.timeEnd": int(end * 1000), "filters.module": "Device"}
+                for page in range(1, (TALE if of else DIARY) + 1):
+                    q = {"page": page, "pageSize": 100, "filters.timeStart": int(start * 1000), "filters.timeEnd": int(end * 1000), "filters.module": "Client" if of else "Device"}
                     r = self.call("GET", f"{self.base()}/logs/{what}?" + urlencode(q), more={"api-version": "v2"} if what == "events" else None)
                     got = r.get("data") if isinstance(r, dict) else None
                     if not isinstance(got, list): raise OmadaError("risposta non valida")
                     for x in got:
-                        if isinstance(x, dict) and (t := number(x.get("time"), 1, 10**14)) and (said := clean(str(x.get("content") or ""), 400)): seen.setdefault((t // 1000, said), {"ts": t // 1000, "text": said, "alert": what == "alerts"})  # un avviso sta in tutti e due gli elenchi
+                        if isinstance(x, dict) and (t := number(x.get("time"), 1, 10**14)) and (said := clean(str(x.get("content") or ""), 400)) and (not of or of in map(mac, MAC.findall(said))): seen.setdefault((t // 1000, said), {"ts": t // 1000, "text": said, "alert": what == "alerts"})  # un avviso sta in tutti e due gli elenchi
                     if len(got) < 100: break
                 else: full = True
             except Refused: raise
@@ -158,6 +159,34 @@ class Controller:
             if c.get("wireless"): out[m] = {"wifi": True, "ssid": clean(str(c.get("ssid") or ""), 40), "at": clean(str(c.get("apName") or ""), 60), "node": mac(c.get("apMac")), "rssi": number(c.get("rssi"), -120, -1), "band": BANDS.get(c.get("radioId"), "") if isinstance(c.get("radioId"), int) else "", "channel": number(c.get("channel"), 1, 300)}
             else: out[m] = {"wifi": False, "at": clean(str(c.get("switchName") or c.get("gatewayName") or ""), 60), "node": mac(c.get("switchMac") or c.get("gatewayMac")), "port": number(c.get("port"), 1, 1000)}
         return out
+
+    def link(self, m):
+        """Tutto quello che il controller sa adesso del collegamento di un dispositivo, oppure None se non e' collegato."""
+        c = self.call("GET", self._at("clients", m))
+        if not isinstance(c, dict): raise OmadaError("risposta non valida")
+        if c.get("active") is not True: return None
+        mbps = lambda k: round(c[k] / 1000, 1) if number(c.get(k), 1, 10**9) else None
+        out = {"wifi": bool(c.get("wireless")), "up": number(c.get("uptime"), 0, 10**9), "down": number(c.get("trafficDown"), 0, 10**16), "sent": number(c.get("trafficUp"), 0, 10**16)}
+        if not out["wifi"]: return {**out, "at": clean(str(c.get("switchName") or c.get("gatewayName") or ""), 60), "port": number(c.get("port"), 1, 1000)}
+        return {**out, "ssid": clean(str(c.get("ssid") or ""), 40), "at": clean(str(c.get("apName") or ""), 60), "node": mac(c.get("apMac")), "band": BANDS.get(number(c.get("radioId"), 0, 3), ""), "channel": number(c.get("channel"), 1, 300), "mode": MODES.get(number(c.get("wifiMode"), 0, 9), ""),
+                "rssi": number(c.get("rssi"), -120, -1), "snr": number(c.get("snr"), 0, 120), "rx": mbps("rxRate"), "tx": mbps("txRate"), "saving": c["powerSave"] if isinstance(c.get("powerSave"), bool) else None}
+
+    def past(self, m, since):
+        """I collegamenti finiti di un dispositivo, dal piu' recente: [{start, end, ssid, at, why}]. Il motivo lo danno solo le versioni nuove."""
+        q = {"page": 1, "pageSize": PAST}
+        try: r = self.call("GET", self._at("clients", m) + "/client-history?" + urlencode({**q, "sorts.end": "desc"}))
+        except Refused: raise
+        except OmadaError as e:
+            if e.code is None: raise
+            r = self.call("GET", self.base() + "/insight/past-connection?" + urlencode({**q, "sorts.lastSeen": "desc", "searchKey": m.upper().replace(":", "-")}))
+        got = r.get("data") if isinstance(r, dict) else None
+        if not isinstance(got, list): raise OmadaError("risposta non valida")
+        out = []
+        for x in got:
+            if not isinstance(x, dict) or mac(x.get("mac")) != m or not (end := number(x.get("lastSeen"), 1, 10**14)) or end / 1000 < since: continue
+            long = number(x.get("duration"), 0, 10**9)
+            out.append({"start": end // 1000 - long if long is not None else None, "end": end // 1000, "ssid": clean(str(x.get("ssid") or ""), 40), "at": clean(str(x.get("deviceName") or ""), 60), "why": clean(str(x.get("reason") or ""), 300)})
+        return sorted(out, key=lambda x: -x["end"])
 
     def block(self, m, on):
         self.call("POST", f"{self.base()}/clients/{m.upper().replace(':', '-')}/{'block' if on else 'unblock'}")
