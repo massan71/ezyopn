@@ -1481,6 +1481,34 @@ class EndToEnd(unittest.TestCase):
             with unittest.mock.patch.object(B, "_touch", side_effect=KeyError): self.assertTrue(s.traffic.measure([st(port="99")]) is not None)
         finally: s.store.push, s.siem_on = push, on; s.logs = s.feed = None; s.stop.set(); th.join(20); srv.shutdown()
 
+    def test_advice(self):
+        from ezyopn import mcp
+        s, th = self.controlled(); A, t = s.advice, time.time(); D = 86400
+        try:
+            row = lambda ip, ago=3600, verdict="bot", **x: s.store.write("INSERT INTO trap VALUES(?,?,?,?,?,?,?,?,?,?,?)", (ip, t - ago, t - ago, ip, "", 0, "", verdict, 1, json.dumps(x), 0))
+            for i in (1, 2, 3, 4): row(f"45.66.77.{i}", logins=100)
+            row("45.66.77.5", verdict="touch")                                  # chi bussa soltanto non conta
+            for i in (1, 2): row(f"45.66.78.{i}", logins=9)                     # pochi
+            for i in (1, 2, 3): row(f"45.66.79.{i}", logins=9); row(f"45.66.80.{i}", ago=9 * D, logins=9); row(f"45.66.81.{i}", flaws=[{"name": "NemesIIS"}])
+            s.store.write("INSERT INTO usage VALUES(?,?,?,1,1)", (int(t // 3600), self.TV, "45.66.79.200"))  # usata in casa
+            s.store.write("INSERT INTO knocks VALUES(?,?,?,?)", (int(t // 3600), "45.66.77.9", 22, 4))
+            self.assertEqual(A.look(t), [("45.66.77.0/24", "In 7 giorni 4 indirizzi di questa rete hanno attaccato la trappola.\nPassword provate: 400.\nAltri indirizzi della rete fermati dal firewall: 1.\nNessun dispositivo di casa risulta averla usata."),
+                                         ("45.66.81.0/24", "In 7 giorni 3 indirizzi di questa rete hanno attaccato la trappola.\nFalle provate: 1.\nNessun dispositivo di casa risulta averla usata.")])
+            en = lang.tr(A.look(t)[0][1], "en"); self.assertEqual(en, "In 7 days 4 addresses of this network attacked the trap.\nPasswords tried: 400.\nOther addresses of the network stopped by the firewall: 1.\nNo device at home appears to have used it.")
+            A.tick(t); self.assertEqual(A.pending(), 0); A.after = 0; n = len(self.posts); A.tick(t); A.after = 0; A.tick(t); v = A.view(); self.assertEqual((len(v["open"]), s.caps(None)["review"], s.caps(None)["proposals"], len(self.posts)), (2, 2, 0, n))  # una volta sola, e nulla cambia in OPNsense
+            by = {p["sentence"]: p["id"] for p in v["open"]}; s.decide({"id": by["Blocca la rete 45.66.77.0/24"], "ok": True}); self.assertEqual(self.by_name("_bad_mine")["content"], "45.66.77.0/24"); s.decide({"id": by["Blocca la rete 45.66.81.0/24"], "ok": False}); self.assertEqual((A.look(t), A.pending()), ([], 0))
+            self.assertEqual([x[0] for x in A.look(t + 31 * D)], []); s.store.write("UPDATE trap SET last=?", (t + 31 * D,)); self.assertEqual([x[0] for x in A.look(t + 31 * D)][:1], ["45.66.79.0/24"]); self.assertIn("45.66.81.0/24", [x[0] for x in A.look(t + 31 * D)])
+            # da Claude: stessi controlli, e mai applicato da solo
+            m = mcp.Server(s); ask = lambda ip, why="tanti attacchi": m._run("proponi_blocco", {"indirizzo": ip, "motivo": why})
+            for bad in ("192.168.1.0/24", "8.8.8.8", "45.0.0.0/8", "x", "45.66.77.8", "45.66.77.0/25"): self.assertTrue(ask(bad)[1], bad)
+            s.known.build({"cloudflare": ["104.16.0.0/13"]}); self.assertIn("Cloudflare", ask("104.17.1.0/24")[0]); self.assertEqual(self.by_name("_bad_mine")["content"], "45.66.77.0/24")
+            text, bad = ask("45.66.79.0/24"); self.assertFalse(bad); self.assertIn("Non è ancora attiva", text); self.assertTrue(ask("45.66.79.0/24")[1]); p = A.view()["open"][0]; self.assertEqual(p["by"], "claude"); self.assertIn("un dispositivo di casa ha usato", p["reason"])
+            s.protect.block({"ip": "45.66.79.0/24", "on": True}); self.assertEqual((A.view()["open"], A.view()["done"][0]["state"]), ([], "approvata"))  # bloccata a mano nel frattempo
+            self.assertFalse(ask("45.66.90.1")[1]); s.store.write("UPDATE proposals SET ts=? WHERE state='in attesa'", (t - 8 * D,)); self.assertEqual(A.view()["done"][0]["state"], "scaduta")
+            # blocchi vecchi da confermare
+            x = s.protect.settings(); s.house.change(protect={**x, "blocked": [{**x["blocked"][0], "ts": t - 91 * D}, *x["blocked"][1:]]}); self.assertEqual([y["ip"] for y in A.view()["old"]], ["45.66.77.0/24"]); self.assertEqual(A.keep({"keep": "45.66.77.0/24"})["old"], []); self.assertRaises(KeyError, A.keep, {"keep": "1.2.3.4"})
+        finally: s.stop.set(); th.join(20)
+
     def test_knocks(self):
         from ezyopn import knocks
         E = lambda **k: {"src": "8.8.4.4", "dst": "93.184.216.34", "proto": "tcp", "sport": 50000, "dport": 22, **k}

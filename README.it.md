@@ -70,6 +70,7 @@ Un'app semplice per vedere, governare e difendere la tua rete con [OPNsense](htt
 - **Protezione:** blocca indirizzi pericolosi noti, con gli elenchi di [Red Pill](https://github.com/massan71/breach-monitor) e altri e con CrowdSec. Avvisa se un dispositivo fa scansioni, e legge gli avvisi di Suricata su malware e falle note. Puoi bloccare a mano un indirizzo o una rete intera.
 - **Controlli:** porte aperte da Internet, dispositivi esposti, aggiornamenti di OPNsense, e cosa sistemare prima.
 - **[Trappola](#plugin-trappola), facoltativa:** un finto Windows Server con IIS, un server MCP e un modello AI, chiusi in un container che non può aprire collegamenti. Scopre chi curiosa in casa e, se la apri verso Internet, chi attacca da fuori. Riconosce gli agenti AI da come si comportano e dalle firme pubbliche di [ThreatDefence](https://github.com/ThreatDefence/agentic-attack-detections), aggiornate ogni giorno.
+- **Difese da rivedere:** EzyOpn suggerisce di bloccare le reti da cui arrivano più attaccanti, spiega perché e aspetta la tua decisione. Anche Claude può proporre un blocco.
 - **Scudo:** blocca da solo, per un tempo limitato, chi attacca la trappola. Spento finché non lo accendi.
 - **Chi sono:** il nome dietro l'indirizzo di ogni attaccante, se VirusTotal lo conosce già, e se lo stesso programma è arrivato da altri indirizzi.
 - **[MISP](#misp), facoltativo:** chi attacca la trappola diventa un evento nel tuo MISP, e gli indirizzi che segnala si confrontano con il registro in Splunk.
@@ -458,7 +459,7 @@ Non ne hai uno? [misp-lxc](https://github.com/massan71/misp-lxc) crea un piccolo
 pct exec 105 -- /usr/local/sbin/ezyopn --enable-mcp
 ```
 
-Stampa i comandi per Claude Code e per l'app Claude sul computer, che si collegano dalla rete di casa con [un piccolo ponte](tools/ezyopn-mcp.py). Claude legge lo stato della rete e prepara proposte: le approvi o rifiuti nell'app, e scadono dopo 24 ore. Può anche dare i nomi ai dispositivi: come proposta, oppure subito se accendi «Può scrivere i nomi» nella pagina Claude. Pause, blocchi e regole passano sempre da te. Gli allarmi sui siti li legge solo se accendi «Può leggere gli allarmi sui siti», spento all'inizio: i nomi dei siti e dei dispositivi vanno allora ad Anthropic. Non riceve MAC, chiavi o password.
+Stampa i comandi per Claude Code e per l'app Claude sul computer, che si collegano dalla rete di casa con [un piccolo ponte](tools/ezyopn-mcp.py). Claude legge lo stato della rete e prepara proposte: le approvi o rifiuti nell'app, e scadono dopo 24 ore. Può anche dare i nomi ai dispositivi: come proposta, oppure subito se accendi «Può scrivere i nomi» nella pagina Claude. Pause, blocchi e regole passano sempre da te; i blocchi di indirizzi e reti aspettano 7 giorni in «Difese da rivedere». Gli allarmi sui siti li legge solo se accendi «Può leggere gli allarmi sui siti», spento all'inizio: i nomi dei siti e dei dispositivi vanno allora ad Anthropic. Non riceve MAC, chiavi o password.
 
 ## Comandi
 

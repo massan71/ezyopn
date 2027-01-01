@@ -96,7 +96,7 @@ class Shield(threading.Thread):
 
     def run(self):
         while not self.svc.stop.is_set():
-            try: self.tick(); self.error = None
+            try: self.tick(); self.svc.advice.tick(); self.error = None
             except Exception as e:
                 if str(e) != self.error: log.warning("%s", e)
                 self.error = str(e)[:200]

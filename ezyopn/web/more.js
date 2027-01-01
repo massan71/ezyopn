@@ -1036,6 +1036,23 @@ Object.assign(pages, {
       el("h2", {}, "Interruzioni"), p.outages.length ? el("div", { class: "card list" }, ...p.outages.map(o => info(when(o.start), o.number, o.stop ? mins(Math.max(1, Math.round((o.stop - o.start) / 60))) : "In corso"))) : el("div", { class: "card" }, "Nessuna da quando EzyOpn controlla il telefono."),
       el("div", { class: "mute" }, "«Operativo» vuol dire che il numero è registrato presso l'operatore. Non è la prova che ogni chiamata riesca.")];
   },
+  async review() {
+    await getCaps();
+    if (!caps.control) return [up(), el("h1", {}, "Difese da rivedere"), off("--enable-control")];
+    const d = await api("/api/review"), say = saying(), n = d.open.length + d.old.length + d.rules.length;
+    const go = (x, ok) => async () => { await api("/api/proposal", { id: x.id, ok }); await show(); };
+    return [up(), el("div", {}, el("h1", {}, "Difese da rivedere"), el("div", { class: "mute" }, n ? (n === 1 ? "Una cosa da decidere" : n + " cose da decidere") : "Niente da decidere")), say,
+      el("h2", {}, "Blocchi suggeriti"),
+      ...(d.open.length ? d.open.map(x => el("div", { class: "card" }, el("div", { class: "mute" }, (x.by === "claude" ? "Da Claude, " : "Da EzyOpn, ") + when(x.ts)), el("b", {}, x.sentence), x.reason ? el("ul", { class: "tight" }, ...x.reason.split("\n").map(r => el("li", {}, r))) : null, el("div", { class: "mute" }, "Vale per tutta la casa, in entrata e in uscita, finché non lo togli."),
+        el("div", { class: "two" }, act("Blocca", "main", go(x, true), say), act("Rifiuta", "", go(x, false), say))))
+        : [el("div", { class: "card" }, d.trap ? "Nessuno. EzyOpn propone una rete quando almeno tre suoi indirizzi attaccano la trappola in una settimana e nessuno in casa la usa." : "Nessuno. EzyOpn li ricava dalla trappola, che non è installata. Può proporne anche Claude.")]),
+      d.old.length ? el("h2", {}, "Blocchi da confermare") : null,
+      d.old.length ? el("div", { class: "card mute" }, "Li hai messi più di tre mesi fa. Gli indirizzi cambiano proprietario: conviene controllare se servono ancora.") : null,
+      ...d.old.map(x => el("div", { class: "card" }, el("b", {}, x.ip), el("div", { class: "mute" }, when(x.ts)), el("div", { class: "two" }, act("Tieni", "", async () => { await api("/api/review", { keep: x.ip }); await show(); }, say), act("Togli", "", async () => { await api("/api/protection/block", { ip: x.ip, on: false }); await show(); }, say)))),
+      d.rules.length ? el("h2", {}, "Regole da rivedere") : null,
+      d.rules.length ? el("div", { class: "card list" }, ...d.rules.map(x => el("a", { class: "row", href: "#rules" }, el("div", {}, el("b", {}, x.sentence), el("small", {}, x.why)), "›"))) : null,
+      d.done.length ? el("h2", {}, "Già decise") : null, d.done.length ? el("div", { class: "card list" }, ...d.done.map(x => info(x.sentence, when(x.ts), x.state))) : null];
+  },
   async security() {
     const [list] = await Promise.all([api("/api/security"), getCaps()]), bad = list.filter(x => x.level === "warn").length, tag = { warn: "Da vedere", info: "Consiglio", ok: "A posto" };
     return [up(), el("div", {}, el("h1", {}, "Controlli"), el("div", { class: "mute" }, bad ? (bad === 1 ? "Una cosa da vedere" : bad + " cose da vedere") : "Niente di urgente")),
@@ -1345,7 +1362,7 @@ Object.assign(pages, {
       el("div", { class: "mute" }, "Ogni avviso arriva al massimo una volta al giorno per dispositivo. Computer e telefoni cambiano di continuo: «Posto mai visto» li ignora.")];
   },
   async proposals() {
-    const [p] = await Promise.all([api("/api/proposals"), getCaps()]), open = p.filter(x => x.state === "in attesa"), old = p.filter(x => x.state !== "in attesa"), say = saying();
+    const [p] = await Promise.all([api("/api/proposals"), getCaps()]), open = p.filter(x => x.kind !== "ban" && x.state === "in attesa"), old = p.filter(x => x.kind !== "ban" && x.state !== "in attesa"), say = saying();
     const go = (x, ok) => async () => { const r = await api("/api/proposal", { id: x.id, ok }); if (ok && r.kind === "rule") location.hash = "rules"; else await show(); };
     return [up(), el("h1", {}, "Proposte"), say,
       ...(open.length ? open.map(x => el("div", { class: "card" }, el("div", {}, el("div", { class: "mute" }, "Da Claude, " + when(x.ts)), el("b", {}, x.sentence), x.reason ? el("div", { class: "mute" }, "Motivo indicato: " + x.reason) : null),
@@ -1435,7 +1452,7 @@ Object.assign(pages, {
     const [s] = await Promise.all([api("/api/settings"), getCaps()]), say = saying(), sw = swich, ntfy = s.sinks.ntfy, top = [back("Impostazioni", "#settings"), el("h1", {}, "Notifiche")];
     if (!caps.notify) return [...top, off("--enable-notify")];
     const save = async b => { try { await api("/api/settings", b); show(); } catch (x) { fail(x, say); } };
-    const kinds = { new_device: "Dispositivo nuovo", blocks: "Molti blocchi insoliti", upload: "Invio di dati insolito", line: "Interruzioni di Internet", firewall: "OPNsense non risponde", brief: "Riepilogo del mattino", proposal: "Proposte di Claude", threat: "Protezione: malware, attacchi, scansioni", strange: "Abitudini insolite", offline: "Dispositivi spariti o tornati", plan: "Limite dati del mese", port: "Nuove porte aperte", trap: "Qualcuno tocca la trappola", site: "Avvisi sui siti", vpn: "VPN Tailscale: nuovi dispositivi e scadenza", health: "Una funzione di EzyOpn si ferma", phone: "Linea telefonica non operativa", wifi: "Access point o switch non raggiungibile", splunk: "Avvisi di Splunk" };
+    const kinds = { new_device: "Dispositivo nuovo", blocks: "Molti blocchi insoliti", upload: "Invio di dati insolito", line: "Interruzioni di Internet", firewall: "OPNsense non risponde", brief: "Riepilogo del mattino", proposal: "Proposte e difese da rivedere", threat: "Protezione: malware, attacchi, scansioni", strange: "Abitudini insolite", offline: "Dispositivi spariti o tornati", plan: "Limite dati del mese", port: "Nuove porte aperte", trap: "Qualcuno tocca la trappola", site: "Avvisi sui siti", vpn: "VPN Tailscale: nuovi dispositivi e scadenza", health: "Una funzione di EzyOpn si ferma", phone: "Linea telefonica non operativa", wifi: "Access point o switch non raggiungibile", splunk: "Avvisi di Splunk" };
     const sets = [["Dispositivi", ["new_device", "offline", "strange", "upload"]], ["Sicurezza", ["threat", "trap", "port", "blocks", "site"]], ["Rete", ["line", "plan", "wifi", "phone", "vpn"]], ["Sistema", ["firewall", "health", "splunk", "proposal", "brief"]]], rest = s.kinds.filter(k => !sets.some(x => x[1].includes(k)));
     return [...top, say, el("div", { class: "mute" }, "Scegli cosa ti arriva sul telefono. Nell'app vedi comunque tutto."), el("div", { class: "card list" }, el("div", { class: "row" }, el("div", {}, el("b", {}, "Prova"), el("small", {}, ntfy?.error ? "Ultimo invio non riuscito: " + ntfy.error : "Manda un avviso adesso")), act("Invia", "", async () => { await api("/api/notify/test", { ok: true }); show(); }, say))),
       ...[...sets, ["Altro", rest]].flatMap(([t, keys]) => (keys = keys.filter(k => s.kinds.includes(k))).length ? [el("h2", {}, t), el("div", { class: "card list" }, ...keys.map(k => el("div", { class: "row" }, el("div", {}, el("b", {}, kinds[k] || k)), sw(s.notify.includes(k), kinds[k] || k, () => save({ notify: s.notify.includes(k) ? s.notify.filter(x => x !== k) : [...s.notify, k] })))))] : [])];

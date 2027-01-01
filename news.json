@@ -1,4 +1,16 @@
 {
+ "0.81": {
+  "en": [
+   "Security, «Defense items to review»: suggested blocks with the reason, and the older ones to confirm. Nothing is applied without you.",
+   "EzyOpn suggests blocking a network when at least three of its addresses attack the trap in a week and nobody at home uses it.",
+   "Claude can propose a block too, with the numbers behind it. To see the new tool, close and reopen Claude."
+  ],
+  "it": [
+   "Sicurezza, «Difese da rivedere»: i blocchi suggeriti con il motivo, e quelli vecchi da confermare. Niente si applica senza di te.",
+   "EzyOpn propone di bloccare una rete quando almeno tre suoi indirizzi attaccano la trappola in una settimana e nessuno in casa la usa.",
+   "Anche Claude può proporre un blocco, con i numeri che lo sostengono. Per vedere il nuovo strumento, chiudi e riapri Claude."
+  ]
+ },
  "0.80": {
   "en": [
    "Protection: you can block a whole Internet network by hand, such as 203.0.113.0/24, inbound and outbound. Useful when attacks keep coming from neighbouring addresses."

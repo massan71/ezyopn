@@ -70,6 +70,7 @@ A simple app to see, govern and defend your network with [OPNsense](https://opns
 - **Protection:** blocks known dangerous addresses, with the lists of [Red Pill](https://github.com/massan71/breach-monitor) and others and with CrowdSec. It alerts you if a device scans, and reads Suricata's alerts on malware and known flaws. You can block an address or a whole network by hand.
 - **Checks:** ports open from the Internet, exposed devices, OPNsense updates, and what to fix first.
 - **[Trap](#plugin-trap), optional:** a fake Windows Server with IIS, an MCP server and an AI model, closed in a container that cannot open connections. It exposes who is snooping at home and, if you open it to the Internet, who attacks from outside. It recognises AI agents by how they behave and by the public signatures of [ThreatDefence](https://github.com/ThreatDefence/agentic-attack-detections), updated every day.
+- **Defense items to review:** EzyOpn suggests blocking the networks most attackers come from, explains why and waits for your decision. Claude can propose a block too.
 - **Shield:** blocks by itself, for a limited time, whoever attacks the trap. Off until you turn it on.
 - **Who they are:** the name behind each attacker's address, whether VirusTotal already knows it, and whether the same tool came from other addresses.
 - **[MISP](#misp), optional:** whoever attacks the trap becomes an event in your MISP, and the addresses it reports are compared with the log in Splunk.
@@ -477,7 +478,7 @@ Do not have one? [misp-lxc](https://github.com/massan71/misp-lxc) creates a smal
 pct exec 105 -- /usr/local/sbin/ezyopn --enable-mcp
 ```
 
-It prints the commands for Claude Code and for the Claude app on your computer, which connect from the home network with [a small bridge](tools/ezyopn-mcp.py). Claude reads the state of the network and prepares proposals: you approve or reject them in the app, and they expire after 24 hours. It can also name devices: as a proposal, or at once if you turn on «Can write names» on the Claude page. Pauses, blocks and rules always go through you. It reads site alarms only if you turn on «Can read site alarms», off at first: the names of sites and devices then go to Anthropic. It does not receive MACs, keys or passwords. Tools and fields are in the app's language.
+It prints the commands for Claude Code and for the Claude app on your computer, which connect from the home network with [a small bridge](tools/ezyopn-mcp.py). Claude reads the state of the network and prepares proposals: you approve or reject them in the app, and they expire after 24 hours. It can also name devices: as a proposal, or at once if you turn on «Can write names» on the Claude page. Pauses, blocks and rules always go through you; blocks of addresses and networks wait 7 days in «Defense items to review». It reads site alarms only if you turn on «Can read site alarms», off at first: the names of sites and devices then go to Anthropic. It does not receive MACs, keys or passwords. Tools and fields are in the app's language.
 
 ## Commands
 

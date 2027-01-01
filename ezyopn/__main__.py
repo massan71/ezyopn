@@ -1,7 +1,7 @@
 import argparse, base64, getpass, hashlib, json, logging, os, queue, signal, socket, ssl, sys, threading, time, tomllib
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from . import address, api, apps, auth, backup, census, cipher, clock, console, control, detective, dns, doors, ettore, events, faces, feed, filterlog, fingerbank, fixed, globe, habits, health, household, impostor, inventory, knocks, known, lang, leaks, life, line, logs, lookout, mcp, mirror, misp, naming, notify, nuclei, omada, phone, protect, remote, reputation, rules, share, shaper, shield, sites, speed, stats, tail, traffic, trap, tunnel, update, upgrade, watch, signs
+from . import address, advice, api, apps, auth, backup, census, cipher, clock, console, control, detective, dns, doors, ettore, events, faces, feed, filterlog, fingerbank, fixed, globe, habits, health, household, impostor, inventory, knocks, known, lang, leaks, life, line, logs, lookout, mcp, mirror, misp, naming, notify, nuclei, omada, phone, protect, remote, reputation, rules, share, shaper, shield, sites, speed, stats, tail, traffic, trap, tunnel, update, upgrade, watch, signs
 from .guard import Guard
 from .opnsense import Opnsense, OpnError
 from .siem import Sender
@@ -73,7 +73,7 @@ class Service:
         self.census, self.cipher = census.Census(self), cipher.Cipher(self)
         self.doors, self.remote = doors.Doors(self), remote.Remote(self)
         self.feed = feed.Feed(self) if self.siem_on else None
-        self.shield, self.mirror = shield.Shield(self), mirror.Mirror(self)
+        self.shield, self.mirror, self.advice = shield.Shield(self), mirror.Mirror(self), advice.Advisor(self)
         self.life = life.Life(self, os.path.dirname(os.path.abspath(cfg.get("database", "/var/lib/ezyopn/ezyopn.db"))))
         self.faces = faces.Faces(self)
         x = cfg.get("share", {})
@@ -92,9 +92,9 @@ class Service:
                  "/api/device": self.device, "/api/alarms": self.alarms}
         writes = {"/api/alarm": self.handle_alarm, "/api/device": self.rename, "/api/omada/exclude": self.omada_exclude, **{f"/api/omada/{k}": (lambda b, k=k: self.omada_do(k, b)) for k in ("guest", "reconnect", "reboot", "firmware", "tune", "auto")}, "/api/rule/preview": self.preview, "/api/ask": self.ask}
         reads |= {"/api/caps": self.caps, "/api/twofa": lambda q: self.login.two.view(), "/api/phone": self.phone_page, "/api/omada": self.omada_page, "/api/rules": self.rules_page, "/api/people": self.people, "/api/settings": self.settings, "/api/filters": lambda q: self.filters.view() if self.filters else self.need(),
-                  "/api/traffic": lambda q: self.traffic.day(q.get("mac")) if self.traffic else None, "/api/logs": self.logs_view, "/api/world": self.globe.view, "/api/knocks": self.knocks.view, "/api/shield": lambda q: self.shield.view(), "/api/mirror": lambda q: self.mirror.view(), "/api/impostors": lambda q: self.impostors.view(), "/api/guard": lambda q: self.need() and self.guard.view(), "/api/share": lambda q: self.share.view() if self.share else {"linked": False}, "/api/misp": lambda q: self.misp.view() if self.misp else {"linked": False}, "/api/trap/bait": lambda q: self.trap.bait(q) if self.trap else None, "/api/trap": lambda q: self.trap.view(q) if self.trap else None, "/api/where": lambda q: self.traffic.where(str(q["mac"]), q.get("by")) if self.traffic else None, "/api/line": lambda q: {**(self.line.view() if self.line else {"off": True}), "test": self.speed.view(self.metered())},
+                  "/api/traffic": lambda q: self.traffic.day(q.get("mac")) if self.traffic else None, "/api/logs": self.logs_view, "/api/world": self.globe.view, "/api/knocks": self.knocks.view, "/api/shield": lambda q: self.shield.view(), "/api/review": lambda q: self.need() and self.advice.view(), "/api/mirror": lambda q: self.mirror.view(), "/api/impostors": lambda q: self.impostors.view(), "/api/guard": lambda q: self.need() and self.guard.view(), "/api/share": lambda q: self.share.view() if self.share else {"linked": False}, "/api/misp": lambda q: self.misp.view() if self.misp else {"linked": False}, "/api/trap/bait": lambda q: self.trap.bait(q) if self.trap else None, "/api/trap": lambda q: self.trap.view(q) if self.trap else None, "/api/where": lambda q: self.traffic.where(str(q["mac"]), q.get("by")) if self.traffic else None, "/api/line": lambda q: {**(self.line.view() if self.line else {"off": True}), "test": self.speed.view(self.metered())},
                   "/api/security": lambda q: self.watch.security(), "/api/vpn": self.vpn, "/api/vpn/providers": lambda q: self.module().providers(q), "/api/vpn/places": lambda q: self.module().places(q), "/api/health": lambda q: self.health.view(), "/api/address": lambda q: self.address.view(), "/api/census": lambda q: self.census.view(), "/api/cipher": lambda q: self.need() and self.cipher.view(), "/api/fluid": lambda q: self.need() and self.fluid.view(), "/api/clock": lambda q: self.clock.view(), "/api/ready": lambda q: self.need() and self.lookout.ready(), "/api/doors": lambda q: self.doors.view(), "/api/fixed": lambda q: self.need() and self.fixed.view(str(q["mac"])), "/api/opnsense": lambda q: self.need() and self.upgrade.view(), "/api/backup": lambda q: self.backup.view(), "/api/backup/file": self.backup.read, "/api/inquiry": lambda q: self.detective and self.detective.get(q), "/api/brain": lambda q: self.claude_ai.view() if self.claude_ai else {"off": True}, "/api/tailscale": lambda q: self.need() and self.tail.view(), "/api/countries": self.countries, "/api/habits": lambda q: self.habits.view(), "/api/sites": self.sites.view, "/api/watch": lambda q: self.need() and self.lookout.view(), "/api/scan": lambda q: self.scanner().view(q), "/api/apps": lambda q: self.ntopng().view(q), "/api/stats/dns": lambda q: self.stats.dns(), "/api/stats/blocks": self.stats.blocks, "/api/protection": lambda q: self.need() and self.protect.view(), "/api/update": lambda q: self.updates.view(q.get("now") == "1"), "/api/proposals": self.proposals}
-        guard = {"/api/logs": self.logs_save, "/api/shield": self.shield.save, "/api/mirror": self.mirror.save, "/api/impostors": self.impostors.save, "/api/guard": self.guard.save, "/api/faces": self.faces.save, "/api/share": lambda b: self.share.save(b) if self.share else None, "/api/trap": lambda b: self.trap.save(b) if self.trap else None, "/api/trait": self.trait, "/api/hold": lambda b: self.need().hold(str(b["mac"]), b["mode"], int(b["minutes"]) if b.get("minutes") else None),
+        guard = {"/api/logs": self.logs_save, "/api/shield": self.shield.save, "/api/review": self.advice.keep, "/api/mirror": self.mirror.save, "/api/impostors": self.impostors.save, "/api/guard": self.guard.save, "/api/faces": self.faces.save, "/api/share": lambda b: self.share.save(b) if self.share else None, "/api/trap": lambda b: self.trap.save(b) if self.trap else None, "/api/trait": self.trait, "/api/hold": lambda b: self.need().hold(str(b["mac"]), b["mode"], int(b["minutes"]) if b.get("minutes") else None),
                  "/api/rule/add": lambda b: self.need().add(b["spec"]), "/api/rule/confirm": lambda b: self.need().confirm(b["id"]),
                  "/api/rule/toggle": lambda b: self.need().toggle(b["id"], b["on"] is True), "/api/rule/delete": lambda b: self.need().delete(b["id"])}
         guard |= {"/api/group/save": self.group_save, "/api/group/delete": self.group_delete, "/api/group/pause": self.group_pause, "/api/group/extra": self.group_extra,
@@ -271,7 +271,7 @@ class Service:
         c = self.control
         return {"names": sorted(lang.keep), "control": bool(c), "twofa": self.login.two.on(), "control_error": c.error if c and not c.ready else None, "ai": self.ettore.model if self.ettore else None,
                 "ai_cloud": bool(self.ettore and self.ettore.cloud), "ai_auto": bool(self.ettore and self.ettore.auto), "detective": self.detective.view() if self.detective else None, "nets": c.nets() if c and c.ready else {},
-                "proposals": self.store.one("SELECT COUNT(*) n FROM proposals WHERE state='in attesa' AND ts>?", (time.time() - 86400,))["n"], "update": self.updates.available(), "traffic": bool(self.traffic), "line": bool(self.line), "phone": bool(self.phone), "omada": bool(self.omada), "logs": bool(self.logs), "trap": bool(self.trap),
+                "proposals": self.store.one("SELECT COUNT(*) n FROM proposals WHERE state='in attesa' AND kind<>'ban' AND ts>?", (time.time() - 86400,))["n"], "review": self.advice.count() if c else 0, "update": self.updates.available(), "traffic": bool(self.traffic), "line": bool(self.line), "phone": bool(self.phone), "omada": bool(self.omada), "logs": bool(self.logs), "trap": bool(self.trap),
                 "notify": bool(self.notify.sinks), "nuclei": bool(self.nuclei), "virustotal": bool(self.rep), "apps": bool(self.apps), "console": bool(self.console), "ha": bool(self.cfg.get("ha", {}).get("enabled")), "mcp": bool(self.cfg.get("mcp", {}).get("enabled"))}
 
     def investigate(self, b):
@@ -463,7 +463,8 @@ class Service:
                 "tools": [{"name": k, "about": v[1], "reads": k.startswith("leggi_")} for k, v in server.tools.items()]}
 
     def proposals(self, q):
-        self.store.write("UPDATE proposals SET state='scaduta' WHERE state='in attesa' AND ts<?", (time.time() - 86400,))
+        self.store.write("UPDATE proposals SET state='scaduta' WHERE kind<>'ban' AND state='in attesa' AND ts<?", (time.time() - 86400,))
+        self.advice.expire(time.time())
         self.store.write("DELETE FROM proposals WHERE ts<?", (time.time() - 30 * 86400,))
         return self.store.rows("SELECT id, ts, kind, sentence, reason, state FROM proposals ORDER BY state='in attesa' DESC, id DESC LIMIT 50")
 
@@ -483,7 +484,9 @@ class Service:
             if not p: raise rules.RuleError("Questa proposta non è più in attesa.")
             r, x = {"ok": True}, json.loads(p["body"])
             if b["ok"] is True:
-                r = self.name_all(x["names"], "Claude, approvato") or r if p["kind"] == "names" else self.control.hold(x["mac"], x["mode"], x["minutes"], "Claude, approvato") if p["kind"] == "hold" else self.control.add(x, "Claude, approvato") if p["kind"] == "rule" else self.control.delete(x["id"])
+                if p["kind"] == "ban":
+                    if (r := self.protect.block({"ip": x["ip"], "on": True})).get("ask"): raise rules.RuleError(f"Lì ci sono indirizzi di {r['ask']}, un servizio usato da moltissimi: se vuoi bloccarli, fallo a mano da Protezione.")
+                else: r = self.name_all(x["names"], "Claude, approvato") or r if p["kind"] == "names" else self.control.hold(x["mac"], x["mode"], x["minutes"], "Claude, approvato") if p["kind"] == "hold" else self.control.add(x, "Claude, approvato") if p["kind"] == "rule" else self.control.delete(x["id"])
             self.store.write("UPDATE proposals SET state=? WHERE id=?", ("approvata" if b["ok"] is True else "rifiutata", p["id"]))
         return {**r, "kind": p["kind"]}
 

@@ -50,6 +50,8 @@ class Server:
                                verso={"type": "string", "enum": ["internet", "rete", "indirizzi"]}, rete_destinazione=S("chiave della rete, se verso = rete"),
                                indirizzi={"type": "array", "items": {"type": "string"}, "description": "IP, reti o nomi di siti, se verso = indirizzi"}, porte=S("all, web, dns, un numero o un intervallo come 5000-5010"),
                                giorni={"type": "array", "items": {"type": "integer"}, "description": "0 lunedì … 6 domenica"}, dalle=S("HH:MM"), alle=S("HH:MM"), motivo=S("perché, in una frase per la persona"))),
+            "proponi_blocco": (self.ban, "Propone di bloccare per tutta la casa, in entrata e in uscita, un indirizzo di Internet o una rete intera. Va in «Difese da rivedere». Per fermare chi attacca da fuori usa questo, non proponi_regola", obj(["indirizzo", "motivo"],
+                               indirizzo=S("un IP, oppure una rete come 203.0.113.0/24"), motivo=S("perché, con i numeri che lo sostengono, in una o due frasi per la persona"))),
             "proponi_rimozione_regola": (self.drop, "Propone di eliminare una regola di EzyOpn", obj(["regola", "motivo"], regola=I("id da leggi_regole"), motivo=S("perché, in una frase per la persona"))),
         }
 
@@ -271,6 +273,11 @@ class Server:
         when = {"days": a.get("giorni") or list(range(7)), "from": a["dalle"], "to": a["alle"]} if a.get("dalle") and a.get("alle") else None
         spec = rules.check({"action": {"blocca": "block", "consenti": "pass"}[a["azione"]], "who": who, "what": what, "ports": a.get("porte") or "all", "when": when}, w)
         return self._propose("rule", spec, rules.sentence(spec, w), a["motivo"])
+
+    def ban(self, a):
+        self.svc.need()
+        said = self.svc.advice.propose(a["indirizzo"], "".join(c for c in str(a["motivo"]) if c.isprintable())[:300])
+        return f"Proposta in attesa: «{said}». Non è ancora attiva: la persona deve approvarla in EzyOpn, Sicurezza, Difese da rivedere. Scade tra 7 giorni."
 
     def drop(self, a):
         r = self.store.one("SELECT * FROM rules WHERE id=?", (int(a["regola"]),))
