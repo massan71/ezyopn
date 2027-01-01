@@ -154,6 +154,48 @@ def disable_share(config):
     print("Fatto. La chiave è stata tolta dal container. La lista già pubblicata resta su GitHub: cancella l'archivio se non la vuoi più.")
 
 
+def enable_misp(config):
+    from .misp import Misp, MispError
+    text, c = _load(config)
+    if not c.get("trap", {}).get("enabled"): raise SystemExit("Prima serve la trappola.")
+    print("""
+Collega il tuo MISP.
+A MISP vanno gli indirizzi di Internet che hanno attaccato la trappola, un evento al giorno, visibile solo alla tua organizzazione. Niente su casa tua.
+Da MISP a Splunk, se lo usi, vanno gli indirizzi segnalati: Splunk li confronta con il registro.
+
+Serve una chiave API di un'utenza dedicata, non quella dell'amministratore. Con massan71/misp-lxc, nella shell di Proxmox e con l'ID del container di MISP:
+   pct exec ID -- misp-extra user ezyopn
+""")
+    while True:
+        a = ask("Indirizzo di MISP", c.get("misp", {}).get("url") or "https://")
+        u = urlsplit(a if "://" in a else "https://" + a)
+        try: host, port = u.hostname, u.port or 443; fp = fingerprint(host, port)
+        except (OSError, ValueError, TypeError) as e:
+            print(f"Non riesco a collegarmi: {e}")
+            continue
+        print("\nImpronta SHA-256 del certificato di MISP:\n  " + ":".join(re.findall("..", fp.upper())))
+        print("Confrontala con quella che mostra il container di MISP:\n  pct exec ID -- openssl x509 -in /etc/ssl/certs/misp.crt -noout -fingerprint -sha256")
+        if yes("È la stessa?"): break
+    url = f"https://{host}" + (f":{port}" if port != 443 else "")
+    while True:
+        key = getpass.getpass("Chiave (non si vede mentre la incolli): ").strip()
+        try:
+            if not re.fullmatch(r"[A-Za-z0-9]{40}", key): raise MispError("la chiave di MISP ha 40 lettere e cifre")
+            print(f"Collegamento riuscito: MISP {Misp(url, key, fp).check()}.")
+            break
+        except MispError as e: print(f"Non funziona: {e}.")
+    _store(config, text, "misp", {"enabled": True, "url": url, "fingerprint": fp}, {"EZYOPN_MISP_KEY": key})
+    print("Fatto. Il primo evento parte entro un minuto: lo vedi nella pagina Trappola.")
+
+
+def disable_misp(config):
+    text, c = _load(config)
+    if not c.get("misp", {}).get("enabled"): return print("MISP non è collegato.")
+    _forget(config, "EZYOPN_MISP_KEY")
+    _store(config, text, "misp", {"enabled": False})
+    print("Fatto. La chiave è stata tolta dal container. Gli eventi già in MISP restano.")
+
+
 # --- attivazione delle funzioni facoltative
 
 EXTRA = {"control": '\n[control]\nenabled = false\nwan = "wan"\ntimezone = "Europe/Rome"\n',
@@ -162,6 +204,7 @@ EXTRA = {"control": '\n[control]\nenabled = false\nwan = "wan"\ntimezone = "Euro
          "ha": '\n[ha]\nenabled = false\n', "mcp": '\n[mcp]\nenabled = false\n', "fingerbank": '\n[fingerbank]\nenabled = false\n', "claude": '\n[claude]\nenabled = false\nmodel = ""\nlimit = 5\n', "virustotal": '\n[virustotal]\nenabled = false\n', "phone": '\n[phone]\nenabled = false\nhost = ""\nuser = ""\n', "omada": '\n[omada]\nenabled = false\nhost = ""\nport = 8043\nfingerprint = ""\ncontroller = ""\nclient = ""\nsite = ""\n', "nuclei": '\n[nuclei]\nenabled = false\n', "ntopng": '\n[ntopng]\nenabled = false\nurl = ""\nfingerprint = ""\nmac = ""\n',
          "trap": '\n[trap]\nenabled = false\nurl = ""\nfingerprint = ""\nmac = ""\n',
          "share": '\n[share]\nenabled = false\nrepo = ""\n',
+         "misp": '\n[misp]\nenabled = false\nurl = ""\nfingerprint = ""\n',
          "logs": '\n[logs]\nenabled = false\nurl = ""\nfingerprint = ""\nmac = ""\n',
          "gluetun": '\n[gluetun]\nenabled = false\nurl = ""\nfingerprint = ""\nmac = ""\nnic = ""\n',
          "console": '\n[console]\nenabled = false\nuser = "root"\nport = 22\n',

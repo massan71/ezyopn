@@ -22,6 +22,7 @@ OURS = {"Port scan": ("Scansione di porte", "{src} ha provato {ports} porte in u
         "Ports on the rise": ("Una porta è molto cercata", "Porta {dest_port}: {today} indirizzi nelle ultime 24 ore, di solito {usual}"),
         "Regular contacts": ("Contatti a intervalli regolari", "{src_host} cerca {dest} ogni {minutes} minuti, e viene bloccato"),
         "OPNsense changed outside EzyOpn": ("OPNsense cambiato a mano", "{user} ha cambiato la configurazione di OPNsense da {src}"),
+        "Reported address": ("Indirizzo segnalato da MISP", "{src_host} ha cercato {dest}, segnalato da: {threat}"),
         "No events": ("Splunk non riceve eventi", "Da mezz'ora non arriva nulla nel registro. Apri la pagina Stato")}
 
 

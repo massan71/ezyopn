@@ -1,0 +1,178 @@
+"""MISP: gli attaccanti della trappola diventano indicatori, un evento al giorno, e gli indirizzi segnalati da MISP arrivano a Splunk, che li confronta con il registro.
+
+Verso MISP escono solo indirizzi di Internet che hanno attaccato, il giorno, le falle provate e quante password: niente su casa, e niente di scritto da chi attacca.
+La chiave e' di un'utenza dedicata, senza poteri di amministratore: la trappola e' esposta, e chi la bucasse non deve trovare MISP aperto.
+"""
+import hashlib, http.client, ipaddress, json, logging, re, ssl, threading, time, uuid
+from datetime import datetime, timezone
+from urllib.parse import urlsplit
+from .apps import PluginError
+from .inventory import clean
+from .protect import outside
+from .share import CVE, kinds
+
+log = logging.getLogger("misp")
+DAY, EVERY, HOUR, PAGE, MOST, PART = 86400, 600, 3600, 10_000, 200_000, 20_000
+TYPES = ("ip-dst", "ip-src", "ip-dst|port", "ip-src|port")
+
+
+class MispError(Exception):
+    def __init__(self, text, code=0):
+        super().__init__(text)
+        self.code = code
+
+
+class Misp:
+    def __init__(self, url, key, fingerprint):
+        u = urlsplit(url)
+        self.fp = fingerprint.replace(":", "").strip().lower()
+        if u.scheme != "https" or not u.hostname or not re.fullmatch("[0-9a-f]{64}", self.fp): raise ValueError("MISP: servono un indirizzo https e l'impronta SHA-256 del certificato")
+        self.url, self.host, self.port, self.key = f"https://{u.netloc}", u.hostname, u.port or 443, key
+
+    def call(self, path, body=None, wait=120):
+        c = http.client.HTTPSConnection(self.host, self.port, timeout=10, context=ssl._create_unverified_context())  # l'identita' si verifica con l'impronta, prima di inviare la chiave
+        try:
+            c.connect()
+            c.sock.settimeout(wait)
+            if hashlib.sha256(c.sock.getpeercert(True)).hexdigest() != self.fp: raise MispError("il certificato di MISP è cambiato: ripeti ezyopn --enable-misp")
+            c.request("GET" if body is None else "POST", path, None if body is None else json.dumps(body), {"Authorization": self.key, "Accept": "application/json", "Content-Type": "application/json", "User-Agent": "EzyOpn"})
+            r = c.getresponse()
+            data = r.read(60_000_000)
+        except (OSError, http.client.HTTPException) as e: raise MispError(f"MISP non risponde: {str(e)[:80]}") from None
+        finally: c.close()
+        try: x = json.loads(data)
+        except ValueError: raise MispError(f"risposta di MISP non leggibile ({r.status})", r.status) from None
+        if r.status == 200: return x
+        why = clean(json.dumps(x.get("errors") or x.get("message") or "") if isinstance(x, dict) else "", 150)
+        raise MispError("la chiave di MISP non è valida" if r.status == 401 or "Authentication failed" in why else f"MISP risponde con errore {r.status}: {why}", r.status)
+
+    def check(self):
+        """La versione. Rifiuta una chiave di amministratore: qui non serve."""
+        role = self.call("/users/view/me")["Role"]
+        if role.get("perm_site_admin"): raise MispError("questa è la chiave di un amministratore: creane una per EzyOpn")
+        if not role.get("perm_add"): raise MispError("questa utenza non può aggiungere eventi")
+        return clean(self.call("/servers/getVersion")["version"], 20)
+
+    def threats(self, mine):
+        """{indirizzo: da quali eventi}. Solo eventi aggiornati da sei mesi a questa parte: gli indirizzi vecchi cambiano padrone."""
+        out = {}
+        for page in range(1, MOST // PAGE + 1):
+            rows = self.call("/attributes/restSearch", {"returnFormat": "json", "type": list(TYPES), "to_ids": 1, "event_timestamp": "180d", "limit": PAGE, "page": page})["response"]["Attribute"]
+            for a in rows:
+                if a.get("event_uuid") in mine or (a.get("Event") or {}).get("uuid") in mine: continue
+                try: ip = str(ipaddress.ip_address(str(a["value"]).split("|")[0]))
+                except ValueError: continue  # le reti intere restano fuori
+                name = clean((a.get("Event") or {}).get("info"), 80).removesuffix(" feed")
+                if outside(ip) == ip and name not in (have := out.setdefault(ip, [])) and len(have) < 3: have.append(name)
+            if len(rows) < PAGE: break
+        return out
+
+
+def said(e):
+    """La spiegazione accanto a un indirizzo, in inglese come il resto di MISP."""
+    return "EzyOpn trap: " + ", ".join(filter(None, ("AI agent" if "ai-agent" in e["kinds"] else "", ("tried " + ", ".join(e["cve"]) if e["cve"] else "looked for flaws") if "exploit" in e["kinds"] else "", f"{e['logins']} passwords tried" if "password-guessing" in e["kinds"] else "")))
+
+
+class Bridge(threading.Thread):
+    def __init__(self, svc, misp):
+        super().__init__(daemon=True, name="misp")
+        self.svc, self.store, self.misp, self.error, self.splunk_error, self.due = svc, svc.store, misp, None, None, 0
+
+    def root(self):
+        if not (s := self.store.meta("misp_root")): self.store.set_meta("misp_root", s := str(uuid.uuid4()))
+        return uuid.UUID(s)
+
+    def event(self, day): return str(uuid.uuid5(self.root(), day))
+
+    def gather(self, t):
+        """{giorno: {indirizzo: cosa ha fatto}}, gli ultimi due giorni. Stessi criteri della lista nera: chi bussa soltanto, chi studia Internet e chi usa un'esca restano fuori."""
+        out, free = {}, set(self.svc.shield.settings()["free"])
+        for r in self.store.rows("SELECT ip, first, last, verdict, data FROM trap WHERE inside=0 AND last>? ORDER BY last", (t - 2 * DAY,)):
+            if outside(r["ip"]) != r["ip"] or r["ip"] in free or self.svc.known.find(r["ip"]): continue
+            x = json.loads(r["data"])
+            if not (k := kinds(r["verdict"], x)): continue
+            e = out.setdefault(datetime.fromtimestamp(r["last"], timezone.utc).strftime("%Y-%m-%d"), {}).setdefault(r["ip"], {"kinds": [], "cve": [], "logins": 0, "first": r["first"], "last": r["last"]})
+            e["kinds"] = sorted({*e["kinds"], *k})
+            e["cve"] = sorted({*e["cve"], *(f["cve"] for f in x.get("flaws") or [] if CVE.fullmatch(str(f.get("cve"))))})[:10]
+            e["logins"] += int(x.get("logins") or 0)
+            e["first"], e["last"] = min(e["first"], r["first"]), max(e["last"], r["last"])
+        return out
+
+    def rows(self, day, found):
+        """Gli attributi dell'evento di un giorno: {codice: attributo}. I codici sono sempre gli stessi, cosi' ripetere non crea doppioni."""
+        base, iso = uuid.UUID(self.event(day)), lambda x: datetime.fromtimestamp(int(x), timezone.utc).isoformat()
+        out = {}
+        for ip, e in found.items():
+            i = str(uuid.uuid5(base, ip))
+            out[i] = {"uuid": i, "type": "ip-src", "category": "Network activity", "value": ip, "to_ids": True, "distribution": "5", "comment": said(e), "first_seen": iso(e["first"]), "last_seen": iso(e["last"])}
+        for cve in sorted({c for e in found.values() for c in e["cve"]}):
+            i = str(uuid.uuid5(base, cve))
+            out[i] = {"uuid": i, "type": "vulnerability", "category": "External analysis", "value": cve, "to_ids": False, "distribution": "5", "comment": "Tried against the trap"}
+        return out
+
+    def send(self, t=None):
+        t = t or time.time()
+        sent, done = self.store.meta("misp_sent") or {}, self.store.meta("misp_last") or {}
+        try:
+            for day, found in self.gather(t).items():
+                rows, have = self.rows(day, found), sent.setdefault(day, {})
+                new = {i: a for i, a in rows.items() if have.get(i) != a["comment"]}
+                if not new or have.get("gone"): continue
+                if len(have) == 0:
+                    try: self.misp.call("/events/view/" + self.event(day))
+                    except MispError as e:
+                        if e.code != 404: raise
+                        self.misp.call("/events/add", {"Event": {"uuid": self.event(day), "info": f"EzyOpn trap, {day}", "date": day, "distribution": "0", "threat_level_id": "3", "analysis": "1", "Attribute": list(new.values())}})
+                        have |= {i: a["comment"] for i, a in new.items()}
+                        new = {}
+                for i, a in new.items():
+                    try:
+                        if i in have: self.misp.call("/attributes/edit/" + i, {"Attribute": a})
+                        else:
+                            try: self.misp.call("/attributes/add/" + self.event(day), {"Attribute": a})
+                            except MispError as e:
+                                if e.code != 403: raise
+                                self.misp.call("/attributes/edit/" + i, {"Attribute": a})  # c'era gia': una risposta persa a meta'
+                        have[i] = a["comment"]
+                    except MispError as e:
+                        if e.code != 404: raise
+                        have["gone"] = True  # l'evento, o l'indirizzo, lo ha cancellato la persona in MISP: non si rimette
+                        break
+                done = {"ts": t, "day": day, "n": len(found)}
+        finally:
+            edge = datetime.fromtimestamp(t - 4 * DAY, timezone.utc).strftime("%Y-%m-%d")
+            self.store.set_meta("misp_sent", {d: x for d, x in sent.items() if d >= edge})
+            self.store.set_meta("misp_last", done)
+
+    def mine(self, t):
+        """I nostri eventi degli ultimi mesi: Splunk ha gia' quelle visite, confrontarle con se stesse non dice nulla."""
+        return {self.event(datetime.fromtimestamp(t - d * DAY, timezone.utc).strftime("%Y-%m-%d")) for d in range(-1, 200)}
+
+    def fetch(self, t=None):
+        """Da MISP a Splunk. Con il registro leggero, o senza registro, non serve."""
+        if not self.svc.logs or not self.svc.feed or self.svc.feed.level < 4: return
+        t = t or time.time()
+        rows = [[ip, "; ".join(names)] for ip, names in sorted(self.misp.threats(self.mine(t)).items()) if not self.svc.known.service(ip)]
+        parts = [rows[i:i + PART] for i in range(0, len(rows), PART)] or [[]]
+        for i, x in enumerate(parts): self.svc.logs.call("/threats", {"part": i, "last": i == len(parts) - 1, "rows": x})
+        self.store.set_meta("misp_threats", {"ts": t, "n": len(rows)})
+
+    def view(self):
+        a, b = self.store.meta("misp_last") or {}, self.store.meta("misp_threats") or {}
+        return {"linked": True, "url": self.misp.url, "error": self.error, "ts": a.get("ts"), "day": a.get("day"), "n": a.get("n", 0),
+                "splunk": bool(self.svc.logs and self.svc.feed and self.svc.feed.level >= 3), "old": bool(self.svc.feed and self.svc.feed.level == 3), "splunk_error": self.splunk_error, "threats": b.get("n"), "threats_ts": b.get("ts")}
+
+    def run(self):
+        self.svc.stop.wait(45)
+        while not self.svc.stop.is_set():
+            try:
+                if self.svc.trap: self.send()
+                if time.time() >= self.due:
+                    try: self.fetch(); self.splunk_error, self.due = None, time.time() + (HOUR if self.svc.feed and self.svc.feed.level >= 4 else EVERY)
+                    except PluginError as e: self.splunk_error = str(e)[:200]
+                self.error = None
+            except MispError as e:
+                if str(e) != self.error: log.warning("%s", e)
+                self.error = str(e)[:200]
+            except Exception as e: self.error = str(e)[:200]; log.exception("misp")
+            self.svc.stop.wait(EVERY)

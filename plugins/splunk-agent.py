@@ -9,7 +9,7 @@ Le ricerche le scrive questo programma: da fuori arrivano solo parole, date e un
   agent.py --claude-user   crea l'utente claude; la password di admin arriva da stdin. Stampa l'impronta del certificato
   agent.py --import        copia in Splunk gli eventi di VictoriaLogs, da stdin; stampa i byte inviati
 """
-import base64, configparser, contextlib, hashlib, hmac, http.client, json, os, re, secrets, shutil, socket, ssl, subprocess, sys, threading, time, uuid
+import base64, configparser, contextlib, hashlib, hmac, http.client, ipaddress, json, os, re, secrets, shutil, socket, ssl, subprocess, sys, threading, time, uuid
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlencode
@@ -237,6 +237,28 @@ def rules(rows):
     return {"ok": True, "rules": hashlib.sha256(text.encode()).hexdigest()[:16]}
 
 
+
+def threats_file(): return f"{SPLUNK}/etc/apps/ezyopn/lookups/ezyopn_threats.csv"
+
+
+def threats(part, last, rows):
+    """Gli indirizzi segnalati da MISP, a pezzi. La tabella cambia solo quando e' arrivato l'ultimo."""
+    if not isinstance(rows, list) or len(rows) > 20_000 or not isinstance(part, int) or not 0 <= part < 20: raise ValueError("elenco non valido")
+    q, tmp = lambda t: '"' + re.sub(r"[\x00-\x1f\x7f]", " ", str(t))[:300].replace('"', '""') + '"', HERE + "/threats.csv"
+    lines = [f"{ipaddress.ip_address(ip)},{q(n)}\n" for ip, n in rows]
+    if part and not os.path.exists(tmp): raise ValueError("elenco non valido")
+    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | (os.O_APPEND if part else os.O_TRUNC), 0o600), "a", encoding="utf-8") as f:
+        if not part: f.write("ip,threat\n")
+        f.writelines(lines)
+    if last:
+        with open(tmp, encoding="utf-8") as f: text = f.read()
+        os.makedirs(os.path.dirname(threats_file()), mode=0o750, exist_ok=True)
+        save(threats_file(), text, 0o640)
+        sh("chown", "-R", "splunk:splunk", os.path.dirname(threats_file()))
+        os.unlink(tmp)
+    return {"ok": True}
+
+
 def status():
     mem = sh("systemctl", "show", "-p", "MemoryCurrent", "--value", UNIT).stdout.strip()
     try:
@@ -245,7 +267,7 @@ def status():
     on = running()
     kind, until = licence() if on else ("", None)
     d = shutil.disk_usage("/")
-    return {"proto": PROTO, "on": on, "busy": work.locked(), "version": version, "days": days(), "size": size(), "memory": int(mem) // 1_000_000 if mem.isdigit() else 0, "disk": round(100 * d.used / d.total), "licence": kind, "until": until, "feed": 3, "rules": hashlib.sha256(read_rules().encode()).hexdigest()[:16]}
+    return {"proto": PROTO, "on": on, "busy": work.locked(), "version": version, "days": days(), "size": size(), "memory": int(mem) // 1_000_000 if mem.isdigit() else 0, "disk": round(100 * d.used / d.total), "licence": kind, "until": until, "feed": 4, "rules": hashlib.sha256(read_rules().encode()).hexdigest()[:16]}
 
 
 def restart(wipe=False):
@@ -285,13 +307,13 @@ def app():
     if not re.fullmatch(r"[0-9a-f-]{36}", read("hec")): save(HERE + "/hec", str(uuid.uuid4()))
     root = f"{SPLUNK}/etc/apps/ezyopn"
     files = {
-        "default/app.conf": "[install]\nis_configured = 1\n\n[ui]\nis_visible = 1\nlabel = EzyOpn\n\n[launcher]\nauthor = EzyOpn\ndescription = Firewall blocks, alarms and changes of your home network\nversion = 1.3.0\n",
+        "default/app.conf": "[install]\nis_configured = 1\n\n[ui]\nis_visible = 1\nlabel = EzyOpn\n\n[launcher]\nauthor = EzyOpn\ndescription = Firewall blocks, alarms and changes of your home network\nversion = 1.4.0\n",
         # un secchio al giorno, altrimenti Splunk cancella solo a blocchi di mesi; i registri interni di Splunk restano piccoli
         "default/indexes.conf": f"[{INDEX}]\nhomePath = $SPLUNK_DB/{INDEX}/db\ncoldPath = $SPLUNK_DB/{INDEX}/colddb\nthawedPath = $SPLUNK_DB/{INDEX}/thaweddb\nmaxHotSpanSecs = 86400\nfrozenTimePeriodInSecs = {days() * 86400}\nmaxTotalDataSizeMB = 10240\n\n"
                                 + "".join(f"[{i}]\nfrozenTimePeriodInSecs = {7 * 86400}\nmaxTotalDataSizeMB = 2048\n\n" for i in ("_internal", "_introspection", "_metrics")),
         "default/inputs.conf": f"[http]\ndisabled = 0\nport = {HEC[1]}\nenableSSL = 1\n\n[http://ezyopn]\ndisabled = 0\ntoken = {read('hec')}\nindex = {INDEX}\nindexes = {INDEX}\nsourcetype = ezyopn:event\n",
         "default/props.conf": PROPS,
-        "default/transforms.conf": "[ezyopn_rules]\nfilename = ezyopn_rules.csv\n",
+        "default/transforms.conf": "[ezyopn_rules]\nfilename = ezyopn_rules.csv\n\n[ezyopn_threats]\nfilename = ezyopn_threats.csv\n",
         "default/macros.conf": "[ezyopn_expected]\ndefinition = (src_host=\"\")\n",
         "default/eventtypes.conf": "".join(f"[{k}]\nsearch = index={INDEX} {v}\n\n" for k, (v, _) in TYPES.items()),
         "default/tags.conf": "".join(f"[eventtype={k}]\n" + "".join(f"{t} = enabled\n" for t in v) + "\n" for k, (_, v) in TYPES.items()),
@@ -305,13 +327,14 @@ def app():
         "default/authorize.conf": f"[role_ezyopn_reader]\nsearch = enabled\nrest_properties_get = enabled\nsrchIndexesAllowed = {INDEX}\nsrchIndexesDefault = {INDEX}\nsrchJobsQuota = 6\nsrchDiskQuota = 200\n"
                                   + (f"\n[role_ezyopn_claude]\nsearch = enabled\nrest_properties_get = enabled\nmcp_tool_execute = enabled\nsrchIndexesAllowed = {INDEX}\nsrchIndexesDefault = {INDEX}\nsrchJobsQuota = 4\nsrchDiskQuota = 200\n" if read("claude") else ""),
         "default/web.conf": "[settings]\nenableSplunkWebSSL = 1\n",
-        "default/data/ui/nav/default.xml": '<nav search_view="search">\n  <view name="ezyopn" default="true"/>\n  <view name="ezyopn_map"/>\n  <view name="ezyopn_attacker"/>\n  <view name="ezyopn_device"/>\n  <view name="ezyopn_trap"/>\n  <view name="ezyopn_news"/>\n  <view name="ezyopn_console"/>\n  <view name="search"/>\n  <view name="reports"/>\n  <view name="alerts"/>\n  <view name="dashboards"/>\n</nav>\n',
+        "default/data/ui/nav/default.xml": '<nav search_view="search">\n  <view name="ezyopn" default="true"/>\n  <view name="ezyopn_map"/>\n  <view name="ezyopn_attacker"/>\n  <view name="ezyopn_device"/>\n  <view name="ezyopn_trap"/>\n  <view name="ezyopn_news"/>\n  <view name="ezyopn_misp"/>\n  <view name="ezyopn_console"/>\n  <view name="search"/>\n  <view name="reports"/>\n  <view name="alerts"/>\n  <view name="dashboards"/>\n</nav>\n',
         **{f"default/data/ui/views/{k}.xml": v for k, v in boards().items()},
         "metadata/default.meta": "[]\naccess = read : [ * ], write : [ admin ]\nexport = system\n"}
     for name, text in files.items():
         os.makedirs(os.path.dirname(f"{root}/{name}"), mode=0o750, exist_ok=True)
         save(f"{root}/{name}", text, 0o640)
     if not os.path.exists(rules_file()): rules([])
+    if not os.path.exists(threats_file()): threats(0, True, [])
     sh("chown", "-R", "splunk:splunk", root)
 
 
@@ -330,7 +353,10 @@ CLOCK = "| sort 0 src_host dest dest_port _time | streamstats current=f last(_ti
         " | where times>=12 AND spread/every<=0.35 | eval minutes=round(middle/60,1), regular=round(100*(1-spread/every)).\"%\" | sort - regular, - times | table src_host dest dest_port minutes times regular rule"
 PATH = f"index={INDEX} (kind=blocks OR kind=trap) src_zone=internet | stats min(eval(if(kind=\"blocks\",_time,null()))) as scanned, min(eval(if(kind=\"trap\",_time,null()))) as entered, dc(dest_port) as ports, dc(visit) as visits, values(verdict) as verdict by src | where scanned<entered AND ports>=3" \
        " | eval hours=round((entered-scanned)/3600,1) | sort - ports | head 50 | iplocation src | table src Country ports scanned entered hours visits verdict | convert ctime(scanned) ctime(entered)"
-PERIOD = {"net": "7d", "src_host,dest": "7d", "user": "1h"}  # quanto tace un avviso dopo essere scattato; gli altri un giorno
+# Indirizzi segnalati da MISP: chi di casa ne cerca uno, e chi da fuori bussa ed e' gia' noto
+SEEN = f'index={INDEX} (kind=blocks OR kind=passes) src_zone=home | eval src_host=coalesce(src_host,src) | stats count, max(_time) as last, values(action) as action by src_host src dest dest_port | lookup ezyopn_threats ip AS dest OUTPUT threat | where isnotnull(threat) | sort - last'
+NOTED = f"index={INDEX} (kind=blocks OR kind=trap) src_zone=internet | stats count, dc(dest_port) as ports, sum(eval(if(kind=\"trap\",1,0))) as trap, max(_time) as last by src | lookup ezyopn_threats ip AS src OUTPUT threat | where isnotnull(threat)"
+PERIOD = {"src_host,dest_port,dest": "24h", "net": "7d", "src_host,dest": "7d", "user": "1h"}  # quanto tace un avviso dopo essere scattato; gli altri un giorno
 
 # (nome, a cosa serve, ricerca, periodo, ogni quanto, da ripetere per). Gli avvisi nascono spenti: li accende la persona
 ALERTS = (
@@ -342,6 +368,7 @@ ALERTS = (
     ("Ports on the rise", "Many more outside addresses than usual try the same port: often the first sign of a new attack going around", RISE, "-8d", "37 */6 * * *", "dest_port"),
     ("Regular contacts", "A device tries the same address at regular intervals, as malware does. Harmless ones go in the macro ezyopn_expected", f"index={INDEX} kind=blocks src_host=* NOT `ezyopn_expected` {CLOCK}", "-24h", "41 */6 * * *", "src_host,dest"),
     ("OPNsense changed outside EzyOpn", "Someone changed the configuration of OPNsense by hand", f"index={INDEX} kind=console action=config_change src=* | stats count, values(path) as pages by user src src_host | table user src src_host count pages", "-16m", "*/15 * * * *", "user"),
+    ("Reported address", "A device at home looks for an address reported by MISP", f"{SEEN} | table src_host src dest dest_port threat count", "-70m", "19 * * * *", "src_host,dest_port,dest"),
     ("No events", "Nothing has arrived for half an hour: EzyOpn, OPNsense or the plugin may be down", f"| tstats count where index={INDEX} | where count=0", "-30m", "*/30 * * * *", ""))
 REPORTS = (
     ("From the scan to the trap", "Who tried several ports first, and then entered the trap", PATH, "-7d"),
@@ -450,6 +477,11 @@ def boards():
              panel("At what time of day", f'{mine} | eval hour=strftime(_time,"%H") | stats count by hour | sort hour', "chart", charting__chart="column", charting__legend__placement="none")),
             (panel("Its alarms", f"index={INDEX} kind=alarms src_host=$dev|s$ | table _time message | sort - _time"),)),
             f'<input type="dropdown" token="dev" searchWhenChanged="true"><label>Device</label><fieldForLabel>src_host</fieldForLabel><fieldForValue>src_host</fieldForValue><search><query>index={INDEX} src_host=* | stats count by src_host | sort src_host</query><earliest>-30d@d</earliest><latest>now</latest></search></input>', "-7d@h"),
+        "ezyopn_misp": board("Reported by MISP", "Addresses that your MISP already knows, compared with the log. The ones that come from your own trap are not counted. The list is renewed every hour.", (
+            (one("Reported addresses in the list", "| inputlookup ezyopn_threats | stats count"), one("Looked for from home", f"{SEEN} | stats dc(dest)"), one("Knocking from outside", f"{NOTED} | stats count"), one("Of these, in the trap", f"{NOTED} | where trap>0 | stats count")),
+            (panel("Devices at home that looked for a reported address", f"{SEEN} | table src_host src dest dest_port action count threat last | convert ctime(last)"),),
+            (panel("Already known, from outside", f"{NOTED} | sort - trap, - count | head 50 | iplocation src | table src Country ports count trap threat last | convert ctime(last)", go=ip),),
+            (panel("Who reported them", f"{NOTED} | makemv delim=\"; \" threat | mvexpand threat | stats count as addresses, sum(count) as attempts by threat | sort - addresses"),)), since="-7d@d"),
         "ezyopn_news": board("What is new", "What changed compared with the days before, and what repeats itself. It needs a few days of events.", (
             (panel("Ports on the rise: addresses in the last 24 hours, and on a usual day", RISE),),
             (panel("From the scan to the trap", PATH, go=ip),),
@@ -534,6 +566,7 @@ def handler(token):
                 if self.path == "/insert": return self.out(200, insert(b["events"]))
                 if self.path == "/search": return self.out(200, search(b))
                 if self.path == "/rules": return self.out(200, rules(b["rows"]))
+                if self.path == "/threats": return self.out(200, threats(b["part"], b["last"] is True, b["rows"]))
                 if self.path == "/fired": return self.out(200, fired(b.get("done") or ()))
                 if self.path == "/days": return self.out(200, keep(b["days"]))
                 if self.path == "/wipe": return self.out(200, restart(True))

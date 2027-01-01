@@ -45,10 +45,11 @@ about() {
     omada) t "Omada Wi-Fi controller" "Controller Wi-Fi Omada" ;;
     phone) t "FRITZ!Box phone line" "Linea telefonica del FRITZ!Box" ;;
     share) t "Publish the trap's blocklist on GitHub" "Pubblica su GitHub la lista nera della trappola" ;;
+    misp) t "MISP: attackers to MISP, reported addresses to Splunk" "MISP: chi attacca a MISP, indirizzi segnalati a Splunk" ;;
     console) t "OPNsense terminal in the app" "Terminale di OPNsense nell'app" ;;
   esac
 }
-EXTRAS=(ai claude mcp notify ha virustotal fingerbank nuclei omada phone share console)
+EXTRAS=(ai claude mcp notify ha virustotal fingerbank nuclei omada phone share misp console)
 has() { [ -e "/etc/ezyopn-$1.conf" ]; }
 on() { [[ " $ACTIVE " == *" $1 "* ]]; }
 look() { # which extras are on: read from the configuration, never the secrets

@@ -1,4 +1,14 @@
 {
+ "0.78": {
+  "en": [
+   "MISP: whoever attacks the trap becomes one event a day in your MISP. In the EzyOpn container: ezyopn --enable-misp",
+   "Splunk: a dashboard and an alert for the addresses reported by MISP. Update its plugin too, from plugins.sh."
+  ],
+  "it": [
+   "MISP: chi attacca la trappola diventa un evento al giorno nel tuo MISP. Nel container di EzyOpn: ezyopn --enable-misp",
+   "Splunk: un cruscotto e un avviso per gli indirizzi segnalati da MISP. Aggiorna anche il suo plugin, da plugins.sh."
+  ]
+ },
  "0.77": {
   "en": [
    "Trap: whoever comes back, even days later, finds the same passwords, keys and files, as on a real server.",

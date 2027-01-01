@@ -16,7 +16,7 @@ The «EzyOpn» app has seven dashboards: home network, attack map, card of an at
 
 These are the names of the CIM, Splunk's standard: you will meet them at work. The original ones, such as `source.ip`, still work; if they have a dot, inside `eval` and `where` they go in single quotes.
 
-**Alerts and reports.** Under Alerts there are nine ready ones, turned off: port on the rise, regular contacts, OPNsense changed by hand, port scan, scan shared among neighbours, device out of its average, sudden peak, AI agent or someone from home in the trap, no events. Turn on those you want with Edit, Enable; when they fire you find them in Activity, Triggered Alerts. Under Reports there are five searches already written.
+**Alerts and reports.** Under Alerts there are ten ready ones, turned off: address reported by MISP, port on the rise, regular contacts, OPNsense changed by hand, port scan, scan shared among neighbours, device out of its average, sudden peak, AI agent or someone from home in the trap, no events. Turn on those you want with Edit, Enable; when they fire you find them in Activity, Triggered Alerts. Under Reports there are five searches already written.
 
 **Regular but harmless contacts.** The «Regular contacts» alert finds whoever keeps trying the same address, as malware does and many normal programs too. Leave out those you recognise in Settings, Advanced search, Search macros, `ezyopn_expected`: for example `(src_host="Home Assistant" dest_port=8443)`. Leave out as little as possible.
 

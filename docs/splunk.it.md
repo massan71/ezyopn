@@ -16,7 +16,7 @@ L'app «EzyOpn» ha sette cruscotti: rete di casa, mappa degli attacchi, scheda 
 
 Sono i nomi del CIM, lo standard di Splunk: li ritrovi al lavoro. Restano validi anche quelli originali, come `source.ip`; se hanno un punto, dentro `eval` e `where` vanno tra apici singoli.
 
-**Avvisi e rapporti.** In Alerts ce ne sono nove pronti, spenti: porta molto cercata, contatti a intervalli regolari, OPNsense cambiato a mano, scansione di porte, scansione divisa tra vicini, dispositivo fuori dalla sua media, picco improvviso, agente AI o qualcuno di casa nella trappola, nessun evento. Accendi quelli che vuoi con Edit, Enable; quando scattano li trovi in Activity, Triggered Alerts. In Reports ci sono cinque ricerche già scritte.
+**Avvisi e rapporti.** In Alerts ce ne sono dieci pronti, spenti: indirizzo segnalato da MISP, porta molto cercata, contatti a intervalli regolari, OPNsense cambiato a mano, scansione di porte, scansione divisa tra vicini, dispositivo fuori dalla sua media, picco improvviso, agente AI o qualcuno di casa nella trappola, nessun evento. Accendi quelli che vuoi con Edit, Enable; quando scattano li trovi in Activity, Triggered Alerts. In Reports ci sono cinque ricerche già scritte.
 
 **Contatti regolari, ma innocui.** L'avviso «Regular contacts» trova chi ritenta sempre lo stesso indirizzo, come fanno i malware e anche tanti programmi normali. Quelli che riconosci si escludono in Settings, Advanced search, Search macros, `ezyopn_expected`: per esempio `(src_host="Home Assistant" dest_port=8443)`. Escludi il meno possibile.
 

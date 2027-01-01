@@ -88,6 +88,7 @@ class Health(threading.Thread):
             bad = T.error or i.get("on") is False and "La trappola è ferma" or i.get("sealed") is False and "Il recinto non funziona: le porte verso Internet sono chiuse"
             add("trap", "Trappola", "bad" if bad else "wait" if not i else "warn" if T.signs_error else "ok", bad or T.signs_error and "Firme non aggiornate: " + T.signs_error or "", "Sul nodo Proxmox: controlla il container srv-web01 e ripeti systemctl restart ezyopn-trap-wall" if bad else "", "trap")
             z = s.shield.view() if s.control else {"on": False, "error": None}
+            if s.misp: part("misp", "MISP", True, s.misp.error or s.misp.splunk_error, "trap")
             if s.share: part("share", "Lista nera per Red Pill", s.share.on(), s.share.error, "trap")
             part("shield", "Scudo della trappola", z["on"], z["error"], "trap")
             part("known", "Elenchi degli indirizzi noti", True, s.known.error, "trap")

@@ -1421,6 +1421,56 @@ class EndToEnd(unittest.TestCase):
             self.assertNotIn("Bearer", json.dumps(X.view()))
         finally: s.trap = None; s.stop.set(); th.join(20); srv.shutdown()
 
+    def test_misp(self):
+        from ezyopn import misp, setup
+        from http.server import ThreadingHTTPServer
+        events_, calls, mode = {}, [], {"role": {"perm_add": True}}
+        class H(BaseHTTPRequestHandler):
+            def reply(h, code, d): b = json.dumps(d).encode(); h.send_response(code); h.send_header("Content-Length", str(len(b))); h.end_headers(); h.wfile.write(b)
+            def go(h, b):
+                calls.append(h.path)
+                if h.headers["Authorization"] != "k" * 40: return h.reply(403, {"message": "Authentication failed. Please"})
+                what, x = h.path.rsplit("/", 1)
+                if h.path == "/users/view/me": return h.reply(200, {"Role": mode["role"]})
+                if h.path == "/servers/getVersion": return h.reply(200, {"version": "3.0.2"})
+                if h.path == "/events/add": e = b["Event"]; events_[e["uuid"]] = {a["uuid"]: a for a in e["Attribute"]}; mode["event"] = e; return h.reply(200, {})
+                if what == "/events/view": return h.reply(200 if x in events_ else 404, {})
+                if what == "/attributes/add":
+                    if x not in events_: return h.reply(404, {})
+                    if b["Attribute"]["uuid"] in events_[x]: return h.reply(403, {"errors": {"uuid": ["exists"]}})
+                    events_[x][b["Attribute"]["uuid"]] = b["Attribute"]; return h.reply(200, {})
+                if what == "/attributes/edit":
+                    e = next((e for e in events_.values() if x in e), None)
+                    if e is None: return h.reply(404, {})
+                    e[x] = b["Attribute"]; return h.reply(200, {})
+                mode["ask"] = b; h.reply(200, {"response": {"Attribute": mode["rows"]}})
+            def do_GET(h): h.go(None)
+            def do_POST(h): h.go(json.loads(h.rfile.read(int(h.headers["Content-Length"]))))
+            def log_message(h, *a): pass
+        ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH); ctx.load_cert_chain(self.cert, self.pk); srv = ThreadingHTTPServer(("127.0.0.1", 0), H); srv.socket = ctx.wrap_socket(srv.socket, server_side=True); srv.handle_error = lambda *a: None; threading.Thread(target=srv.serve_forever, daemon=True).start()
+        U = f"https://127.0.0.1:{srv.server_port}"; M = misp.Misp(U, "k" * 40, self.fp); self.assertEqual(M.check(), "3.0.2")
+        for bad in (("http://x", "k", self.fp), (U, "k", "ab")): self.assertRaises(ValueError, misp.Misp, *bad)
+        self.assertRaisesRegex(misp.MispError, "non è valida", misp.Misp(U, "x" * 40, self.fp).check); n = len(calls); self.assertRaisesRegex(misp.MispError, "certificato", misp.Misp(U, "k" * 40, "0" * 64).check); self.assertEqual(len(calls), n)  # la chiave non parte
+        for role, text in (({"perm_add": True, "perm_site_admin": True}, "amministratore"), ({}, "aggiungere")): mode["role"] = role; self.assertRaisesRegex(misp.MispError, text, M.check)
+        s, th = self.controlled()
+        try:
+            B, t = misp.Bridge(s, M), 1_800_000_000 + 43200; s.misp = B
+            row = lambda ip, verdict, ago, inside=0, **x: s.store.write("INSERT INTO trap VALUES(?,?,?,?,?,?,?,?,?,?,?)", (f"{ip}-{ago}", t - ago - 60, t - ago, ip, "", inside, "", verdict, 1, json.dumps({"names": ["segreto-di-chi-attacca"], **x}), 0))
+            row("93.184.216.10", "bot", 50, flaws=[{"cve": "CVE-2026-142748", "name": "NemesIIS"}]); row("93.184.216.11", "bot", 40, logins=5); row("93.184.216.12", "ai", 30); row("93.184.216.13", "touch", 20); row("93.184.216.14", "bot", 20, logins=2)
+            row("93.184.216.15", "bot", 20, baits=["b"], logins=9); row("192.168.1.42", "ai", 10, 1); row("93.184.216.16", "ai", 10); s.store.set_meta("shield", {"free": ["93.184.216.16"]})
+            one = lambda: {a["value"]: a["comment"] for a in next(iter(events_.values())).values()}
+            B.send(t); self.assertEqual(one(), {"93.184.216.10": "EzyOpn trap: tried CVE-2026-142748", "93.184.216.11": "EzyOpn trap: 5 passwords tried", "93.184.216.12": "EzyOpn trap: AI agent", "CVE-2026-142748": "Tried against the trap"}); self.assertEqual(mode["event"]["distribution"], "0")
+            for x in ("segreto", "192.168", s.fw_ip): self.assertNotIn(x, json.dumps(events_))
+            n = len(calls); B.send(t); self.assertEqual(len(calls), n); row("93.184.216.11", "bot", 5, logins=3); row("93.184.216.17", "bot", 5, holes=["x"]); B.send(t); self.assertEqual((len(events_), one()["93.184.216.11"], one()["93.184.216.17"]), (1, "EzyOpn trap: 8 passwords tried", "EzyOpn trap: looked for flaws"))
+            s.store.set_meta("misp_sent", {}); B.send(t); self.assertEqual((len(events_), len(one())), (1, 5))  # memoria persa: niente doppioni
+            events_.clear(); row("93.184.216.18", "ai", 1); B.send(t); n = len(calls); B.send(t); self.assertEqual((len(calls), events_), (n, {}))  # cancellato in MISP: non torna
+            # da MISP a Splunk
+            a = lambda v, info, u="altro": {"value": v, "event_uuid": u, "Event": {"info": info}}
+            mode["rows"] = [a("203.0.114.9", "Feodo feed"), a("203.0.114.9|443", "CIRCL"), a("192.168.1.1", "x"), a("203.0.114.0/24", "x"), a("evil.example", "x"), a("203.0.114.10", "nostro", B.event("2027-01-15"))]
+            got = []; s.logs, s.feed = unittest.mock.Mock(call=lambda p, b: got.append((p, b))), unittest.mock.Mock(level=3); B.fetch(t); self.assertEqual(got, [])
+            s.feed.level = 4; B.fetch(t); self.assertEqual(got, [("/threats", {"part": 0, "last": True, "rows": [["203.0.114.9", "Feodo; CIRCL"]]})]); v = B.view(); self.assertEqual((v["threats"], v["splunk"], v["old"]), (1, True, False)); self.assertNotIn("k" * 40, json.dumps(v))
+        finally: s.logs = s.feed = None; s.stop.set(); th.join(20); srv.shutdown()
+
     def test_knocks(self):
         from ezyopn import knocks
         E = lambda **k: {"src": "8.8.4.4", "dst": "93.184.216.34", "proto": "tcp", "sport": 50000, "dport": 22, **k}
@@ -1717,7 +1767,7 @@ class EndToEnd(unittest.TestCase):
                 for q in doc.getElementsByTagName("query"): self.assertNotIn("$", re.sub(r"\$(ip|dev)\|s\$", "", q.firstChild.data))
                 for l in doc.getElementsByTagName("link"): self.assertRegex(l.firstChild.data, r"^/app/ezyopn/(ezyopn_attacker\?form\.ip=\$row\.src\|u\$|ezyopn_device\?form\.dev=\$row\.src_host\|u\$)$")
                 for p in doc.getElementsByTagName("panel"): names = [o.getAttribute("name") for o in p.getElementsByTagName("option")]; self.assertEqual(len(names), len(set(names)))
-            c = configparser.ConfigParser(interpolation=None, delimiters=("=",)); c.read_string(conf("default/savedsearches.conf")); self.assertEqual((len(c.sections()), sum(c.get(x, "disabled", fallback="") == "1" for x in c.sections()), sum("cron_schedule" in c[x] for x in c.sections())), (14, 9, 9)); self.assertIn("FIELDALIAS-src = source.ip AS src\n", conf("default/props.conf"))
+            c = configparser.ConfigParser(interpolation=None, delimiters=("=",)); c.read_string(conf("default/savedsearches.conf")); self.assertEqual((len(c.sections()), sum(c.get(x, "disabled", fallback="") == "1" for x in c.sections()), sum("cron_schedule" in c[x] for x in c.sections())), (15, 10, 10)); G.threats(0, False, [["203.0.114.9", 'a"b\n']]); self.assertEqual(conf("lookups/ezyopn_threats.csv"), "ip,threat\n"); G.threats(1, True, [["203.0.114.10", "z"]]); self.assertEqual(conf("lookups/ezyopn_threats.csv"), 'ip,threat\n203.0.114.9,"a""b "\n203.0.114.10,"z"\n'); self.assertRaises(ValueError, G.threats, 0, True, [["x,y", "z"]]); self.assertRaises(ValueError, G.threats, 1, True, []); self.assertIn("FIELDALIAS-src = source.ip AS src\n", conf("default/props.conf"))
             # un avviso scattato in Splunk diventa una notifica, una volta sola
             act = f"{G.SPLUNK}/etc/apps/ezyopn/bin/ezyopn.py"; pushed = []; s.notify.push = lambda *x, **k: pushed.append(x); s.store.set_meta("feed_rung", [])
             ring = lambda name, row, msg="": subprocess.run([sys.executable, act, "--execute"], input=json.dumps({"search_name": name, "result": row, "configuration": {"message": msg}}), text=True, env={**os.environ, "SPLUNK_HOME": G.SPLUNK}, check=True)
@@ -1727,7 +1777,7 @@ class EndToEnd(unittest.TestCase):
             for _ in range(8): ring("Mio", {"a": "1"})
             G_un = os.unlink; os.unlink = lambda *a, **k: (_ for _ in ()).throw(OSError()); s.feed.ring(); os.unlink = G_un; self.assertEqual(len(pushed), 12); s.feed.ring(); self.assertEqual((len(pushed), os.listdir(G.SPLUNK + "/var/ezyopn")), (12, []))  # dodici all'ora; se la cancellazione fallisce non si ripete
             os.symlink(d + "/token", f"{G.SPLUNK}/var/ezyopn/1234567890123-aaaaaaaa.json"); open(f"{G.SPLUNK}/var/ezyopn/1234567890123-bbbbbbbb.json", "w").write("{"); self.assertEqual(G.fired(), {"rows": []}); self.assertTrue(os.path.exists(d + "/token")); self.assertRaises(ValueError, G.fired, ["../token"]); del s.notify.push
-            self.assertEqual([c.get(x, "action.ezyopn", fallback="") for x in c.sections()], ["1"] * 4 + [""] + ["1"] * 4 + [""] * 5); self.assertIn("[ezyopn_expected]", conf("default/macros.conf")); xml.dom.minidom.parseString(conf("default/data/ui/alerts/ezyopn.html")); self.assertIn("splunk", s.notify.kinds())
+            self.assertEqual([c.get(x, "action.ezyopn", fallback="") for x in c.sections()], ["1"] * 4 + [""] + ["1"] * 5 + [""] * 5); self.assertIn("[ezyopn_expected]", conf("default/macros.conf")); xml.dom.minidom.parseString(conf("default/data/ui/alerts/ezyopn.html")); self.assertIn("splunk", s.notify.kinds())
             # la licenza: prova, prova che finisce, Free senza utenze
             i = L.status(); self.assertEqual((i["version"], i["licence"], i["days"], i["on"]), ("10.9.0", "Trial", 90, True)); self.assertEqual([L.licence(time.time() + n * 86400)[0] for n in (0, 50, 61)], ["ok", "warn", "bad"])
             free[0] = True; self.assertEqual(L.licence()[0], "warn"); self.assertTrue(s.logs_view({})["rows"]); s.health.look(); self.assertEqual(next(x for x in s.health.view()["parts"] if x["key"] == "licence")["state"], "warn"); free[0] = False
