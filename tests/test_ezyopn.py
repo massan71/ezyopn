@@ -1490,6 +1490,7 @@ class EndToEnd(unittest.TestCase):
         red = lambda now, text: [c["what"] for c in U.checks(now, "6.4.0.57", U.facts(text)) if c["ok"] is not True]
         self.assertEqual(red("6.3.0.112", good), []); self.assertEqual(red("6.2.14.11", good), ["Versione di partenza"])
         self.assertEqual(red("6.3.0.112", "os=debian\nrelease=10\narch=aarch64\navx=0\njava=17\nmongo=3.6.23\ndisk=500"), ["Sistema", "Processore", "Java", "MongoDB", "Spazio libero"]); self.assertIn("4.4", next(c["text"] for c in U.checks("6.3.0.1", "6.4.0.57", U.facts("avx=0\nmongo=3.6.23")) if c["what"] == "MongoDB"))
+        self.assertEqual([[c["ok"] for c in U.checks("6.3.0.1", "6.4.0.57", U.facts(x)) if c["what"] == "Sistema"] for x in ("os=debian\nrelease=13", "os=ubuntu\nrelease=26.04", "os=debian\nrelease=10", "os=ubuntu\nrelease=23.10", "os=fedora\nrelease=44")], [[None], [None], [False], [False], [None]])
         self.assertEqual([c["ok"] for c in U.checks("6.4.0.57", "7.0.0.1", f)], [None])
         st, said, t = Store(self.d + "/up.db"), [], time.time(); K = U.Upkeep(st, lambda x, push: said.append(x)); K.look("6.3.0.112", t); self.assertEqual((K.view("6.3.0.112")["state"], said, K.error), ("unknown", [], "senza rete"))
         U.fetch.side_effect = lambda u: iter([self.PAGE]); K.look("6.3.0.112", t); K.look("6.3.0.112", t); self.assertEqual((K.view("6.3.0.112")["state"], len(said)), ("check", 1)); self.assertIn("Prima controlla", said[0])

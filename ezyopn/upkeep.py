@@ -52,7 +52,8 @@ def checks(now, new, f):
     if not f: return out
     name, rel = f.get("os"), f.get("release", "")
     good = n["os"].get(name)
-    add("Sistema", rel in good if good else None, f"{(name or 'sconosciuto').capitalize()} {rel}" + ("" if good and rel in good else ": non è tra quelli indicati da TP-Link"))
+    young = bool(good and rel not in good and (number(rel + ".0" if "." not in rel else rel) or (0,)) > max(number(x + ".0" if "." not in x else x) for x in good))  # un sistema piu' nuovo di solito va: lo si dice, senza fermare
+    add("Sistema", None if young or not good else rel in good, f"{(name or 'sconosciuto').capitalize()} {rel}" + ("" if good and rel in good else ": più nuovo di quelli indicati da TP-Link, di solito funziona" if young else ": non è tra quelli indicati da TP-Link"))
     add("Processore", f["arch"] == "x86_64" if "arch" in f else None, f.get("arch", "sconosciuto") + ("" if f.get("arch") == "x86_64" else ": serve un sistema x64"))
     j = int(f["java"]) if "java" in f else None
     add("Java", None if j is None else True if j == n["java"] else False if j < n["java"] else None, "non trovato" if j is None else f"versione {j}" + ("" if j == n["java"] else f": serve la {n['java']}" if j < n["java"] else f": TP-Link indica la {n['java']}"))

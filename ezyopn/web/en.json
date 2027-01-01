@@ -4029,6 +4029,7 @@
 "{}: non funziona da mezz'ora. {}": "{}: not working for half an hour. {}",
 "{}: non è tra quelli indicati da TP-Link": "{}: not among those listed by TP-Link",
 "{}: non è una chiave WireGuard. Sono 44 caratteri e finisce con =": "{}: it is not a WireGuard key. It has 44 characters and ends with =",
+"{}: più nuovo di quelli indicati da TP-Link, di solito funziona": "{}: newer than those listed by TP-Link, it usually works",
 "{}: questo è un token di accesso, non la chiave WireGuard": "{}: this is an access token, not the WireGuard key",
 "{}: scrivi un numero da 1 a 65535.": "{}: write a number from 1 to 65535.",
 "{}: serve un indirizzo IPv4, per esempio 10.64.0.2/32": "{}: an IPv4 address is required, for example 10.64.0.2/32",
