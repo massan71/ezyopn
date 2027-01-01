@@ -194,6 +194,7 @@ class Server:
         past, rows = v["past"], v["rows"]
         return {"collegato": bool(c) if v["known"] else None, "adesso": now, **({"incompleto": [{"cosa": k, "errore": t} for k, t in v["wrong"]]} if v["wrong"] else {}), **({"eventi_parziali": "Omada ha dato solo una parte degli elenchi"} if v["full"] or v["partial"] else {}),
                 "collegamenti_finiti": past and [{"inizio": sec(x["start"]), "fine": sec(x["end"]), "rete": x["ssid"], "access_point": x["at"], "motivo": x["why"] or None} for x in past[:60]] if past is not None else None,
+                **({"storico_vuoto": {"conservato_dal_controller": v["keeps"], "elenchi": [{"elenco": t["list"], "errore": t["error"]} if "error" in t else {"elenco": t["list"], "righe_totali": t["total"], "righe_ricevute": t["got"], "di_altri": t["other"], "senza_data": t["undated"], "troppo_vecchie": t["old"], "campi": t["keys"]} for t in v["tale"]]}} if past == [] else {}),
                 "eventi": rows and [{"quando": sec(r["ts"]), "testo": r["text"], **({"avviso": True} if r["alert"] else {})} for r in rows[:100]] if rows is not None else None}
 
     def phone(self, a):

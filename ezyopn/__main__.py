@@ -284,9 +284,10 @@ class Service:
             try: return fn(*a)
             except omada.OmadaError as e: wrong.append((what, self._omada_logs(e) if what == "Eventi" else str(e)))
         link = part("Collegamento", o.box.link, m)
-        past = part("Collegamenti finiti", o.box.past, m, now - hours * 3600)
+        past, tale = part("Collegamenti finiti", o.box.past, m, now - hours * 3600) or (None, [])
+        keeps = o.box.keeps() if past == [] else None
         rows, full, partial = part("Eventi", o.box.diary, now - hours * 3600, now, m) or (None, False, False)
-        return {"link": link, "known": "Collegamento" not in dict(wrong), "past": past and [{**x, "why": say(x["why"])} for x in past], "rows": rows and [{**r, "text": say(r["text"])} for r in rows], "full": full, "partial": partial, "wrong": wrong, "now": now}
+        return {"link": link, "known": "Collegamento" not in dict(wrong), "past": past and [{**x, "why": say(x["why"])} for x in past], "tale": tale, "keeps": keeps, "rows": rows and [{**r, "text": say(r["text"])} for r in rows], "full": full, "partial": partial, "wrong": wrong, "now": now}
 
     def phone_page(self, q):
         if not self.phone: return {"none": True}

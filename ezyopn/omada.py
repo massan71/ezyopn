@@ -172,21 +172,40 @@ class Controller:
                 "rssi": number(c.get("rssi"), -120, -1), "snr": number(c.get("snr"), 0, 120), "rx": mbps("rxRate"), "tx": mbps("txRate"), "saving": c["powerSave"] if isinstance(c.get("powerSave"), bool) else None}
 
     def past(self, m, since):
-        """I collegamenti finiti di un dispositivo, dal piu' recente: [{start, end, ssid, at, why}]. Il motivo lo danno solo le versioni nuove."""
-        q = {"page": 1, "pageSize": PAST}
-        try: r = self.call("GET", self._at("clients", m) + "/client-history?" + urlencode({**q, "sorts.end": "desc"}))
-        except Refused: raise
-        except OmadaError as e:
-            if e.code is None: raise
-            r = self.call("GET", self.base() + "/insight/past-connection?" + urlencode({**q, "sorts.lastSeen": "desc", "searchKey": m.upper().replace(":", "-")}))
-        got = r.get("data") if isinstance(r, dict) else None
-        if not isinstance(got, list): raise OmadaError("risposta non valida")
-        out = []
-        for x in got:
-            if not isinstance(x, dict) or mac(x.get("mac")) != m or not (end := number(x.get("lastSeen"), 1, 10**14)) or end / 1000 < since: continue
-            long = number(x.get("duration"), 0, 10**9)
-            out.append({"start": end // 1000 - long if long is not None else None, "end": end // 1000, "ssid": clean(str(x.get("ssid") or ""), 40), "at": clean(str(x.get("deviceName") or ""), 60), "why": clean(str(x.get("reason") or ""), 300)})
-        return sorted(out, key=lambda x: -x["end"])
+        """I collegamenti finiti di un dispositivo, dal piu' recente: [{start, end, ssid, at, why}], e com'e' andata la lettura di ogni elenco. Il motivo lo danno solo le versioni nuove."""
+        q, tale, wrong, fine = {"page": 1, "pageSize": PAST}, [], None, False
+        for what, path in (("client-history", self._at("clients", m) + "/client-history?" + urlencode({**q, "sorts.end": "desc"})),
+                           ("past-connection", self.base() + "/insight/past-connection?" + urlencode({**q, "sorts.lastSeen": "desc", "searchKey": m.upper().replace(":", "-")}))):
+            try:
+                r = self.call("GET", path); got = r.get("data") if isinstance(r, dict) else None
+                if not isinstance(got, list): raise OmadaError("risposta non valida", 0)
+            except Refused: raise
+            except OmadaError as e:
+                if e.code is None: raise
+                wrong = e; tale.append({"list": what, "error": str(e)}); continue
+            fine, out, n = True, [], {"other": 0, "undated": 0, "old": 0}
+            for x in got:
+                x = x if isinstance(x, dict) else {}
+                # il primo elenco e' gia' di un solo dispositivo: il MAC puo' mancare, ma non essere di un altro
+                if mac(x.get("mac")) != m and (x.get("mac") or what != "client-history"): n["other"] += 1; continue
+                end = number(x.get("lastSeen"), 1, 10**14)
+                if not end: n["undated"] += 1; continue
+                if end / 1000 < since: n["old"] += 1; continue
+                long = number(x.get("duration"), 0, 10**9)
+                out.append({"start": end // 1000 - long if long is not None else None, "end": end // 1000, "ssid": clean(str(x.get("ssid") or ""), 40), "at": clean(str(x.get("deviceName") or ""), 60), "why": clean(str(x.get("reason") or ""), 300)})
+            # solo i nomi dei campi, mai i valori
+            keys = sorted({k for x in got if isinstance(x, dict) for k in x if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,30}", k)})[:40]
+            tale.append({"list": what, "total": number(r.get("totalRows"), 0, 10**9), "got": len(got), **n, "keys": keys})
+            if out: return sorted(out, key=lambda x: -x["end"]), tale
+        if not fine: raise wrong
+        return [], tale
+
+    def keeps(self):
+        """Se il controller conserva lo storico dei dispositivi; None se non lo dice."""
+        try: r = self.call("GET", self.base().split("/sites/")[0] + "/controller/client/history-enable")
+        except OmadaError: return None
+        v = r.get("clientsDataEnable") if isinstance(r, dict) else None
+        return v if isinstance(v, bool) else None
 
     def block(self, m, on):
         self.call("POST", f"{self.base()}/clients/{m.upper().replace(':', '-')}/{'block' if on else 'unblock'}")
