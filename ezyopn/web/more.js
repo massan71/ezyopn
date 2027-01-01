@@ -346,6 +346,16 @@ function vtCard(p, sw) {
 // Il controllo di salute prima di un aggiornamento: verde, da sapere, da sistemare
 const healthRows = items => el("div", { class: "list" }, ...items.map(x => el("div", { class: "row" }, el("div", {}, el("b", { class: "key" }, el("i", { class: "dot " + (x.ok === true ? "ok" : x.ok === false ? "bad" : "wait") }), x.what), el("small", {}, x.text)), el("div", { class: "num" }, x.ok === true ? "A posto" : x.ok === false ? "Da sistemare" : "Da sapere"))));
 const healthCard = (title, h, more) => el("div", { class: "card" + (h.word === "stop" ? " warn" : "") }, el("b", {}, title), el("div", { class: "mute" }, { ready: "Tutto a posto: puoi aggiornare.", warn: "Puoi aggiornare. Leggi prima i punti «Da sapere».", stop: "Non si aggiorna finché non sistemi i punti «Da sistemare»." }[h.word]), healthRows(h.items), ...[].concat(more || []));
+// Un programma che vive in un altro container: versione nuova, controlli, come aggiornarlo
+async function keepCards(k, kind, name, why, steps) {
+  const pre = k.state === "ok" || k.state === "unknown" ? null : await api("/api/preflight?kind=" + kind);
+  return [el("div", { class: "card" }, el("b", {}, { ok: "Hai l'ultima versione", unknown: "Non so ancora se c'è una versione nuova", ready: "Pronto per l'aggiornamento", stop: "Non aggiornarlo ancora", check: "C'è una versione nuova: prima controlla il sistema", unsure: "C'è una versione nuova, con qualche dubbio" }[k.state]),
+      el("div", { class: "mute" }, [k.now ? `Installata la ${k.now}` : "", pre ? `disponibile la ${k.new}` : "", pre && k.date ? "uscita il " + new Date(k.date).toLocaleDateString() : ""].filter(Boolean).join(", ")),
+      pre && k.notes ? el("a", { href: k.notes, target: "_blank", rel: "noopener noreferrer" }, "Note della versione, in inglese") : null, k.error ? el("div", { class: "mute" }, "Ultimo controllo non riuscito: " + k.error) : null),
+    pre ? healthCard("Controllo prima di aggiornare", pre) : null,
+    pre ? el("div", { class: "card" }, el("b", {}, k.facts_at ? "Ripeti il controllo del container" : "Controlla il suo container"), el("div", {}, why), el("pre", {}, `bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins.sh)" -- check ${name}`), k.facts_at ? el("div", { class: "mute" }, "Ultimo controllo " + when(k.facts_at) + ". Vale 30 giorni") : null) : null,
+    pre && ["ready", "unsure"].includes(k.state) ? el("div", { class: "card" }, el("b", {}, "Come aggiornare"), el("ol", {}, ...steps.map(x => el("li", {}, x)))) : null];
+}
 // Un indirizzo o una rete intera da bloccare a mano, in entrata e in uscita
 function blockCard(p) {
   const field = el("input", { id: "ban", autocomplete: "off", autocapitalize: "none", spellcheck: "false", placeholder: "Per esempio 203.0.113.0/24", maxlength: 49 }), say = saying(), n = p.blocked.length;
@@ -994,17 +1004,9 @@ Object.assign(pages, {
         v.full ? el("div", { class: "mute" }, "Ce ne sono altri, più vecchi: li trovi nel controller, in Logs.") : null,
         el("div", { class: "mute" }, "Li scrive Omada, nella sua lingua. EzyOpn li legge adesso dal controller e non li conserva.")];
     }
-    if (id === "controller") {
-      const k = o.controller, pre = k.state === "ok" || k.state === "unknown" ? null : await api("/api/preflight?kind=controller");
-      return [back("Wi-Fi", "#omada"), el("h1", {}, "Controller Omada"),
-        el("div", { class: "card" }, el("b", {}, { ok: "Hai l'ultima versione", unknown: "Non so ancora se c'è una versione nuova", ready: "Pronto per l'aggiornamento", stop: "Non aggiornarlo ancora", check: "C'è una versione nuova: prima controlla il sistema", unsure: "C'è una versione nuova, con qualche dubbio" }[k.state]),
-          el("div", { class: "mute" }, [k.now ? `Installata la ${k.now}` : "", pre ? `disponibile la ${k.new}` : "", pre && k.date ? "uscita il " + new Date(k.date).toLocaleDateString() : ""].filter(Boolean).join(", ")),
-          pre && k.notes ? el("a", { href: k.notes, target: "_blank", rel: "noopener noreferrer" }, "Note di TP-Link, in inglese") : null, k.error ? el("div", { class: "mute" }, "Ultimo controllo non riuscito: " + k.error) : null),
-        pre ? healthCard("Controllo prima di aggiornare", pre) : null,
-        pre ? el("div", { class: "card" }, el("b", {}, k.facts_at ? "Ripeti il controllo del container" : "Controlla il container del controller"), el("div", {}, "Java, MongoDB, sistema e spazio si vedono solo da lì. Dalla shell di Proxmox, in sola lettura:"), el("pre", {}, 'bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins.sh)" -- check omada'), k.facts_at ? el("div", { class: "mute" }, "Ultimo controllo " + when(k.facts_at) + ". Vale 30 giorni") : null) : null,
-        pre && k.state === "ready" ? el("div", { class: "card" }, el("b", {}, "Come aggiornare"), el("ol", {}, el("li", {}, "In Proxmox fai una copia del container del controller."), el("li", {}, "In Omada: Settings, Maintenance, Backup & Restore, esporta la configurazione."), el("li", {}, "Installa il pacchetto .deb seguendo le note di TP-Link."), el("li", {}, "Se EzyOpn dice che il certificato è cambiato, ripeti ezyopn --enable-omada."))) : null,
-        el("div", { class: "mute" }, "EzyOpn guarda una volta al giorno la pagina dei download di TP-Link, senza inviare niente di casa tua. Non installa il controller: quello lo fai tu.")];
-    }
+    if (id === "controller") return [back("Wi-Fi", "#omada"), el("h1", {}, "Controller Omada"), ...await keepCards(o.controller, "controller", "omada", "Java, MongoDB, sistema e spazio si vedono solo da lì. Dalla shell di Proxmox, in sola lettura:",
+      ["In Proxmox fai una copia del container del controller.", "In Omada: Settings, Maintenance, Backup & Restore, esporta la configurazione.", "Installa il pacchetto .deb seguendo le note di TP-Link.", "Se EzyOpn dice che il certificato è cambiato, ripeti ezyopn --enable-omada."]),
+      el("div", { class: "mute" }, "EzyOpn guarda una volta al giorno la pagina dei download di TP-Link, senza inviare niente di casa tua. Non installa il controller: quello lo fai tu.")];
     if (id) {
       const d = o.devices.find(x => x.mac === decodeURIComponent(id)), up = d && fw.found[d.mac];
       if (!d) return [back("Wi-Fi", "#omada"), el("h1", {}, "Apparecchio non trovato")];
@@ -1083,6 +1085,13 @@ Object.assign(pages, {
       d.rules.length ? el("h2", {}, "Regole da rivedere") : null,
       d.rules.length ? el("div", { class: "card list" }, ...d.rules.map(x => el("a", { class: "row", href: "#rules" }, el("div", {}, el("b", {}, x.sentence), el("small", {}, x.why)), "›"))) : null,
       d.done.length ? el("h2", {}, "Già decise") : null, d.done.length ? el("div", { class: "card list" }, ...d.done.map(x => info(x.sentence, when(x.ts), x.state))) : null];
+  },
+  async misp() {
+    const M = await api("/api/misp"), say = saying(), top = [back("Trappola", "#trap"), el("h1", {}, "MISP")];
+    if (!M.linked) return [...top, off("--enable-misp")];
+    return [...top, say, ...await keepCards(M.keep, "misp", "misp", "Spazio, memoria e metodo di aggiornamento si vedono solo da lì. Dalla shell di Proxmox, in sola lettura:",
+      ["In Proxmox fai uno snapshot del container di MISP.", "Se l'hai installato con misp-lxc: pct exec ID -- misp-update, con l'ID del container di MISP.", "Torna qui e premi «Cerca»: deve risultare la versione nuova."]),
+      el("div", { class: "card row1" }, el("div", { class: "mute" }, "EzyOpn guarda una volta al giorno le versioni su GitHub. Non installa MISP: quello lo fai tu."), act("Cerca", "", async () => { await api("/api/misp", { now: true }); await show(); }, say))];
   },
   async security() {
     const [list] = await Promise.all([api("/api/security"), getCaps()]), bad = list.filter(x => x.level === "warn").length, tag = { warn: "Da vedere", info: "Consiglio", ok: "A posto" };
@@ -1172,7 +1181,8 @@ Object.assign(pages, {
       : el("div", { class: "card" }, el("b", {}, M.ts ? (M.n === 1 ? "1 attaccante nell'evento di oggi" : `${num(M.n)} attaccanti nell'ultimo evento`) : "Il primo evento parte appena qualcuno attacca"),
         M.error ? el("div", { class: "warn" }, `${M.error}. Riprovo tra dieci minuti.`) : null, M.splunk_error ? el("div", { class: "warn" }, M.splunk_error) : null,
         el("div", { class: "mute" }, [M.ts && "Ultimo invio " + when(M.ts), M.threats_ts && `${num(M.threats)} indirizzi segnalati passati a Splunk`].filter(Boolean).join(", ")), M.bad ? el("div", { class: "mute" }, `${num(M.bad)} indirizzi confrontati con i collegamenti in corso: se un dispositivo di casa ne usa uno ti avviso, anche se il firewall lo lascia passare.`) : null,
-        M.old ? el("div", { class: "mute" }, "Per il confronto in Splunk aggiorna il suo plugin, nella shell di Proxmox.") : null, el("a", { href: M.url, target: "_blank", rel: "noopener noreferrer" }, "Apri MISP"))];
+        M.old ? el("div", { class: "mute" }, "Per il confronto in Splunk aggiorna il suo plugin, nella shell di Proxmox.") : null, el("a", { href: M.url, target: "_blank", rel: "noopener noreferrer" }, "Apri MISP")),
+      M.linked && M.keep.now ? el("a", { class: "card row1" + (M.keep.state === "stop" ? " warn" : ""), href: "#misp" }, el("div", {}, el("b", {}, "Versione di MISP"), el("div", { class: "mute" }, `Versione ${M.keep.now}` + ({ ok: ", aggiornata", ready: `. Pronto per la ${M.keep.new}`, stop: `. La ${M.keep.new} non è ancora adatta al tuo sistema`, check: `. C'è la ${M.keep.new}: prima controlla il sistema`, unsure: `. C'è la ${M.keep.new}` }[M.keep.state] || ""))), "›") : null];
     const pick = (text, ask) => [picks(d.offer.map(o => [o.port, o.name, "Porta " + o.port]), f.ports, v => f.ports = v), el("div", { class: "mute" }, "Per quanto"), opts([[1440, "1 giorno"], [10080, "1 settimana"], [0, "Senza scadenza"]], f.minutes, v => f.minutes = v),
       sealed ? act(text, "main", async () => { if (!confirm(`${ask}\n\nPorte: ${f.ports.join(", ")}`)) return show(); await api("/api/trap", { ports: f.ports, minutes: f.minutes }); form = null; await show(); }, say) : el("div", { class: "mute" }, "Prima deve risultare chiusa nel suo recinto.")];
     return [up(), el("div", {}, el("h1", {}, "Trappola"), el("div", { class: "mute" }, d.on ? `Accesa${d.ip ? " su " + d.ip : ""}. ${d.open.length ? "Visibile da Internet" : "Visibile solo in casa"}` : d.error ? "Non risponde" : "In attesa")), say,

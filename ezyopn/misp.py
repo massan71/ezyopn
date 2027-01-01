@@ -11,7 +11,9 @@ from . import events
 from .apps import PluginError
 from .inventory import clean
 from .protect import TORRENT, outside
+from .rules import RuleError
 from .share import CVE, kinds
+from .upkeep import MispKeep
 
 log = logging.getLogger("misp")
 DAY, EVERY, HOUR, PAGE, MOST, PART = 86400, 600, 3600, 10_000, 200_000, 20_000
@@ -79,6 +81,7 @@ class Bridge(threading.Thread):
     def __init__(self, svc, misp):
         super().__init__(daemon=True, name="misp")
         self.svc, self.store, self.misp, self.error, self.splunk_error, self.due = svc, svc.store, misp, None, None, 0
+        self.upkeep, self.version = MispKeep(svc.store, self.said), svc.store.meta("misp_version")
         self.list, self.sent, self.bad, self.met = [], True, {}, {}  # bad: {indirizzo: chi lo segnala}; met: chi si e' gia' collegato, e quando
 
     def root(self):
@@ -187,9 +190,26 @@ class Bridge(threading.Thread):
             e = {"src": dev["ip"], "sport": int(r["src_port"]) if str(r.get("src_port")).isdigit() else None, "dst": ip, "dport": port, "action": "pass", "proto": clean(r.get("proto"), 10) or "ip", "direction": "in", "interface": clean(r.get("interface"), 30), "tracker": "ezyopn-misp", "rule": "", "ipver": "6" if ":" in ip else "4"}
             self.store.push([events.firewall(e, self.svc.by_ip, self.svc.name)])
 
+    def said(self, text, push=False):
+        self.svc.audit(text, "app")
+        if push: self.svc.notify.push("health", "Aggiornamenti", text, page="misp")
+
+    def mind(self, t=None):
+        """La versione di MISP, e una volta al giorno se ce n'e' una nuova."""
+        v = clean(self.misp.call("/servers/getVersion").get("version"), 20)
+        if v and v != self.version: self.version = v; self.store.set_meta("misp_version", v)
+        self.upkeep.mind(v, t or time.time())
+
+    def save(self, b):
+        """Cerca adesso."""
+        self.store.set_meta("misp_new_at", 0)
+        try: self.mind()
+        except MispError as e: raise RuleError(str(e)[:1].upper() + str(e)[1:]) from None
+        return self.view()
+
     def view(self):
         a, b = self.store.meta("misp_last") or {}, self.store.meta("misp_threats") or {}
-        return {"linked": True, "url": self.misp.url, "error": self.error, "ts": a.get("ts"), "day": a.get("day"), "n": a.get("n", 0),
+        return {"linked": True, "keep": self.upkeep.view(self.version), "url": self.misp.url, "error": self.error, "ts": a.get("ts"), "day": a.get("day"), "n": a.get("n", 0),
                 "bad": len(self.bad), "splunk": bool(self.svc.logs and self.svc.feed and self.svc.feed.level >= 3), "old": bool(self.svc.feed and self.svc.feed.level == 3), "splunk_error": self.splunk_error, "threats": b.get("n"), "threats_ts": b.get("ts")}
 
     def run(self):
@@ -200,6 +220,7 @@ class Bridge(threading.Thread):
                 if time.time() >= self.due:
                     self.fetch()
                     self.due = time.time() + HOUR
+                    self.mind()
                 try: self.pass_on(); self.splunk_error = None
                 except PluginError as e: self.splunk_error = str(e)[:200]
                 self.error = None

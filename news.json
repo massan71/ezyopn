@@ -1,4 +1,16 @@
 {
+ "0.84": {
+  "en": [
+   "MISP: an alert when a new version is out, with the same health check as the Omada controller: space, memory, how it is updated.",
+   "Health check of the containers: it finds them on every node of the Proxmox cluster.",
+   "Omada controller: a system newer than those listed by TP-Link, such as Debian 13, is now a note and no longer a stop."
+  ],
+  "it": [
+   "MISP: un avviso quando esce una versione nuova, con lo stesso controllo di salute del controller Omada: spazio, memoria, metodo di aggiornamento.",
+   "Controllo dei container: li trova su tutti i nodi del cluster Proxmox.",
+   "Controller Omada: un sistema più nuovo di quelli indicati da TP-Link, come Debian 13, adesso è una nota e non più un blocco."
+  ]
+ },
  "0.83": {
   "en": [
    "A health check before every update: EzyOpn, OPNsense, access points and switches. If something has to be fixed first, the update does not start and it tells you what.",

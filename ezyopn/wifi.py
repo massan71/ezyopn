@@ -275,7 +275,6 @@ class Wifi:
         """La versione del controller, e una volta al giorno se ce n'e' una nuova."""
         v = self.box.info()["version"]
         if v and v != self.version: self.version = v; self.store.set_meta("omada_version", v)
-        if now - (self.store.meta("omada_new_at") or 0) > DAY: self.store.set_meta("omada_new_at", now); self.upkeep.look(v, now)
-        else: self.upkeep.tell(v, now)
+        self.upkeep.mind(v, now)
 
     def _flags(self): self.plain = self.box.guests() or {"": None}

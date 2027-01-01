@@ -472,6 +472,8 @@ pct exec 105 -- /usr/local/sbin/ezyopn --enable-misp
 - **At home:** EzyOpn itself compares those addresses with the connections in progress. If a device uses one you get an alert, even if the firewall lets it through and even without Splunk. No new rule in OPNsense. Connections are read every half minute: a very short one can be missed. The exchanges of devices with «Bittorrent OK» are noted without an alert.
 - **The key:** use a dedicated user, never the administrator's. The certificate is recognised by its fingerprint, which you confirm during the setup.
 
+Once a day EzyOpn looks for a new version of MISP and, with `plugins.sh` and `-- check misp`, whether its container is ready. It does not update it by itself.
+
 Do not have one? [misp-lxc](https://github.com/massan71/misp-lxc) creates a small MISP in a container on Proxmox, with the most common public feeds already on.
 
 ### Claude

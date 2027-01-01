@@ -3,7 +3,7 @@
 #   menu:             bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins.sh)"
 #   Italian:          add  -- it
 #   Claude in Splunk: add  -- claude splunk
-#   before updating the Omada controller, is the system ready? add  -- check omada
+#   before updating the Omada controller or MISP, is the system ready? add  -- check omada  or  -- check misp
 #   without the menu: add  -- install|update|remove PLUGIN...     (trap logs splunk ntopng gluetun)
 # Each plugin keeps its own script in plugins/: this one shows what is installed and runs them, always from the latest release.
 set -euo pipefail
@@ -23,7 +23,7 @@ EZY=
 while read -r id; do
   if pct exec "$id" -- test -d /opt/ezyopn 2>/dev/null </dev/null; then EZY=$id; break; fi
 done < <(pct list | awk 'NR>1 && $2=="running" {print $1}')
-[ -n "$EZY" ] || [ "$*" = "check omada" ] || die "no running container with EzyOpn found. Install EzyOpn first, with proxmox.sh" "non trovo un container acceso con EzyOpn. Installa prima EzyOpn, con proxmox.sh"
+[ -n "$EZY" ] || [[ "$*" =~ ^check\ (omada|misp)$ ]] || die "no running container with EzyOpn found. Install EzyOpn first, with proxmox.sh" "non trovo un container acceso con EzyOpn. Installa prima EzyOpn, con proxmox.sh"
 ezy() { pct exec "$EZY" -- /usr/local/sbin/ezyopn "$@"; }
 if [ -z "${EZYOPN_LANG:-}" ] && [ -n "$EZY" ]; then EZYOPN_LANG=$(ezy --lang 2>/dev/null </dev/null || true); [ "$EZYOPN_LANG" = it ] || EZYOPN_LANG=en; export EZYOPN_LANG; fi
 
@@ -100,36 +100,47 @@ echo "disk=$(df -Pm "$b" | awk 'NR==2 {print $4}')"; echo "memory=$(awk '/MemTot
 echo "package=$(dpkg-query -W -f '${Version}' omadac 2>/dev/null || true)"
 SH
 }
-seek_omada() { # lo script che cerca il controller in un nodo: stampa nodo, container e righe chiave=valore. Solo lettura
-  cat <<'NODE'
+misp_facts() {
+  cat <<'SH'
+b=/var/www/MISP
+. /etc/os-release; echo "os=$ID"; echo "release=$VERSION_ID"; echo "arch=$(uname -m)"
+echo "disk=$(df -Pm "$b" | awk 'NR==2 {print $4}')"; echo "memory=$(awk '/MemTotal/ {print int($2 / 1024)}' /proc/meminfo)"
+if [ -x /usr/local/sbin/misp-update ]; then echo updater=1; else echo updater=0; fi
+echo "pending=$(LC_ALL=C apt-get -s -q upgrade 2>/dev/null | grep -c '^Inst ')"
+SH
+}
+seek() { # seek omada|misp: lo script che cerca il controller in un nodo: stampa nodo, container e righe chiave=valore. Solo lettura
+  sed "s#DOVE#$(where "$1")#" <<'NODE'
 for id in $(pct list 2>/dev/null | awk 'NR>1 && $2=="running" {print $1}'); do
-  pct exec "$id" -- test -d /opt/tplink/EAPController 2>/dev/null </dev/null || continue
+  pct exec "$id" -- test -d DOVE 2>/dev/null </dev/null || continue
   echo "node=$(hostname -s)"; echo "ct=$id"
   pct exec "$id" -- sh <<'SH'
 NODE
-  omada_facts
+  "$1_facts"
   printf 'SH\nexit 0\ndone\n'
 }
+where() { if [ "$1" = omada ]; then echo /opt/tplink/EAPController; else echo /var/www/MISP; fi; }
 other_nodes() { # gli altri nodi accesi del cluster, "nome indirizzo"
   [ -r /etc/pve/.members ] || return 0
   grep -oE '"[A-Za-z0-9-]+": *\{[^{}]*"online": *1[^{}]*"ip": *"[0-9a-fA-F.:]+"' /etc/pve/.members | sed -E 's/^"([^"]+)".*"ip": *"([^"]+)"$/\1 \2/' | awk -v me="$(hostname -s)" '$1 != me' || true
 }
-check_omada() {
-  local out node ip keys shut=''
-  say "Looking for the Omada controller. Reading only, nothing changes." "Cerco il controller Omada. Solo lettura, non cambia niente."
-  out=$(seek_omada | bash) || out=
+check() { # check omada|misp
+  local out node ip keys shut='' name=MISP
+  [ "$1" = misp ] || name=$(t "the Omada controller" "il controller Omada")
+  say "Looking for $name. Reading only, nothing changes." "Cerco $name. Solo lettura, non cambia niente."
+  out=$(seek "$1" | bash) || out=
   if [ -z "$out" ]; then
     while read -r node ip <&3; do
       echo "  $node..."
       keys=(); if [ -r "/etc/pve/nodes/$node/ssh_known_hosts" ]; then keys=(-o "UserKnownHostsFile=/etc/pve/nodes/$node/ssh_known_hosts" -o GlobalKnownHostsFile=none); fi
       # la chiave del cluster, che Proxmox usa gia' tra i suoi nodi
-      out=$(seek_omada | ssh -o BatchMode=yes -o ConnectTimeout=6 -o "HostKeyAlias=$node" ${keys[@]+"${keys[@]}"} "root@$ip" bash -s) || { shut+=" $node"; out=; }
+      out=$(seek "$1" | ssh -o BatchMode=yes -o ConnectTimeout=6 -o "HostKeyAlias=$node" ${keys[@]+"${keys[@]}"} "root@$ip" bash -s) || { shut+=" $node"; out=; }
       [ -z "$out" ] || break
     done 3< <(other_nodes)
   fi
   if [ -z "$out" ]; then
     [ -z "$shut" ] || say "These nodes did not answer:$shut. Run the same command in their shell." "Questi nodi non hanno risposto:$shut. Lancia lo stesso comando nella loro shell."
-    die "no running container with the Omada software controller found. If it is in a virtual machine or in Docker, this check cannot see it" "non trovo un container acceso con il controller Omada software. Se è in una macchina virtuale o in Docker, questo controllo non lo vede"
+    die "no running container with $name found. If it is in a virtual machine or in Docker, this check cannot see it" "non trovo un container acceso con $name. Se è in una macchina virtuale o in Docker, questo controllo non lo vede"
   fi
   node=$(sed -n 's/^node=//p' <<<"$out")
   say "Found: node $node, container $(sed -n 's/^ct=//p' <<<"$out")." "Trovato: nodo $node, container $(sed -n 's/^ct=//p' <<<"$out")."
@@ -137,14 +148,14 @@ check_omada() {
   printf '%s\n\n' "$out"
   if [ -z "$EZY" ]; then
     say "EzyOpn is not on this node. In the shell of its node, paste this (with its ID instead of 105):" "EzyOpn non è su questo nodo. Nella shell del suo nodo incolla questo (con il suo ID al posto di 105):"
-    echo; echo "echo '$(tr '\n' ' ' <<<"$out")' | tr ' ' '\n' | pct exec 105 -- /usr/local/sbin/ezyopn --omada-facts"; return
+    echo; echo "echo '$(tr '\n' ' ' <<<"$out")' | tr ' ' '\n' | pct exec 105 -- /usr/local/sbin/ezyopn --$1-facts"; return
   fi
-  printf '%s\n' "$out" | pct exec "$EZY" -- /usr/local/sbin/ezyopn --omada-facts 2>/dev/null || say "EzyOpn did not read them: update it to 0.83 or later from the app, then repeat." "EzyOpn non li ha letti: aggiornalo dall'app alla 0.83 o successiva, poi ripeti."
+  printf '%s\n' "$out" | pct exec "$EZY" -- /usr/local/sbin/ezyopn "--$1-facts" 2>/dev/null || say "EzyOpn did not read them: update it to 0.84 or later from the app, then repeat." "EzyOpn non li ha letti: aggiornalo dall'app alla 0.84 o successiva, poi ripeti."
 }
 
 if [ $# -gt 0 ]; then
   do=$1; shift
-  if [ "$do" = check ]; then [ "$*" = omada ] || die "check only works with omada" "check funziona solo con omada"; check_omada; exit; fi
+  if [ "$do" = check ]; then [[ "$*" =~ ^(omada|misp)$ ]] || die "check only works with omada or misp" "check funziona solo con omada o misp"; check "$1"; exit; fi
   [[ "$do" =~ ^(install|update|remove|copy|claude)$ ]] && [ $# -gt 0 ] || die "write install, update or remove, then the plugins: ${PLUGINS[*]}" "scrivi install, update o remove, poi i plugin: ${PLUGINS[*]}"
   if [ "$do" = claude ] && [ "$*" != splunk ]; then die "claude only works with splunk" "claude funziona solo con splunk"; fi
   for p in "$@"; do [[ " ${PLUGINS[*]} " == *" $p "* ]] || die "unknown plugin: $p" "plugin sconosciuto: $p"; done

@@ -1502,6 +1502,17 @@ class EndToEnd(unittest.TestCase):
         self.assertRaises(SystemExit, take, "boh"); o = take(good.replace("java=21", "java=17")); self.assertIn("NO  Java", o); self.assertIn("Non aggiornare ancora", o); K.tell("6.3.0.112"); self.assertIn("serve la 21", said[-1])
         self.assertIn("pronto", take(good)); K.tell("6.3.0.112"); K.tell("6.3.0.112"); self.assertEqual(len(said), 3); self.assertIn("pronto", said[-1]); self.assertEqual(K.view("6.3.0.112", t + 31 * 86400)["state"], "check"); K.tell("6.3.0.112", t + 31 * 86400); self.assertEqual((len(said), K.view("6.4.0.57")["state"]), (3, "ok"))
 
+    def test_misp_keep(self):
+        from ezyopn import upkeep as U
+        T = lambda *v: json.dumps([{"name": x} for x in v]); tags = T("v3.0.10", "v3.0.9", "v3.1.0-rc1", "v2.5.57", "boh"); L = lambda now, t=tags: U.misp_latest(t, now)["version"]
+        self.assertEqual((L("3.0.2"), L("3.0.10"), L("2.5.50"), L("2.5.57")), ("3.0.10", "3.0.10", "2.5.57", "3.0.10")); self.assertRaises(ValueError, U.misp_latest, "[]", "3.0.2")
+        good = "disk=9000\nmemory=3072\nupdater=1\npending=12\n"; red = lambda now, text: [(c["what"], c["ok"]) for c in U.misp_checks(now, "3.0.10", U.facts(text)) if c["ok"] is not True]
+        self.assertEqual(red("3.0.2", good), []); self.assertEqual(red("2.5.57", "disk=100\nmemory=1024\nupdater=0"), [("Versione di partenza", None), ("Come si aggiorna", None), ("Spazio libero", False), ("Memoria", None)])
+        st, said, t = Store(self.d + "/mk.db"), [], time.time(); K = U.MispKeep(st, lambda x, push: said.append(x)); U.fetch.side_effect = lambda u: iter([tags]); K.mind("3.0.2", t); n = U.fetch.call_count; K.mind("3.0.2", t + 60); self.assertEqual((U.fetch.call_count, len(said), K.view("3.0.2")["state"]), (n, 1, "check")); K.mind("3.0.2", t + 90000); self.assertEqual(U.fetch.call_count, n + 1)
+        st.set_meta("misp_version", "3.0.2"); cfg = self.d + "/m.toml"; open(cfg, "w").write(f'database = "{self.d}/mk.db"\n'); o = io.StringIO()
+        with unittest.mock.patch("sys.stdin", io.StringIO(good)), unittest.mock.patch("sys.stdout", o): U.take(cfg, "misp")
+        self.assertIn("MISP: hai la 3.0.2, è uscita la 3.0.10", o.getvalue()); K.tell("3.0.2"); self.assertIn("pronto", said[-1]); self.assertEqual(K.view("3.0.10")["state"], "ok"); self.assertIsNone(st.meta("omada_facts"))
+
     def test_preflight(self):
         port = self.omadas(me := {"devices": [dict(d) for d in self.OMADA], "clients": [], "fw": "9.9"})
         with unittest.mock.patch.dict(os.environ, {"EZYOPN_OMADA_SECRET": "s" * 32}), unittest.mock.patch("ezyopn.omada.address", lambda h: "127.0.0.1"): s, th = self.controlled(omada={"enabled": True, "host": "192.168.1.9", "port": port, "fingerprint": self.fp, "controller": "ab12cd34ef56", "client": "cliente", "site": "sito1"})

@@ -1,4 +1,4 @@
-"""Controllo di salute prima di ogni aggiornamento: EzyOpn, OPNsense, access point e switch, controller Omada. Se qualcosa e' rosso l'aggiornamento non parte."""
+"""Controllo di salute prima di ogni aggiornamento: EzyOpn, OPNsense, access point e switch, controller Omada, MISP. Se qualcosa e' rosso l'aggiornamento non parte."""
 import logging, os, shutil, time
 from . import health
 from .inventory import plain
@@ -83,12 +83,21 @@ class Preflight:
         gone = [d["name"] for d in o.devices if d["state"] != "ok"]
         return [("Controller Omada", not o.error, "Risponde" if not o.error else plain(o.error))] + out + [("Access point e switch", None if gone else True, "Non collegati: " + ", ".join(gone) if gone else "Tutti collegati")]
 
+    def misp(self):
+        M = self.svc.misp
+        v = M.upkeep.view(M.version)
+        out = [("MISP", not M.error, "Risponde" if not M.error else plain(M.error))] + [(x["what"], x["ok"], x["text"]) for x in v["checks"]]
+        if v.get("fresh") is False: out.append(("Container di MISP", False, "Non ancora controllato: usa il comando qui sotto"))
+        if v["api"] is not None: out.append(("Comandi usati da EzyOpn", True if v["api"] else None, "Stessa serie, la 3.0: non dovrebbero cambiare" if v["api"] else "Non verificati con questa versione"))
+        return out
+
     def view(self, q):
         kind, m = q.get("kind"), str(q.get("mac") or "").lower()
-        if kind not in ("ezyopn", "opnsense", "omada", "controller"): raise KeyError("kind")
+        if kind not in ("ezyopn", "opnsense", "omada", "controller", "misp"): raise KeyError("kind")
         if kind in ("omada", "controller") and not self.svc.omada: raise RuleError("Omada non è collegato.")
+        if kind == "misp" and not self.svc.misp: raise RuleError("MISP non è collegato.")
         if kind == "opnsense": self.svc.need()
-        own = {"ezyopn": self.ezyopn, "opnsense": self.opnsense, "controller": self.controller}.get(kind)
+        own = {"ezyopn": self.ezyopn, "opnsense": self.opnsense, "controller": self.controller, "misp": self.misp}.get(kind)
         rows = part(self.common, kind) + (part(own) if own else part(self.apparatus, m)) + part(self.parts)
         word = "stop" if any(ok is False for _, ok, _ in rows) else "warn" if any(ok is None for _, ok, _ in rows) else "ready"
         return {"word": word, "items": [{"what": a, "ok": b, "text": c} for a, b, c in rows]}
