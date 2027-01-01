@@ -1349,6 +1349,7 @@ class EndToEnd(unittest.TestCase):
             os.remove(k.path); down.add("linode"); k.index = {}; k.download(); self.assertIn("non scaricati", k.error); self.assertIsNone(k.service("93.184.1.1")); down.clear(); k.download(); self.assertIsNone(k.error)
             # a mano si puo', ma prima si avvisa
             self.assertEqual(s.protect.block({"ip": "104.17.1.1", "on": True}), {"ask": "Cloudflare"}); self.assertEqual(s.protect.settings()["blocked"], [])
+            self.assertEqual([k.within(x) for x in ("104.17.1.0/24", "104.0.0.0/8", "93.184.216.0/24", "45.66.77.0/24")], ["Cloudflare", "Cloudflare", None, None]); self.assertEqual(s.protect.block({"ip": "104.17.1.0/24", "on": True}), {"ask": "Cloudflare"})
             s.protect.block({"ip": "104.17.1.1", "on": True, "sure": True}); self.assertEqual([x["ip"] for x in s.protect.settings()["blocked"]], ["104.17.1.1"])
             s.trap = object(); s.store.set_meta("shield", {"on": True})
             for ip in ("104.17.1.1", "93.184.216.34", "93.184.216.70"): s.store.write("INSERT INTO trap VALUES(?,?,?,?,?,?,?,?,?,?,?)", (ip, t - 40000, t - 30000, ip, "", 0, "", "bot", 1, json.dumps({"flaws": [{"cve": "CVE-2026-142748", "name": "NemesIIS"}]}), 0))
@@ -2537,7 +2538,12 @@ class EndToEnd(unittest.TestCase):
             # il blocco: un elenco, due regole, collegamenti chiusi; rifiutato torna come prima; tolto l'ultimo sparisce tutto
             P_.block({"ip": "93.184.216.34", "on": True, "mac": self.CAM}); self.assertEqual(self.by_name("_bad_mine")["content"], "93.184.216.34"); mine = [r for r in self.rules.values() if r["sequence"] in ("70060", "70061")]; self.assertEqual(sorted((r["action"], r["source_net"].endswith("_bad_mine"), r["destination_net"].endswith("_bad_mine")) for r in mine), [("block", False, True), ("block", True, False)]); self.assertIn(("/api/diagnostics/firewall/kill_states", {"filter": cam}), self.posts)
             P_.block({"ip": "93.184.216.35", "on": True}); self.assertEqual(len([r for r in self.rules.values() if r["sequence"] == "70060"]), 1); real = s.fw.arp; s.fw.arp = unittest.mock.Mock(side_effect=OpnError("muto")); self.assertRaises(OpnError, P_.block, {"ip": "93.184.216.36", "on": True}); s.fw.arp = real; self.assertEqual(self.by_name("_bad_mine")["content"], "93.184.216.34\n93.184.216.35"); self.assertEqual([x["ip"] for x in P_.settings()["blocked"]], ["93.184.216.34", "93.184.216.35"])
-            for bad in ("192.168.1.1", "8.8.8.8", "93.184.216.0/24", "x", "127.0.0.1", "093.184.216.34"): self.assertRaises(rules.RuleError, P_.block, {"ip": bad, "on": True})
+            for bad in ("192.168.1.1", "8.8.8.8", "93.184.0.0/16", "192.168.1.0/24", "8.8.8.0/24", "1.2.3.4/32", "x/24", "x", "127.0.0.1", "093.184.216.34"): self.assertRaises(rules.RuleError, P_.block, {"ip": bad, "on": True})
+            # una rete intera: cambia il tipo dell'elenco, e torna com'era quando si toglie
+            A_ = lambda: (self.by_name("_bad_mine")["type"], self.by_name("_bad_mine")["content"]); self.assertEqual(A_()[0], "host"); self.assertEqual(P_.block({"ip": " 45.66.77.9/24", "on": True})["ip"], "45.66.77.0/24"); P_.block({"ip": "45.66.77.0/24", "on": True})
+            self.assertEqual(A_(), ("network", "93.184.216.34\n93.184.216.35\n45.66.77.0/24")); self.assertEqual(len([r for r in self.rules.values() if r["sequence"] in ("70060", "70061")]), 2)
+            s.v6["aa"] = ["2a01:4f8:1:2::5", "fe80::1%em0"]; self.assertRaises(rules.RuleError, P_.block, {"ip": "2a01:4f8:1::/48", "on": True}); del s.v6["aa"]
+            P_.block({"ip": "45.66.77.0/24", "on": False}); self.assertEqual(A_(), ("host", "93.184.216.34\n93.184.216.35"))
             for x in ("93.184.216.34", "93.184.216.35"): P_.block({"ip": x, "on": False})
             self.assertIsNone(self.by_name("_bad_mine")); self.assertEqual([r for r in self.rules.values() if r["sequence"] in ("70060", "70061")], [])
             db.close(); shutil.rmtree(d + "/data/3"); P_.save({"signs": False})

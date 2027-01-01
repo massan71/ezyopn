@@ -67,7 +67,7 @@ A simple app to see, govern and defend your network with [OPNsense](https://opns
 
 **Defend**
 
-- **Protection:** blocks known dangerous addresses, with the lists of [Red Pill](https://github.com/massan71/breach-monitor) and others and with CrowdSec. It alerts you if a device scans, and reads Suricata's alerts on malware and known flaws.
+- **Protection:** blocks known dangerous addresses, with the lists of [Red Pill](https://github.com/massan71/breach-monitor) and others and with CrowdSec. It alerts you if a device scans, and reads Suricata's alerts on malware and known flaws. You can block an address or a whole network by hand.
 - **Checks:** ports open from the Internet, exposed devices, OPNsense updates, and what to fix first.
 - **[Trap](#plugin-trap), optional:** a fake Windows Server with IIS, an MCP server and an AI model, closed in a container that cannot open connections. It exposes who is snooping at home and, if you open it to the Internet, who attacks from outside. It recognises AI agents by how they behave and by the public signatures of [ThreatDefence](https://github.com/ThreatDefence/agentic-attack-detections), updated every day.
 - **Shield:** blocks by itself, for a limited time, whoever attacks the trap. Off until you turn it on.

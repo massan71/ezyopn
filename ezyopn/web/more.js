@@ -113,7 +113,7 @@ async function blockList(key, title, on) {
   const all = (await api("/api/filters")).scopes[0].on;
   await api("/api/filters", { scope: "all", on: on ? [...new Set([...all, key])] : all.filter(k => k !== key) });
 }
-const blockIp = (ip, mac) => confirm(`Bloccare ${ip} per tutta la casa?\n\nNessun dispositivo potrà più parlarci. Se è condiviso, si fermano anche altri siti che lo usano. Lo togli quando vuoi dalla pagina Protezione.`) ? api("/api/protection/block", { ip, on: true, mac }).then(r => !r.ask || (confirm(`Attenzione: ${ip} è di ${r.ask}, un servizio usato da moltissimi siti e app.\n\nBloccarlo può fermare cose che usi ogni giorno. Bloccarlo lo stesso?`) ? api("/api/protection/block", { ip, on: true, mac, sure: true }).then(() => true) : false)) : false;
+const blockIp = (ip, mac) => confirm(ip.includes("/") ? `Bloccare tutta la rete ${ip}?\n\nNessuno dei suoi indirizzi potrà più entrare, e nessun dispositivo di casa potrà parlarci. Lo togli quando vuoi dalla pagina Protezione.` : `Bloccare ${ip} per tutta la casa?\n\nNessun dispositivo potrà più parlarci. Se è condiviso, si fermano anche altri siti che lo usano. Lo togli quando vuoi dalla pagina Protezione.`) ? api("/api/protection/block", { ip, on: true, mac }).then(r => !r.ask || (confirm(`Attenzione: ${ip} è di ${r.ask}, un servizio usato da moltissimi siti e app.\n\nBloccarlo può fermare cose che usi ogni giorno. Bloccarlo lo stesso?`) ? api("/api/protection/block", { ip, on: true, mac, sure: true }).then(() => true) : false)) : false;
 // Uscita da una VPN con il plugin di gluetun. Le credenziali restano solo in questa pagina finché non partono verso il modulo.
 const PLUGIN_VPN = 'bash -c "$(curl -fsSL https://raw.githubusercontent.com/massan71/ezyopn/main/plugins.sh)" -- install gluetun';
 const SECRETS = { private_key: ["Chiave privata WireGuard", "44 caratteri, finisce con ="], preshared_key: ["Chiave condivisa", "44 caratteri, finisce con ="], addresses: ["Indirizzo assegnato dal provider", "Per esempio 10.64.0.2/32"], user: ["Utente del servizio", ""], password: ["Password del servizio", ""],
@@ -342,6 +342,15 @@ function vtCard(p, sw) {
     p.virustotal.error ? el("div", { class: "warn" }, p.virustotal.error + ".") : null,
     el("form", { class: "stack", onsubmit: async e => { e.preventDefault(); const go = e.submitter; go.disabled = true; say.textContent = ""; try { found.replaceChildren(...(await api("/api/verify", { target: field.value })).results.map(vtRow)); } catch (x) { fail(x, say); } go.disabled = false; } }, el("label", { for: "vt" }, "Sito o indirizzo da verificare"), field, el("button", {}, "Verifica"), found, say),
     el("div", { class: "mute" }, `Ricerche di oggi: ${p.virustotal.today} su 500`));
+}
+// Un indirizzo o una rete intera da bloccare a mano, in entrata e in uscita
+function blockCard(p) {
+  const field = el("input", { id: "ban", autocomplete: "off", autocapitalize: "none", spellcheck: "false", placeholder: "Per esempio 203.0.113.0/24", maxlength: 49 }), say = saying(), n = p.blocked.length;
+  return el("details", { class: "card", ...(n && { open: "" }) }, el("summary", {}, el("b", {}, n ? `Bloccati da te, ${n}` : "Blocca un indirizzo o una rete")),
+    el("form", { class: "stack", onsubmit: async e => { e.preventDefault(); const go = e.submitter, x = field.value.trim(); if (!x) return; go.disabled = true; say.textContent = ""; try { if (await blockIp(x)) return await show(); } catch (x) { fail(x, say); } go.disabled = false; } },
+      el("label", { for: "ban" }, "Indirizzo o rete di Internet"), field, el("button", {}, "Blocca"), say),
+    el("div", { class: "mute" }, "Vale per tutta la casa, in entrata e in uscita. Utile quando gli attacchi arrivano da molti indirizzi della stessa rete."),
+    n ? el("div", {}, ...p.blocked.slice().reverse().map(x => el("div", { class: "row" }, el("div", {}, el("b", {}, x.ip), el("small", {}, when(x.ts))), act("Togli", "", async () => { await api("/api/protection/block", { ip: x.ip, on: false }); await show(); }, say)))) : null);
 }
 // Sul singolo dispositivo: accesso d'emergenza, appunti, accensione
 function rescueCard(d) {
@@ -1314,7 +1323,7 @@ Object.assign(pages, {
         "Accendere i segnali di ntopng?\n\nIl plugin analizza la copia del traffico di casa. Le app usate restano spente, se lo sono.")
         : el("a", { class: "card row1", href: "#apps" }, el("div", {}, el("b", {}, "Segnali di ntopng"), el("div", { class: "mute" }, "Facoltativi: servono i dati del plugin")), "›"),
       vtCard(p, sw),
-      p.blocked.length ? el("details", { class: "card" }, el("summary", {}, el("b", {}, `Indirizzi bloccati da te, ${p.blocked.length}`)), el("div", {}, ...p.blocked.slice().reverse().map(x => el("div", { class: "row" }, el("div", {}, el("b", {}, x.ip), el("small", {}, when(x.ts))), act("Togli", "", async () => { await api("/api/protection/block", { ip: x.ip, on: false }); await show(); }, say))))) : null,
+      caps.control ? blockCard(p) : null,
       p.trap ? el("a", { class: "card row1", href: "#trap" }, el("div", {}, el("b", {}, "Trappola"), el("div", { class: "mute" }, `${num(p.trap)} ${p.trap === 1 ? "evento" : "eventi"} in 7 giorni, contati a parte: la attaccano apposta`)), "›") : null,
       p.events.length ? el("h2", {}, "Ultimi eventi") : null,
       p.events.length ? el("div", { class: "card list" }, ...p.events.map(e => el(e.mac ? "a" : "div", { class: "row", ...(e.mac && { href: "#device/" + encodeURIComponent(e.mac) }) }, el("div", { class: "grow" }, el("b", { class: "key" }, el("i", { class: cls[e.cat] }), e.mac ? distinct(e) : "Dispositivo non noto"), e.text, el("small", {}, [e.detail, e.other, when(e.ts)].filter(Boolean).join(", "))), el("div", { class: "num" }, num(e.n))))) : null,

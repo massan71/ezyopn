@@ -74,6 +74,12 @@ class Known(threading.Thread):
 
     def service(self, ip): return x["name"] if (x := self.find(ip)) and x["kind"] == "service" else None
 
+    def within(self, net):
+        """Il primo servizio usato da tutti che ha indirizzi dentro questa rete."""
+        n = ipaddress.ip_network(net)
+        if x := self.service(n[0]): return x
+        return next((r[2] for r in self.index.get(("service", n.version), ([], [], []))[1] if r[0] <= int(n[-1]) and r[1] >= int(n[0]) and not self._in("rent", ipaddress.ip_address(max(r[0], int(n[0]))))), None)
+
     def load(self):
         try:
             with open(self.path, encoding="utf-8") as f: d = json.load(f)

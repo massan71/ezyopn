@@ -1,4 +1,12 @@
 {
+ "0.80": {
+  "en": [
+   "Protection: you can block a whole Internet network by hand, such as 203.0.113.0/24, inbound and outbound. Useful when attacks keep coming from neighbouring addresses."
+  ],
+  "it": [
+   "Protezione: puoi bloccare a mano un'intera rete di Internet, per esempio 203.0.113.0/24, in entrata e in uscita. Utile quando gli attacchi arrivano di continuo da indirizzi vicini."
+  ]
+ },
  "0.79": {
   "en": [
    "MISP: an alert if a device at home connects to a reported address, even when the firewall lets it through. No new rule in OPNsense, and it works without Splunk too.",

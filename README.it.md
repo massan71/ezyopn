@@ -67,7 +67,7 @@ Un'app semplice per vedere, governare e difendere la tua rete con [OPNsense](htt
 
 **Difendere**
 
-- **Protezione:** blocca indirizzi pericolosi noti, con gli elenchi di [Red Pill](https://github.com/massan71/breach-monitor) e altri e con CrowdSec. Avvisa se un dispositivo fa scansioni, e legge gli avvisi di Suricata su malware e falle note.
+- **Protezione:** blocca indirizzi pericolosi noti, con gli elenchi di [Red Pill](https://github.com/massan71/breach-monitor) e altri e con CrowdSec. Avvisa se un dispositivo fa scansioni, e legge gli avvisi di Suricata su malware e falle note. Puoi bloccare a mano un indirizzo o una rete intera.
 - **Controlli:** porte aperte da Internet, dispositivi esposti, aggiornamenti di OPNsense, e cosa sistemare prima.
 - **[Trappola](#plugin-trappola), facoltativa:** un finto Windows Server con IIS, un server MCP e un modello AI, chiusi in un container che non può aprire collegamenti. Scopre chi curiosa in casa e, se la apri verso Internet, chi attacca da fuori. Riconosce gli agenti AI da come si comportano e dalle firme pubbliche di [ThreatDefence](https://github.com/ThreatDefence/agentic-attack-detections), aggiornate ogni giorno.
 - **Scudo:** blocca da solo, per un tempo limitato, chi attacca la trappola. Spento finché non lo accendi.

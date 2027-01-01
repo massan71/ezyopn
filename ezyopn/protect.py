@@ -3,6 +3,7 @@ import ipaddress, json, logging, re, threading, time, urllib.error, urllib.reque
 from datetime import datetime
 from .opnsense import OpnError
 from .rules import RuleError
+from .habits import RESOLVERS
 from .signs import outside
 
 log = logging.getLogger("protect")
@@ -24,6 +25,14 @@ PORTS = {21: "FTP", 22: "SSH", 23: "Telnet", 135: "RPC", 139: "NetBIOS", 445: "c
          5555: "ADB", 5900: "VNC", 6379: "Redis", 7547: "TR-069", 8291: "Winbox", 37215: "router Huawei", 52869: "UPnP"}
 TORRENT = ", probabile scambio BitTorrent"
 WINDOW, WIDE, TALL, MAIL = 600, 20, 100, 10
+
+
+def area(x):
+    """Una rete di Internet che si puo' bloccare intera, scritta per bene. Altrimenti niente."""
+    try: n = ipaddress.ip_network(str(x).strip(), False)
+    except ValueError: return None
+    if n.num_addresses == 1 or n.prefixlen < (20 if n.version == 4 else 32) or not n.is_global or n.is_multicast: return None
+    return None if any(ipaddress.ip_address(r) in n for r in RESOLVERS) else str(n)
 
 
 class RedPill:
@@ -308,19 +317,32 @@ class Protect(threading.Thread):
 
     def block(self, b):
         """Un indirizzo di Internet bloccato a mano per tutta la casa, in entrata e in uscita. Oppure tolto."""
-        ip, s, c = str(b["ip"]), self.settings(), self.svc.need()
+        ip, s, c = str(b["ip"]).strip(), self.settings(), self.svc.need()
+        net = "/" in ip
+        if net: ip = area(ip) or (ip if b.get("on") is not True else "")
         have = [x for x in s["blocked"] if x["ip"] != ip]
         if b.get("on") is True:
-            if outside(ip) != ip: raise RuleError("Si possono bloccare solo indirizzi di Internet, esclusi i DNS pubblici più usati.")
-            if b.get("sure") is not True and (name := self.svc.known.service(ip)): return {"ask": name}
+            if net and not ip: raise RuleError("Rete non valida. Si scrive come 203.0.113.0/24: solo reti di Internet, da /20 in giù (/32 per IPv6), senza i DNS pubblici più usati.")
+            if not net and outside(ip) != ip: raise RuleError("Si possono bloccare solo indirizzi di Internet, esclusi i DNS pubblici più usati.")
+            if net and self.home(ip): raise RuleError("Questa rete contiene indirizzi di casa tua: non si può bloccare.")
+            if b.get("sure") is not True and (name := self.svc.known.within(ip) if net else self.svc.known.service(ip)): return {"ask": name}
             if len(have) >= 500: raise RuleError("Al massimo 500 indirizzi: togline qualcuno.")
             have.append({"ip": ip, "ts": time.time()})
         elif len(have) == len(s["blocked"]): return {"ok": True}
         with c.lock:
             c.mine([x["ip"] for x in have], [x["ip"] for x in s["blocked"]], str(b.get("mac") or "") if b.get("on") is True else "")
             self.svc.house.change(protect={**self.settings(), "blocked": have})
-        self.svc.audit(("Indirizzo bloccato: " if b.get("on") is True else "Indirizzo di nuovo libero: ") + ip, "app")
-        return {"ok": True}
+        self.svc.audit((("Rete bloccata: " if net else "Indirizzo bloccato: ") if b.get("on") is True else "Rete di nuovo libera: " if net else "Indirizzo di nuovo libero: ") + ip, "app")
+        return {"ok": True, "ip": ip}
+
+    def home(self, net):
+        """Gli indirizzi pubblici di casa (IPv6, di solito) non devono finire in un blocco."""
+        n = ipaddress.ip_network(net)
+        for x in [self.svc.fw_ip, *(d["ip"] for d in self.store.rows("SELECT ip FROM devices")), *(i for l in self.svc.v6.values() for i in l)]:
+            try:
+                if ipaddress.ip_address(str(x).split("%")[0]) in n: return True
+            except ValueError: pass
+        return False
 
     def view(self):
         step, n = 6, 28

@@ -686,7 +686,7 @@ class Control:
                     return self.store.set_meta(f"{kind}_made", False)
                 made = self.store.meta(f"{kind}_made")
                 self.store.set_meta(f"{kind}_made", True)
-                self._alias(name, "host", items, about)
+                self._alias(name, "network" if any("/" in x for x in items) else "host", items, about)  # «host» non accetta le reti
                 self._reload()
                 if made: return
                 body = {"action": "block", "quick": "1", "interfacenot": "1", "direction": "in", "ipprotocol": "inet46", "protocol": "any", "source_not": "0", "destination_not": "0"}
