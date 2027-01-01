@@ -20,6 +20,7 @@ probabili_agenti_ai:probable_ai_agents produttore:manufacturer programmi_riconos
 segnale_dBm:signal_dBm segnale_debole:weak_signal segni:signs sette_giorni:seven_days stato:state stessa_marca_gia_in_casa:same_brand_already_at_home suricata_attivo:suricata_active tentativi:attempts tipo_probabile:probable_type traffico_24h:traffic_24h
 ultima_volta:last_time ultimi:latest versione:version via_cavo:wired virustotal_sugli_attaccanti:virustotal_on_attackers visite:visits visto:seen volte:times volte_usata:times_used file:file attaccanti:attackers riconosciuti:known incerti:uncertain sconosciuti:unknown
 adesso:now canale:channel collegamenti_finiti:past_connections dal:since eventi:events eventi_parziali:partial_events Mbps_dal_dispositivo:Mbps_from_device Mbps_verso_il_dispositivo:Mbps_to_device risparmio_energetico:power_saving segnale_rumore_dB:signal_to_noise_dB
+storico_vuoto:empty_history conservato_dal_controller:kept_by_the_controller elenco:list righe_totali:total_rows righe_ricevute:rows_received di_altri:of_others senza_data:without_date troppo_vecchie:too_old campi:fields
 da_controllare:to_check segnalati:reported segnalazioni_accese:reports_on""".split())}
 NAMES = {"nome", "ip", "file", "modello", "rete", "indirizzo", "produttore", "access_point"}  # written by people or devices: never translated
 

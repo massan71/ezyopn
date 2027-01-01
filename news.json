@@ -1,4 +1,12 @@
 {
+ "0.87": {
+  "en": [
+   "Past connections of a device on Omada: if the first list is empty, EzyOpn also tries the second one. If nothing is found, Claude can tell why: history turned off in the controller, rows too old or not readable."
+  ],
+  "it": [
+   "Collegamenti finiti di un dispositivo su Omada: se il primo elenco è vuoto, EzyOpn prova anche il secondo. Se non trova niente, Claude può dire perché: storico spento nel controller, righe troppo vecchie o non leggibili."
+  ]
+ },
  "0.86": {
   "en": [
    "Claude can look at a single device on the Omada Wi-Fi: speed, signal, noise, power saving, past connections with the reason, and events. Useful when something freezes or drops. To see the new tool, close and reopen Claude."

@@ -1981,6 +1981,7 @@ class EndToEnd(unittest.TestCase):
                     state["token"] = "AT-0123456789" + str(len(state["asked"])); return ok({"accessToken": state["token"], "expiresIn": 7200, "refreshToken": "x"})
                 if s.headers["Authorization"] != "AccessToken=" + state.get("token", ""): return s.out({"errorCode": -44112, "msg": "The access token has expired"})
                 if p.endswith("/sites"): return page(state.get("sites", [{"siteId": "sito1", "name": "Casa"}]))
+                if p == "/openapi/v1/ab12cd34ef56/controller/client/history-enable": return ok({"clientsDataEnable": state["keeps"]}) if "keeps" in state else s.out({}, 404)
                 if "/sites/sito1/" not in p: return s.out({"errorCode": -1, "msg": "General error"})
                 if p.endswith("/devices"): return page(state["devices"])
                 if p.endswith(("/block", "/unblock")):
@@ -2107,6 +2108,12 @@ class EndToEnd(unittest.TestCase):
             me["link"]["active"] = False; x, _ = ask(); self.assertEqual((x["collegato"], x["adesso"]), (False, None))
             del me["link"], me["past"]; x, _ = ask(); self.assertEqual((x["collegato"], x["collegamenti_finiti"], len(x["eventi"])), (None, None, 1)); self.assertEqual([e["cosa"] for e in x["incompleto"]], ["Collegamento", "Collegamenti finiti"])
             me["past_old"] = [row(30, 10, None)]; self.assertEqual(len(ask()[0]["collegamenti_finiti"]), 1)
+            # primo elenco vuoto: si prova il secondo; se non c'e' niente si dice perche', con i soli nomi dei campi
+            me["past"] = []; x = ask()[0]; self.assertEqual(len(x["collegamenti_finiti"]), 1); self.assertNotIn("storico_vuoto", x)
+            me["past"], me["past_old"], me["keeps"] = [{"mac": up, "end": now * 1000, "segreto": "valore"}, row(90000, 5, None)], [row(10, 5, None, "11-22-33-44-55-66")], False; x = ask()[0]; e = x["storico_vuoto"]; a, b = e["elenchi"]
+            self.assertEqual((x["collegamenti_finiti"], e["conservato_dal_controller"]), ([], False)); self.assertEqual([a[k] for k in ("righe_totali", "righe_ricevute", "di_altri", "senza_data", "troppo_vecchie")], [2, 2, 0, 1, 1]); self.assertIn("segreto", a["campi"]); self.assertNotIn("valore", json.dumps(x)); self.assertEqual((b["righe_ricevute"], b["di_altri"]), (1, 1))
+            del me["past_old"], me["keeps"]; x = ask()[0]; self.assertIsNone(x["storico_vuoto"]["conservato_dal_controller"]); self.assertIn("errore", x["storico_vuoto"]["elenchi"][1]); self.assertEqual([e["cosa"] for e in x["incompleto"]], ["Collegamento"])
+            me["past"] = [{k: v for k, v in row(30, 10, None).items() if k != "mac"}]; self.assertEqual(len(ask()[0]["collegamenti_finiti"]), 1)
             me["link"] = {"active": True, "wireless": False, "switchName": "Quadro", "port": 5, "uptime": 0}; self.assertEqual((ask()[0]["adesso"]["via_cavo"], ask()[0]["adesso"]["porta"]), ("Quadro", 5))
             me["off"] = True; x, _ = ask(); self.assertEqual((x["collegato"], x["eventi"], len(x["incompleto"])), (None, None, 3))
             self.assertTrue(all(c == "GET" or p.endswith(("/token", "/clients")) for c, p in me["asked"])); s.omada = None; self.assertIn("non collegato", m._run("leggi_wifi_dispositivo", {"dispositivo": i})[0])
