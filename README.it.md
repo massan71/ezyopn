@@ -446,7 +446,8 @@ pct exec 105 -- /usr/local/sbin/ezyopn --enable-misp
 ```
 
 - **Verso MISP:** chi attacca la [trappola](#plugin-trappola) diventa un evento al giorno, con indirizzo, CVE provate e numero di password. Restano fuori chi bussa soltanto, gli scanner di ricerca e le tue esche, e nulla parla di casa tua. L'evento è visibile solo alla tua organizzazione.
-- **Da MISP:** se usi [Splunk](#plugin-registro-degli-eventi-in-splunk), ogni ora EzyOpn gli passa gli indirizzi segnalati da MISP. Un cruscotto mostra chi è già noto, e un avviso, all'inizio spento, ti dice se un dispositivo di casa ne cerca uno. Il confronto è su ciò che arriva nel registro, quindi le connessioni permesse contano solo se il firewall le registra.
+- **Da MISP:** se usi [Splunk](#plugin-registro-degli-eventi-in-splunk), ogni ora EzyOpn gli passa gli indirizzi segnalati da MISP. Un cruscotto mostra chi è già noto, e un avviso, all'inizio spento, ti dice se un dispositivo di casa ne cerca uno. Ci entrano anche i collegamenti permessi di cui al punto qui sotto.
+- **In casa:** EzyOpn confronta da sé quegli indirizzi con i collegamenti in corso. Se un dispositivo ne usa uno arriva un avviso, anche se il firewall lo lascia passare e anche senza Splunk. Nessuna regola nuova in OPNsense. I collegamenti si leggono ogni mezzo minuto: uno brevissimo può sfuggire. Gli scambi di chi ha «Bittorrent OK» si annotano senza avviso.
 - **La chiave:** usa un'utenza dedicata, mai quella dell'amministratore. Il certificato si riconosce dall'impronta, che confermi durante la configurazione.
 
 Non ne hai uno? [misp-lxc](https://github.com/massan71/misp-lxc) crea un piccolo MISP in un container su Proxmox, con i feed pubblici più comuni già attivi.

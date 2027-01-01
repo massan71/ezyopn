@@ -36,6 +36,7 @@ class Traffic(threading.Thread):
             # il primo valore e' il verso di chi ha aperto il collegamento
             self.svc.protect.contact(dev["mac"], there)
             self.svc.lookout.touch(dev["mac"], there)
+            if self.svc.misp and r.get("direction") == "in": self.svc.misp.touch(dev, there, r)
             up, down = (int(b[0]), int(b[1])) if r.get("direction") == "in" else (int(b[1]), int(b[0]))
             if str(r.get("dst_port")).isdigit() and len(self.ports) < 20_000: self.ports[(dev["mac"], there)] = (int(r["dst_port"]), r.get("direction") == "in")
             key = (r["id"], r.get("iface"))

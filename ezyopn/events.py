@@ -3,7 +3,7 @@ import json
 from datetime import datetime, timezone
 from .lang import tr
 
-VERSION = "0.78"
+VERSION = "0.79"
 SEV = {"new_device": 5, "blocks": 5, "upload": 7, "line": 4, "threat": 8, "strange": 6, "port": 7, "trap": 8, "firewall_down": 6, "phone": 6, "wifi": 5}
 
 

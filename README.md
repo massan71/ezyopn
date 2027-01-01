@@ -465,7 +465,8 @@ pct exec 105 -- /usr/local/sbin/ezyopn --enable-misp
 ```
 
 - **To MISP:** whoever attacks the [trap](#plugin-trap) becomes one event a day, with address, CVE tried and number of passwords. Whoever only knocked, research scanners and your baits stay out, and nothing says anything about your home. The event is visible only to your organisation.
-- **From MISP:** if you use [Splunk](#plugin-event-log-in-splunk), every hour EzyOpn passes it the addresses MISP reports. A dashboard shows who is already known, and an alert, off at first, tells you if a device at home looks for one of them. It compares what reaches the log, so allowed connections count only if the firewall logs them.
+- **From MISP:** if you use [Splunk](#plugin-event-log-in-splunk), every hour EzyOpn passes it the addresses MISP reports. A dashboard shows who is already known, and an alert, off at first, tells you if a device at home looks for one of them. It also sees the allowed connections of the next point.
+- **At home:** EzyOpn itself compares those addresses with the connections in progress. If a device uses one you get an alert, even if the firewall lets it through and even without Splunk. No new rule in OPNsense. Connections are read every half minute: a very short one can be missed. The exchanges of devices with «Bittorrent OK» are noted without an alert.
 - **The key:** use a dedicated user, never the administrator's. The certificate is recognised by its fingerprint, which you confirm during the setup.
 
 Do not have one? [misp-lxc](https://github.com/massan71/misp-lxc) creates a small MISP in a container on Proxmox, with the most common public feeds already on.

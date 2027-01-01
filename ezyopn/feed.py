@@ -11,7 +11,7 @@ from .opnsense import INCOMING, OpnError
 
 log = logging.getLogger("registro")
 EVERY, HOUR, QUIET, STEP, RING, MOST = 300, 3600, 300, 200, 60, 12  # una visita si racconta quando tace da cinque minuti
-KNOWN = {"02f4bab031b57d1e30553ce08e0ec131": "Default deny / state violation rule", "0": "Not a rule: dropped by OPNsense"}
+KNOWN = {"02f4bab031b57d1e30553ce08e0ec131": "Default deny / state violation rule", "0": "Not a rule: dropped by OPNsense", "ezyopn-misp": "Allowed, but reported by MISP"}
 
 # i nostri avvisi: titolo e frase, con i campi della riga che li ha fatti scattare
 OURS = {"Port scan": ("Scansione di porte", "{src} ha provato {ports} porte in un'ora"),

@@ -1,4 +1,5 @@
-"""MISP: gli attaccanti della trappola diventano indicatori, un evento al giorno, e gli indirizzi segnalati da MISP arrivano a Splunk, che li confronta con il registro.
+"""MISP: gli attaccanti della trappola diventano indicatori, un evento al giorno. Gli indirizzi segnalati da MISP si confrontano qui con i collegamenti in corso,
+che il firewall lascia passare senza scriverli, e arrivano a Splunk, che li confronta con il registro.
 
 Verso MISP escono solo indirizzi di Internet che hanno attaccato, il giorno, le falle provate e quante password: niente su casa, e niente di scritto da chi attacca.
 La chiave e' di un'utenza dedicata, senza poteri di amministratore: la trappola e' esposta, e chi la bucasse non deve trovare MISP aperto.
@@ -6,9 +7,10 @@ La chiave e' di un'utenza dedicata, senza poteri di amministratore: la trappola 
 import hashlib, http.client, ipaddress, json, logging, re, ssl, threading, time, uuid
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
+from . import events
 from .apps import PluginError
 from .inventory import clean
-from .protect import outside
+from .protect import TORRENT, outside
 from .share import CVE, kinds
 
 log = logging.getLogger("misp")
@@ -77,6 +79,7 @@ class Bridge(threading.Thread):
     def __init__(self, svc, misp):
         super().__init__(daemon=True, name="misp")
         self.svc, self.store, self.misp, self.error, self.splunk_error, self.due = svc, svc.store, misp, None, None, 0
+        self.list, self.sent, self.bad, self.met = [], True, {}, {}  # bad: {indirizzo: chi lo segnala}; met: chi si e' gia' collegato, e quando
 
     def root(self):
         if not (s := self.store.meta("misp_root")): self.store.set_meta("misp_root", s := str(uuid.uuid4()))
@@ -149,18 +152,45 @@ class Bridge(threading.Thread):
         return {self.event(datetime.fromtimestamp(t - d * DAY, timezone.utc).strftime("%Y-%m-%d")) for d in range(-1, 200)}
 
     def fetch(self, t=None):
-        """Da MISP a Splunk. Con il registro leggero, o senza registro, non serve."""
-        if not self.svc.logs or not self.svc.feed or self.svc.feed.level < 4: return
-        t = t or time.time()
-        rows = [[ip, "; ".join(names)] for ip, names in sorted(self.misp.threats(self.mine(t)).items()) if not self.svc.known.service(ip)]
+        """Gli indirizzi segnalati, senza i servizi usati da tutti."""
+        t, same = t or time.time(), {}
+        self.list = [[ip, same.setdefault(x := "; ".join(names), x)] for ip, names in sorted(self.misp.threats(self.mine(t)).items()) if not self.svc.known.service(ip)]
+        self.bad, self.sent = dict(self.list), False
+        self.store.set_meta("misp_threats", {**(self.store.meta("misp_threats") or {}), "n": len(self.list)})
+
+    def pass_on(self, t=None):
+        """Da qui a Splunk. Con il registro leggero, o senza registro, non serve."""
+        if self.sent or not self.svc.logs or not self.svc.feed or self.svc.feed.level < 4: return
+        rows = self.list
         parts = [rows[i:i + PART] for i in range(0, len(rows), PART)] or [[]]
         for i, x in enumerate(parts): self.svc.logs.call("/threats", {"part": i, "last": i == len(parts) - 1, "rows": x})
-        self.store.set_meta("misp_threats", {"ts": t, "n": len(rows)})
+        self.store.set_meta("misp_threats", {"ts": t or time.time(), "n": len(rows)})
+        self.sent = True
+
+    def touch(self, dev, ip, r):
+        """Un collegamento in corso, aperto da un dispositivo di casa. Una volta al giorno per dispositivo, indirizzo e porta: avviso e riga nel registro, tra i consentiti."""
+        if not (who := self.bad.get(ip)): return
+        try: self._touch(dev, ip, r, who)
+        except Exception: log.exception("misp")  # la misura del traffico non si ferma per questo
+
+    def _touch(self, dev, ip, r, who):
+        P, mac, now, port = self.svc.protect, dev["mac"], time.time(), int(r["dst_port"]) if str(r.get("dst_port")).isdigit() else 0
+        key = f"{mac} {ip} {port}"
+        if now - self.met.get(key, 0) < DAY or mac in P.settings()["free"] or mac == P.bait(): return
+        if not self.met: self.met = self.store.meta("misp_met") or {}  # dopo un riavvio non si ripete
+        if now - self.met.get(key, 0) < DAY: return
+        self.met = {k: x for k, x in [*self.met.items(), (key, now)][-2000:] if now - x < DAY}
+        self.store.set_meta("misp_met", self.met)
+        soft = P.torrent(mac, port)
+        P.record("other" if soft else "list", mac, ip, "Collegato a un indirizzo segnalato da MISP, non bloccato", f"«{who}»" + (TORRENT if soft else ""), about={"ip": ip}, port=port)
+        if self.svc.siem_on and not soft:
+            e = {"src": dev["ip"], "sport": int(r["src_port"]) if str(r.get("src_port")).isdigit() else None, "dst": ip, "dport": port, "action": "pass", "proto": clean(r.get("proto"), 10) or "ip", "direction": "in", "interface": clean(r.get("interface"), 30), "tracker": "ezyopn-misp", "rule": "", "ipver": "6" if ":" in ip else "4"}
+            self.store.push([events.firewall(e, self.svc.by_ip, self.svc.name)])
 
     def view(self):
         a, b = self.store.meta("misp_last") or {}, self.store.meta("misp_threats") or {}
         return {"linked": True, "url": self.misp.url, "error": self.error, "ts": a.get("ts"), "day": a.get("day"), "n": a.get("n", 0),
-                "splunk": bool(self.svc.logs and self.svc.feed and self.svc.feed.level >= 3), "old": bool(self.svc.feed and self.svc.feed.level == 3), "splunk_error": self.splunk_error, "threats": b.get("n"), "threats_ts": b.get("ts")}
+                "bad": len(self.bad), "splunk": bool(self.svc.logs and self.svc.feed and self.svc.feed.level >= 3), "old": bool(self.svc.feed and self.svc.feed.level == 3), "splunk_error": self.splunk_error, "threats": b.get("n"), "threats_ts": b.get("ts")}
 
     def run(self):
         self.svc.stop.wait(45)
@@ -168,8 +198,10 @@ class Bridge(threading.Thread):
             try:
                 if self.svc.trap: self.send()
                 if time.time() >= self.due:
-                    try: self.fetch(); self.splunk_error, self.due = None, time.time() + (HOUR if self.svc.feed and self.svc.feed.level >= 4 else EVERY)
-                    except PluginError as e: self.splunk_error = str(e)[:200]
+                    self.fetch()
+                    self.due = time.time() + HOUR
+                try: self.pass_on(); self.splunk_error = None
+                except PluginError as e: self.splunk_error = str(e)[:200]
                 self.error = None
             except MispError as e:
                 if str(e) != self.error: log.warning("%s", e)

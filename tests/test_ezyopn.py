@@ -1453,6 +1453,7 @@ class EndToEnd(unittest.TestCase):
         self.assertRaisesRegex(misp.MispError, "non è valida", misp.Misp(U, "x" * 40, self.fp).check); n = len(calls); self.assertRaisesRegex(misp.MispError, "certificato", misp.Misp(U, "k" * 40, "0" * 64).check); self.assertEqual(len(calls), n)  # la chiave non parte
         for role, text in (({"perm_add": True, "perm_site_admin": True}, "amministratore"), ({}, "aggiungere")): mode["role"] = role; self.assertRaisesRegex(misp.MispError, text, M.check)
         s, th = self.controlled()
+        push, on = s.store.push, s.siem_on
         try:
             B, t = misp.Bridge(s, M), 1_800_000_000 + 43200; s.misp = B
             row = lambda ip, verdict, ago, inside=0, **x: s.store.write("INSERT INTO trap VALUES(?,?,?,?,?,?,?,?,?,?,?)", (f"{ip}-{ago}", t - ago - 60, t - ago, ip, "", inside, "", verdict, 1, json.dumps({"names": ["segreto-di-chi-attacca"], **x}), 0))
@@ -1467,9 +1468,17 @@ class EndToEnd(unittest.TestCase):
             # da MISP a Splunk
             a = lambda v, info, u="altro": {"value": v, "event_uuid": u, "Event": {"info": info}}
             mode["rows"] = [a("203.0.114.9", "Feodo feed"), a("203.0.114.9|443", "CIRCL"), a("192.168.1.1", "x"), a("203.0.114.0/24", "x"), a("evil.example", "x"), a("203.0.114.10", "nostro", B.event("2027-01-15"))]
-            got = []; s.logs, s.feed = unittest.mock.Mock(call=lambda p, b: got.append((p, b))), unittest.mock.Mock(level=3); B.fetch(t); self.assertEqual(got, [])
-            s.feed.level = 4; B.fetch(t); self.assertEqual(got, [("/threats", {"part": 0, "last": True, "rows": [["203.0.114.9", "Feodo; CIRCL"]]})]); v = B.view(); self.assertEqual((v["threats"], v["splunk"], v["old"]), (1, True, False)); self.assertNotIn("k" * 40, json.dumps(v))
-        finally: s.logs = s.feed = None; s.stop.set(); th.join(20); srv.shutdown()
+            got = []; s.logs, s.feed = unittest.mock.Mock(call=lambda p, b: got.append((p, b))), unittest.mock.Mock(level=3); B.fetch(t); B.pass_on(t); self.assertEqual((got, B.bad), ([], {"203.0.114.9": "Feodo; CIRCL"}))
+            s.feed.level = 4; B.pass_on(t); B.pass_on(t); self.assertEqual(got, [("/threats", {"part": 0, "last": True, "rows": [["203.0.114.9", "Feodo; CIRCL"]]})]); v = B.view(); self.assertEqual((v["threats"], v["splunk"], v["old"]), (1, True, False)); self.assertNotIn("k" * 40, json.dumps(v))
+            # un collegamento permesso verso un indirizzo segnalato: un avviso e una riga tra i consentiti, una volta al giorno
+            tv, st = s.store.one("SELECT ip FROM devices WHERE mac=?", (self.TV,))["ip"], lambda ip="203.0.114.9", port="443", way="in", src=None: {"id": ip + port + way, "iface": "x", "interface": "lan", "direction": way, "src_addr": src or tv, "src_port": "50000", "dst_addr": ip, "dst_port": port, "proto": "tcp", "bytes": [1, 1]}
+            out_, al = [], lambda: [a["message"] for a in s.store.rows("SELECT message FROM alarms WHERE message LIKE '%segnalato da MISP%'")]; s.store.push, s.siem_on = (lambda e: out_.extend(e)), True
+            s.traffic.measure([st("151.101.1.1"), st(way="out", src="203.0.114.9", ip=tv)]); self.assertEqual((al(), out_), ([], []))
+            s.traffic.measure([st()]); s.traffic.measure([st()]); self.assertEqual(al(), ["Collegato a un indirizzo segnalato da MISP, non bloccato: «Feodo; CIRCL», 203.0.114.9, porta 443"]); e = next(x for x in out_ if x["event"]["dataset"] == "opnsense.firewall"); self.assertEqual((e["event"]["action"], e["rule"]["id"], e["destination"]["ip"], e["destination"]["port"], e["source"]["ip"]), ("pass", "ezyopn-misp", "203.0.114.9", 443, tv)); n = len(out_)
+            B.met = {}; s.traffic.measure([st()]); self.assertEqual((len(al()), len(out_)), (1, n))  # nemmeno dopo un riavvio
+            s.store.write("UPDATE devices SET p2p=1 WHERE mac=?", (self.TV,)); s.traffic.measure([st(port="51413")]); self.assertEqual((len(al()), len(out_)), (1, n)); self.assertIn("BitTorrent", s.store.one("SELECT detail FROM threats WHERE cat='other' AND other='203.0.114.9'")["detail"])
+            with unittest.mock.patch.object(B, "_touch", side_effect=KeyError): self.assertTrue(s.traffic.measure([st(port="99")]) is not None)
+        finally: s.store.push, s.siem_on = push, on; s.logs = s.feed = None; s.stop.set(); th.join(20); srv.shutdown()
 
     def test_knocks(self):
         from ezyopn import knocks
