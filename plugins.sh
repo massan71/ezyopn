@@ -23,9 +23,9 @@ EZY=
 while read -r id; do
   if pct exec "$id" -- test -d /opt/ezyopn 2>/dev/null </dev/null; then EZY=$id; break; fi
 done < <(pct list | awk 'NR>1 && $2=="running" {print $1}')
-[ -n "$EZY" ] || die "no running container with EzyOpn found. Install EzyOpn first, with proxmox.sh" "non trovo un container acceso con EzyOpn. Installa prima EzyOpn, con proxmox.sh"
+[ -n "$EZY" ] || [ "$*" = "check omada" ] || die "no running container with EzyOpn found. Install EzyOpn first, with proxmox.sh" "non trovo un container acceso con EzyOpn. Installa prima EzyOpn, con proxmox.sh"
 ezy() { pct exec "$EZY" -- /usr/local/sbin/ezyopn "$@"; }
-if [ -z "${EZYOPN_LANG:-}" ]; then EZYOPN_LANG=$(ezy --lang 2>/dev/null </dev/null || true); [ "$EZYOPN_LANG" = it ] || EZYOPN_LANG=en; export EZYOPN_LANG; fi
+if [ -z "${EZYOPN_LANG:-}" ] && [ -n "$EZY" ]; then EZYOPN_LANG=$(ezy --lang 2>/dev/null </dev/null || true); [ "$EZYOPN_LANG" = it ] || EZYOPN_LANG=en; export EZYOPN_LANG; fi
 
 about() {
   case "$1" in
@@ -100,15 +100,45 @@ echo "disk=$(df -Pm "$b" | awk 'NR==2 {print $4}')"; echo "memory=$(awk '/MemTot
 echo "package=$(dpkg-query -W -f '${Version}' omadac 2>/dev/null || true)"
 SH
 }
+seek_omada() { # lo script che cerca il controller in un nodo: stampa nodo, container e righe chiave=valore. Solo lettura
+  cat <<'NODE'
+for id in $(pct list 2>/dev/null | awk 'NR>1 && $2=="running" {print $1}'); do
+  pct exec "$id" -- test -d /opt/tplink/EAPController 2>/dev/null </dev/null || continue
+  echo "node=$(hostname -s)"; echo "ct=$id"
+  pct exec "$id" -- sh <<'SH'
+NODE
+  omada_facts
+  printf 'SH\nexit 0\ndone\n'
+}
+other_nodes() { # gli altri nodi accesi del cluster, "nome indirizzo"
+  [ -r /etc/pve/.members ] || return 0
+  grep -oE '"[A-Za-z0-9-]+": *\{[^{}]*"online": *1[^{}]*"ip": *"[0-9a-fA-F.:]+"' /etc/pve/.members | sed -E 's/^"([^"]+)".*"ip": *"([^"]+)"$/\1 \2/' | awk -v me="$(hostname -s)" '$1 != me' || true
+}
 check_omada() {
-  local id ct='' out
-  while read -r id; do
-    if pct exec "$id" -- test -d /opt/tplink/EAPController 2>/dev/null </dev/null; then ct=$id; break; fi
-  done < <(pct list | awk 'NR>1 && $2=="running" {print $1}')
-  [ -n "$ct" ] || die "no running container with the Omada software controller found" "non trovo un container acceso con il controller Omada software"
-  say "Omada controller: container $ct. Reading only, nothing changes." "Controller Omada: container $ct. Solo lettura, non cambia niente."
-  out=$(omada_facts | pct exec "$ct" -- sh) || die "the controller's container did not answer" "il container del controller non ha risposto"
+  local out node ip keys shut=''
+  say "Looking for the Omada controller. Reading only, nothing changes." "Cerco il controller Omada. Solo lettura, non cambia niente."
+  out=$(seek_omada | bash) || out=
+  if [ -z "$out" ]; then
+    while read -r node ip <&3; do
+      echo "  $node..."
+      keys=(); if [ -r "/etc/pve/nodes/$node/ssh_known_hosts" ]; then keys=(-o "UserKnownHostsFile=/etc/pve/nodes/$node/ssh_known_hosts" -o GlobalKnownHostsFile=none); fi
+      # la chiave del cluster, che Proxmox usa gia' tra i suoi nodi
+      out=$(seek_omada | ssh -o BatchMode=yes -o ConnectTimeout=6 -o "HostKeyAlias=$node" ${keys[@]+"${keys[@]}"} "root@$ip" bash -s) || { shut+=" $node"; out=; }
+      [ -z "$out" ] || break
+    done 3< <(other_nodes)
+  fi
+  if [ -z "$out" ]; then
+    [ -z "$shut" ] || say "These nodes did not answer:$shut. Run the same command in their shell." "Questi nodi non hanno risposto:$shut. Lancia lo stesso comando nella loro shell."
+    die "no running container with the Omada software controller found. If it is in a virtual machine or in Docker, this check cannot see it" "non trovo un container acceso con il controller Omada software. Se è in una macchina virtuale o in Docker, questo controllo non lo vede"
+  fi
+  node=$(sed -n 's/^node=//p' <<<"$out")
+  say "Found: node $node, container $(sed -n 's/^ct=//p' <<<"$out")." "Trovato: nodo $node, container $(sed -n 's/^ct=//p' <<<"$out")."
+  out=$(grep -vE '^(node|ct)=' <<<"$out")
   printf '%s\n\n' "$out"
+  if [ -z "$EZY" ]; then
+    say "EzyOpn is not on this node. In the shell of its node, paste this (with its ID instead of 105):" "EzyOpn non è su questo nodo. Nella shell del suo nodo incolla questo (con il suo ID al posto di 105):"
+    echo; echo "echo '$(tr '\n' ' ' <<<"$out")' | tr ' ' '\n' | pct exec 105 -- /usr/local/sbin/ezyopn --omada-facts"; return
+  fi
   printf '%s\n' "$out" | pct exec "$EZY" -- /usr/local/sbin/ezyopn --omada-facts 2>/dev/null || say "EzyOpn did not read them: update it to 0.83 or later from the app, then repeat." "EzyOpn non li ha letti: aggiornalo dall'app alla 0.83 o successiva, poi ripeti."
 }
 
