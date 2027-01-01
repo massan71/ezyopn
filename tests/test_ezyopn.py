@@ -1945,6 +1945,12 @@ class EndToEnd(unittest.TestCase):
                 if p.endswith("/latest-firmware-info"): return ok({"curFwVer": "1.0", "lastFwVer": state.get("fw"), "fwReleaseLog": "Corretto <b>\n\nAltro"})
                 if p.endswith("/rfPlanning/result"): return ok(state.get("rf", {"status": 1}))
                 if p.endswith(("/reconnect", "/reboot", "/start-online-upgrade", "/rrmOptimization")): state.setdefault("done", []).append(p.split("/sites/sito1/")[1]); return ok(None)
+                if "/logs/" in p:
+                    from urllib.parse import parse_qs
+                    q = {k: v[0] for k, v in parse_qs(s.path.split("?")[1]).items()}; what = p.split("/")[-1]; me.assertEqual(s.headers["api-version"], "v2" if what == "events" else None); me.assertEqual(q["filters.module"], "Device")
+                    if what in state and state[what] is None: return s.out({}, 404)
+                    if state.get("nologs"): return s.out({}, 404) if state["nologs"] == 404 else s.out({"errorCode": state["nologs"], "msg": "no"})
+                    r = [x for x in state.get(what, []) if not isinstance(x, dict) or x["time"] == "x" or int(q["filters.timeStart"]) <= x["time"] <= int(q["filters.timeEnd"])]; i = (int(q["page"]) - 1) * 100; return ok({"totalRows": len(r), "data": r[i:i + 100]})
                 if p.endswith("/insight/clients"): return page([{"mac": m, "block": True} for m in state.get("out", ())] + [{"mac": "11-22-33-44-55-66", "block": False}])
                 if p.endswith("/radios"): return ok({"wp2g": {"actualChannel": "6 / 2437MHz", "busyUtil": 81}, "wp5g": {"actualChannel": "36", "busyUtil": 12}, "wp6g": None})
                 if p.endswith("/clients"):
@@ -2002,6 +2008,12 @@ class EndToEnd(unittest.TestCase):
         with unittest.mock.patch.dict(os.environ, {"EZYOPN_OMADA_SECRET": "s" * 32}), unittest.mock.patch.object(omada, "address", lambda v: "127.0.0.1"):
             s, th = self.controlled(omada={"enabled": True, "host": "192.168.1.9", "port": port, "fingerprint": self.fp, "controller": "ab12cd34ef56", "client": "cliente", "site": "sito1"})
         try:
+            # gli eventi: dal piu' recente, una volta sola, con i nomi di casa e senza MAC
+            self.assertTrue(wait(lambda: s.omada.at)); now = int(time.time()); E = lambda ago, text: {"time": (now - ago) * 1000, "content": text, "id": "x", "module": "Device"}; gone = E(600, "[ap:AA-BB-CC-DD-EE-01:AA-BB-CC-DD-EE-01] was disconnected.")
+            me["alerts"], me["events"] = [gone], [E(300, "[ap:Salotto:AA-BB-CC-DD-EE-01] was connected.\x07"), gone, E(90000, "[switch:Altro:11-22-33-44-55-66] got IP."), E(100, "client 11:22:33:44:55:67 [5 GHz]"), {"time": "x"}, "boh"]
+            v = s.omada_diary({}); self.assertEqual([(r["text"], r["alert"]) for r in v["rows"]], [("client «apparecchio» [5 GHz]", False), ("«Salotto» was connected.", False), ("«Salotto» was disconnected.", True)]); self.assertEqual(s.omada_diary({"hours": "168"})["rows"][-1]["text"], "«Altro» got IP."); self.assertRaises(KeyError, s.omada_diary, {"hours": 5})
+            text, bad = mcp.Server(s)._run("leggi_eventi_wifi", {"testo": "DISCONNECTED"}); x = json.loads(text); self.assertEqual((bad, x["eventi_nel_periodo"], x["dal_piu_recente"][0]["avviso"]), (False, 1, True)); self.assertNotRegex(text, "(?i)aa[:-]bb")
+            me["events"] = [E(i, f"evento {i}") for i in range(1, 400)]; v = s.omada_diary({}); self.assertEqual((len(v["rows"]), v["full"]), (301, True)); me["events"] = None; x = s.omada_diary({}); self.assertEqual((len(x["rows"]), bool(x["partial"]), x["error"]), (1, True, None)); me["nologs"] = 404; self.assertIn("versione", s.omada_diary({})["error"]); me["events"], me["nologs"] = [], -1005; self.assertIn("permesso", s.omada_diary({})["error"]); self.assertTrue(mcp.Server(s)._run("leggi_eventi_wifi", {})[1]); me["nologs"] = None
             self.assertTrue(wait(lambda: s.omada.at)); self.assertTrue(s.caps(None)["omada"]); self.assertEqual(s.device({"mac": self.TV})["spot"]["at"], "Salotto"); self.assertIsNone(s.device({"mac": self.CAM})["spot"]); m = mcp.Server(s); self.assertIn("Salotto", m._run("leggi_omada", {})[0])
             # escludere dal Wi-Fi: permesso, verifica, riammissione, e mai chi l'ha escluso qualcun altro
             s.omada.pause, tv, X = .01, self.TV.upper().replace(":", "-"), lambda on, m=self.TV: s.omada_exclude({"mac": m, "on": on}); me["viewer"] = True; self.assertRaisesRegex(rules.RuleError, "Administrator", X, True); self.assertIsNone(s.device({"mac": self.TV})["banned"]); me["viewer"] = False

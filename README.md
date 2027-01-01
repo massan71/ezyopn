@@ -324,6 +324,7 @@ In the controller open Settings, Platform Integration, Open API and create an ap
 
 - **Alerts:** after three failed readings in a row, and when the equipment comes back. Weak signal and crowded channels are shown on the page, without alerts. A restart requested by EzyOpn does not raise the alarm.
 - **Quality and channels:** how many devices have good or poor reception, the trend over 24 hours for each access point, how busy each channel is and which access points use the same one. The history stays eight days in the container.
+- **Events:** when an access point or switch disconnected, restarted or changed channel, read on the spot from the controller and not kept.
 - **Channel optimisation:** by hand, or automatic: between 3 and 5 at night, only if a channel has been crowded for long and every three days at most. It uses Omada's feature, which can change channel, width and power, even where you chose them yourself.
 - **Guest network:** choose which network is the guest one, then turn it on for a time or without an end time. If an access point has a different name, password or VLAN from the others, EzyOpn leaves it alone. If EzyOpn is off when time is up, the network turns off when it starts again.
 - **Restart and firmware:** one access point or switch at a time. EzyOpn looks for new versions once a day and alerts you; installation only starts from you.

@@ -7,7 +7,7 @@ from .rules import RuleError
 from .wifi import BUSY, VIEWER, WEAK, Wifi
 
 log = logging.getLogger("omada")
-PORT, EVERY, REFUSED, BADLY, LIMIT, PAGES = 8043, 60, 900, 3, 8_000_000, 20
+PORT, EVERY, REFUSED, BADLY, LIMIT, PAGES, DIARY = 8043, 60, 900, 3, 8_000_000, 20, 3
 STALE = (-44112, -44113)  # chiave temporanea scaduta o non valida
 BANDS = {0: "2,4 GHz", 1: "5 GHz", 2: "5 GHz", 3: "6 GHz"}
 RADIOS = {"wp2g": "2,4 GHz", "wp5g": "5 GHz", "wp5g2": "5 GHz (2)", "wp6g": "6 GHz"}
@@ -19,6 +19,9 @@ class OmadaError(Exception):
         super().__init__(text)
         self.code = code
 class Refused(OmadaError): """Credenziali non accettate: inutile insistere ogni minuto."""
+
+
+MAC = re.compile(r"(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}(?![0-9A-Fa-f])")
 
 
 def mac(v):
@@ -87,10 +90,10 @@ class Controller:
         if not t or not re.fullmatch(r"[\x21-\x7e]{8,4000}", str(t)): raise Refused("Client ID o Client Secret non accettati")
         self.token = str(t)
 
-    def call(self, method, path, body=None):
+    def call(self, method, path, body=None, more=None):
         for again in (True, False):
             if not self.token: self.login()
-            r = self._send(method, path, body, {"Authorization": f"AccessToken={self.token}"})
+            r = self._send(method, path, body, {"Authorization": f"AccessToken={self.token}", **(more or {})})
             code = r.get("errorCode")
             if code == 0: return r.get("result")
             if code in STALE:
@@ -109,6 +112,26 @@ class Controller:
             out += [x for x in got if isinstance(x, dict)]
             if len(got) < 200 or len(out) >= (r.get("totalRows") or 0): break
         return out
+
+    def diary(self, start, end):
+        """Gli eventi degli apparecchi scritti dal controller, dal piu' recente: [{ts, text, alert}]. Solo lettura, niente eventi dei dispositivi collegati."""
+        seen, full, wrong = {}, False, None
+        for what in ("alerts", "events"):
+            try:
+                for page in range(1, DIARY + 1):
+                    q = {"page": page, "pageSize": 100, "filters.timeStart": int(start * 1000), "filters.timeEnd": int(end * 1000), "filters.module": "Device"}
+                    r = self.call("GET", f"{self.base()}/logs/{what}?" + urlencode(q), more={"api-version": "v2"} if what == "events" else None)
+                    got = r.get("data") if isinstance(r, dict) else None
+                    if not isinstance(got, list): raise OmadaError("risposta non valida")
+                    for x in got:
+                        if isinstance(x, dict) and (t := number(x.get("time"), 1, 10**14)) and (said := clean(str(x.get("content") or ""), 400)): seen.setdefault((t // 1000, said), {"ts": t // 1000, "text": said, "alert": what == "alerts"})  # un avviso sta in tutti e due gli elenchi
+                    if len(got) < 100: break
+                else: full = True
+            except Refused: raise
+            except OmadaError as e:  # le versioni vecchie possono avere solo uno dei due
+                if wrong: raise
+                wrong = e; log.debug("eventi, %s: %s", what, e)
+        return sorted(seen.values(), key=lambda x: -x["ts"]), full, wrong is not None
 
     def base(self, v=1): return f"/openapi/v{v}/{self.cid}/sites/{self.site}"
     def sites(self): return [(str(s.get("siteId")), clean(str(s.get("name") or ""), 60)) for s in self.rows("GET", f"/openapi/v1/{self.cid}/sites") if re.fullmatch(r"[0-9a-zA-Z]{4,64}", str(s.get("siteId") or ""))]
@@ -201,6 +224,15 @@ class Controller:
             x = r.get(k) if isinstance(r, dict) else None
             if isinstance(x, dict) and str(x.get("actualChannel") or ""): out.append({"band": band, "channel": clean(str(x["actualChannel"]), 20).split("/")[0].strip(), "busy": share(x)})
         return out
+
+
+def tell(text, name):
+    """Gli apparecchi, che Omada scrive come [ap:Nome:MAC], con il nome che hanno in casa. name: {mac: nome}.get"""
+    def one(m):
+        x = mac(MAC.search(m[0])[0]) if MAC.search(m[0]) else ""
+        said = [p for p in MAC.sub("", m[1]).split(":") if p.strip()][1:]
+        return "«" + (name(x) or (said[0].strip() if said else "") or "apparecchio") + "»"
+    return MAC.sub(lambda m: "«" + (name(mac(m[0])) or "apparecchio") + "»", re.sub(r"\[([^\[\]]{1,160})\]", lambda m: one(m) if ":" in m[1] else m[0], text))
 
 
 class Omada(threading.Thread, Wifi):

@@ -1,4 +1,14 @@
 {
+ "0.82": {
+  "en": [
+   "Wi-Fi and switches, Events: when an access point or switch disconnected, restarted or changed channel, as written by the Omada controller.",
+   "Claude can read those events too, without hardware addresses. To see the new tool, close and reopen Claude."
+  ],
+  "it": [
+   "Wi-Fi e switch, Eventi: quando un access point o uno switch si è scollegato, riavviato o ha cambiato canale, come l'ha scritto il controller Omada.",
+   "Anche Claude può leggere quegli eventi, senza indirizzi hardware. Per vedere il nuovo strumento, chiudi e riapri Claude."
+  ]
+ },
  "0.81": {
   "en": [
    "Security, «Defense items to review»: suggested blocks with the reason, and the older ones to confirm. Nothing is applied without you.",

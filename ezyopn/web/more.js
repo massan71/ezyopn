@@ -42,7 +42,7 @@ const distinct = x => name(x) + (x.custom_name || x.name || !x.vendor || !x.ip ?
 const speed = b => b >= 1e9 ? dec(b / 1e9) + " Gbit/s" : b >= 1e6 ? dec(b / 1e6) + " Mbit/s" : dec(Math.round(b / 1e3)) + " kbit/s";
 // Ogni dispositivo tiene il suo colore finché la pagina resta aperta, anche se cambia posto in classifica.
 const colours = new Map(), flags = new Map(), apColours = new Map();
-let airBand = "";
+let airBand = "", airHours = 24;
 function slots(macs, colours_ = colours) {
   for (const m of [...colours_.keys()]) if (!macs.includes(m)) colours_.delete(m);
   for (const m of macs) if (!colours_.has(m)) colours_.set(m, [1, 2, 3, 4, 5].find(n => ![...colours_.values()].includes(n)));
@@ -978,6 +978,17 @@ Object.assign(pages, {
     const o = await api("/api/omada"), top = [up(), el("h1", {}, "Wi-Fi e switch")], say = saying();
     if (o.none) return [...top, off("--enable-omada")];
     const word = { ok: "Collegato", bad: "Non raggiungibile", busy: "Si riavvia", unknown: "Sconosciuto" }, dot = { ok: "ok", bad: "bad", busy: "wait", unknown: "wait" }, fw = o.firmware, busyFw = Object.keys(fw.run)[0];
+    if (id === "events") {
+      const v = await api("/api/omada/diary?hours=" + airHours), day = t => new Date(t * 1000).toDateString(), rows = [];
+      for (const [i, r] of v.rows.entries()) { if (!i || day(r.ts) !== day(v.rows[i - 1].ts)) rows.push([]); rows.at(-1).push(r); }
+      return [back("Wi-Fi", "#omada"), el("div", {}, el("h1", {}, "Eventi del Wi-Fi"), el("div", { class: "mute" }, "Cosa ha scritto il controller su access point e switch")),
+        opts([[1, "1 ora"], [24, "24 ore"], [168, "7 giorni"]], airHours, async h => { airHours = h; await show(); }),
+        v.error ? el("div", { class: "warn" }, v.error + ".") : null, !v.error && !rows.length ? el("div", { class: "card" }, "Nessun evento in questo periodo.") : null,
+        ...rows.flatMap(g => [el("h2", {}, new Date(g[0].ts * 1000).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })), el("div", { class: "card list" }, ...g.map(r => el("div", { class: "row" }, el("div", {}, el("div", {}, r.text), el("small", {}, new Date(r.ts * 1000).toLocaleTimeString()))), ))]),
+        v.partial ? el("div", { class: "warn" }, "Omada ha dato solo una parte degli eventi: qualcuno può mancare.") : null,
+        v.full ? el("div", { class: "mute" }, "Ce ne sono altri, più vecchi: li trovi nel controller, in Logs.") : null,
+        el("div", { class: "mute" }, "Li scrive Omada, nella sua lingua. EzyOpn li legge adesso dal controller e non li conserva.")];
+    }
     if (id) {
       const d = o.devices.find(x => x.mac === decodeURIComponent(id)), up = d && fw.found[d.mac];
       if (!d) return [back("Wi-Fi", "#omada"), el("h1", {}, "Apparecchio non trovato")];
@@ -1019,6 +1030,7 @@ Object.assign(pages, {
         G.found && G.on ? act("Spegni", "stop", async () => { await api("/api/omada/guest", { on: false }); await show(); }, say) : null,
         el("details", { class: "keep" }, el("summary", {}, G.found ? "Cambia rete" : "Scegli la rete"), el("div", {}, el("div", { class: "mute" }, "Non scegliere quella che usi tu: spegnendola perderesti il collegamento."), el("div", { class: "opts" }, ...G.nets.map(n => el("button", { type: "button", "aria-pressed": String(n === G.ssid), onclick: flip("/api/omada/guest", { pick: n }) }, n)))))) : null,
       ...group("Access point", ["ap"]), ...group("Switch", ["switch"]), ...group("Altri", ["gateway", "other"]),
+      el("a", { class: "card row1", href: "#omada/events" }, el("div", {}, el("b", {}, "Eventi"), el("div", { class: "mute" }, "Quando un apparecchio si è scollegato, riavviato o ha cambiato canale")), "›"),
       o.at ? el("div", { class: "row1" }, el("div", { class: "mute" }, fw.at ? `Aggiornamenti cercati ${when(fw.at)}. Si ripete ogni giorno` : "Aggiornamenti non ancora cercati"), act("Cerca", "", async () => { await api("/api/omada/firmware", {}); await show(); }, say)) : null,
       o.out.length ? el("h2", {}, "Esclusi dal Wi-Fi") : null, o.out.length ? el("div", { class: "card list" }, ...o.out.map(x => el("a", { class: "row", href: "#device/" + encodeURIComponent(x.mac) }, el("div", {}, el("b", {}, x.name), el("small", {}, "da " + when(x.since))), el("div", { class: "num" }, "›")))) : null,
       o.weak.length ? el("h2", {}, "Segnale debole") : null, o.weak.length ? el("div", { class: "card list" }, ...o.weak.map(w => el("a", { class: "row", href: "#device/" + encodeURIComponent(w.mac) }, el("div", {}, el("b", {}, w.name), el("small", {}, w.at)), el("div", { class: "num" }, w.rssi + " dBm")))) : null,

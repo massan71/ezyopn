@@ -324,6 +324,7 @@ Nel controller apri Settings, Platform Integration, Open API e crea un'app in mo
 
 - **Avvisi:** dopo tre letture negative di fila, e quando l'apparecchio torna. Segnale debole e canali affollati si vedono nella pagina, senza avvisi. Un riavvio chiesto da EzyOpn non fa scattare l'allarme.
 - **Qualità e canali:** quanti dispositivi prendono bene o male, l'andamento nelle 24 ore per ogni access point, quanto è occupato ogni canale e quali access point usano lo stesso. Lo storico resta otto giorni nel container.
+- **Eventi:** quando un access point o uno switch si è scollegato, riavviato o ha cambiato canale, letti al momento dal controller e non conservati.
 - **Ottimizzazione dei canali:** a mano, oppure automatica: tra le 3 e le 5 di notte, solo se un canale è stato affollato a lungo e al massimo ogni tre giorni. Usa la funzione di Omada, che può cambiare canale, larghezza e potenza, anche dove li hai scelti tu.
 - **Rete ospiti:** scegli quale rete è quella degli ospiti, poi la accendi per un tempo o senza scadenza. Se un access point ha nome, password o VLAN diversi dagli altri, EzyOpn non lo tocca. Se EzyOpn è spento alla scadenza, la rete si spegne quando riparte.
 - **Riavvio e firmware:** un access point o uno switch alla volta. EzyOpn cerca versioni nuove una volta al giorno e avvisa; l'installazione parte solo da te.

@@ -2,7 +2,7 @@
 from . import lang
 
 TOOLS = {"leggi_stato": "read_status", "leggi_dispositivi": "read_devices", "leggi_dispositivo": "read_device", "leggi_allarmi": "read_alarms", "leggi_regole": "read_rules", "leggi_sicurezza": "read_security", "leggi_protezione": "read_protection",
-         "leggi_linea": "read_line", "leggi_omada": "read_omada", "leggi_telefono": "read_phone", "leggi_registro": "read_log", "leggi_trappola": "read_trap", "leggi_proposte": "read_proposals", "scrivi_nomi": "write_names", "proponi_pausa": "propose_pause",
+         "leggi_linea": "read_line", "leggi_omada": "read_omada", "leggi_telefono": "read_phone", "leggi_eventi_wifi": "read_wifi_events", "leggi_registro": "read_log", "leggi_trappola": "read_trap", "leggi_proposte": "read_proposals", "scrivi_nomi": "write_names", "proponi_pausa": "propose_pause",
          "proponi_regola": "propose_rule", "proponi_blocco": "propose_block", "proponi_rimozione_regola": "propose_rule_removal"}
 BACK = {v: k for k, v in TOOLS.items()}
 # fields and choices a client sends: they must be unique, because they are read back
@@ -10,7 +10,7 @@ ARGS = {"dispositivo": "device", "dispositivi": "devices", "testo": "text", "tip
         "rete_destinazione": "to_network", "indirizzi": "addresses", "indirizzo": "address", "porte": "ports", "giorni": "days", "dalle": "from", "alle": "until", "regola": "rule"}
 CHOICES = {"tipo": {"blocchi": "blocks", "consentiti": "allowed", "allarmi": "alarms"}, "azione": {"pausa": "pause", "blocco": "block", "libera": "release", "blocca": "block", "consenti": "allow"}, "verso": {"internet": "internet", "rete": "network", "indirizzi": "addresses"}}
 FIELDS = {**ARGS, **dict(x.split(":") for x in """MB_inviati:MB_uploaded MB_inviati_24h:MB_uploaded_24h MB_scaricati:MB_downloaded MB_scaricati_24h:MB_downloaded_24h accesa:on accesi:on acceso:on agenti_ai:ai_agents allarmi:alarms allarmi_aperti:open_alarms
-altro_indirizzo:other_address aperta_da_internet:open_from_internet aperto_da_internet:opened_from_internet apparecchi:devices azioni:actions banda:band bloccati_24h:blocked_24h bloccati_adesso:blocked_now canale_occupato_percento:channel_busy_percent canali:channels
+altro_indirizzo:other_address avviso:alert incompleto:incomplete aperta_da_internet:open_from_internet aperto_da_internet:opened_from_internet apparecchi:devices azioni:actions banda:band bloccati_24h:blocked_24h bloccati_adesso:blocked_now canale_occupato_percento:channel_busy_percent canali:channels
 categorie:categories cercavano_servizi_ai:looking_for_ai_services chi_e:who chiusa_nel_recinto:closed_in_the_fence collegato:connected collegati:connected cosa:what da:from da_casa:from_home da_internet:from_internet da_rivedere:to_review dal_piu_recente:most_recent_first
 dettaglio:detail dove:where elenchi:lists errore:error errori:errors esce_dalla_vpn:goes_out_through_vpn esche:baits esclusi_dal_wifi:excluded_from_wifi esito:outcome eventi_7_giorni:events_7_days eventi_della_trappola_7_giorni:trap_events_7_days
 eventi_nel_periodo:events_in_period falle_del_momento:flaws_of_the_moment fermati_dal_firewall:stopped_by_the_firewall fine:end fino_a:until firme:signatures firme_aggiornate:signatures_updated funzione:feature funzioni:features giorni_di_blocco:block_days giudizio:verdict gruppi:groups
