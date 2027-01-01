@@ -2003,10 +2003,13 @@ class EndToEnd(unittest.TestCase):
                 if p.endswith(("/reconnect", "/reboot", "/start-online-upgrade", "/rrmOptimization")): state.setdefault("done", []).append(p.split("/sites/sito1/")[1]); return ok(None)
                 if "/logs/" in p:
                     from urllib.parse import parse_qs
-                    q = {k: v[0] for k, v in parse_qs(s.path.split("?")[1]).items()}; what = p.split("/")[-1]; me.assertEqual(s.headers["api-version"], "v2" if what == "events" else None); me.assertEqual(q["filters.module"], "Device")
+                    q = {k: v[0] for k, v in parse_qs(s.path.split("?")[1]).items()}; what = p.split("/")[-1]; me.assertEqual(s.headers["api-version"], "v2" if what == "events" else None); me.assertIn(q["filters.module"], ("Device", "Client")); what = what if q["filters.module"] == "Device" else "client_" + what
                     if what in state and state[what] is None: return s.out({}, 404)
                     if state.get("nologs"): return s.out({}, 404) if state["nologs"] == 404 else s.out({"errorCode": state["nologs"], "msg": "no"})
                     r = [x for x in state.get(what, []) if not isinstance(x, dict) or x["time"] == "x" or int(q["filters.timeStart"]) <= x["time"] <= int(q["filters.timeEnd"])]; i = (int(q["page"]) - 1) * 100; return ok({"totalRows": len(r), "data": r[i:i + 100]})
+                if p.endswith("/client-history"): return page(state["past"]) if "past" in state else s.out({}, 404)
+                if p.endswith("/insight/past-connection"): return page(state["past_old"]) if "past_old" in state else s.out({"errorCode": -1005, "msg": "no"})
+                if s.command == "GET" and p.split("/")[-2] == "clients": return ok(state["link"]) if "link" in state else s.out({"errorCode": -41011, "msg": "This client does not exist."})
                 if p.endswith("/insight/clients"): return page([{"mac": m, "block": True} for m in state.get("out", ())] + [{"mac": "11-22-33-44-55-66", "block": False}])
                 if p.endswith("/radios"): return ok({"wp2g": {"actualChannel": "6 / 2437MHz", "busyUtil": 81}, "wp5g": {"actualChannel": "36", "busyUtil": 12}, "wp6g": None})
                 if p.endswith("/clients"):
@@ -2079,6 +2082,34 @@ class EndToEnd(unittest.TestCase):
             me["out"] = {tv}; s.omada.turn = 0; s.omada.step(); self.assertIs(s.device({"mac": self.TV})["banned"], True); self.assertRaisesRegex(rules.RuleError, "da Omada", X, False); me["out"] = set(); s.omada.turn = 0; s.omada.step(); X(True); me["out"] = set(); s.omada.turn = 0; s.omada.step(); self.assertEqual(s.store.meta("omada_out"), {})
             s.omada_do("auto", {"on": True}); s.omada_do("firmware", {}); s.omada_do("reconnect", {"mac": self.TV}); self.assertTrue(s.omada_page(None)["auto"]); self.assertRaises(rules.RuleError, s.omada_do, "reboot", {"mac": "x"}); self.assertEqual(s.home(None)["wifi"]["n"], 1)
             me["devices"][0].update(detailStatus=0); [s.omada.step() for _ in range(3)]; a = [x for x in s.alarms(None) if x["kind"] == "wifi"]; self.assertEqual(len(a), 1); self.assertIn("«Salotto» non è raggiungibile", a[0]["message"]); me["off"] = True; s.omada.step(); self.assertEqual(next(x["state"] for x in s.health.check() if x["key"] == "omada"), "bad"); self.assertEqual({d["state"] for d in s.omada_page(None)["devices"]}, {"unknown"})
+        finally:
+            s.stop.set(); th.join(20)
+
+    def test_omada_one_device(self):
+        """Il collegamento di un solo dispositivo: dati, motivo della caduta, eventi suoi e di nessun altro, mai un MAC, mai una modifica."""
+        me = {"devices": [dict(d) for d in self.OMADA], "clients": []}; port = self.omadas(me); up, now = self.TV.upper().replace(":", "-"), int(time.time())
+        with unittest.mock.patch.dict(os.environ, {"EZYOPN_OMADA_SECRET": "s" * 32}), unittest.mock.patch.object(omada, "address", lambda v: "127.0.0.1"):
+            s, th = self.controlled(omada={"enabled": True, "host": "192.168.1.9", "port": port, "fingerprint": self.fp, "controller": "ab12cd34ef56", "client": "cliente", "site": "sito1"})
+        try:
+            self.assertTrue(wait(lambda: s.omada.at)); m = mcp.Server(s); i = {v: k for k, v in m._ids().items()}[self.TV]; name = s.world().name(self.TV)
+            def ask(**a): text, bad = m._run("leggi_wifi_dispositivo", {"dispositivo": i, **a}); self.assertNotRegex(text, r"(?i)([0-9a-f]{2}[:-]){5}"); return (text if bad else json.loads(text)), bad
+            me["link"] = {"mac": up, "active": True, "wireless": True, "ssid": "casa", "apName": "Salotto", "apMac": "AA-BB-CC-DD-EE-01", "radioId": 1, "channel": 40, "wifiMode": 6, "rssi": -61, "snr": 34, "rxRate": 6000, "txRate": 864700, "powerSave": True, "uptime": 120, "trafficDown": 5_500_000, "trafficUp": None}
+            row = lambda ago, long, why, mac=up: {"mac": mac, "ssid": "casa", "deviceName": "Salotto", "duration": long, "lastSeen": (now - ago) * 1000, "reason": why}
+            me["past"] = [row(5000, 60, None), row(600, 1380, f"[client:x:{up}] deauthenticated\x07"), row(90000, 5, "vecchio"), row(10, 5, "di un altro", "11-22-33-44-55-66"), "boh", {"mac": up, "lastSeen": "x"}]
+            E = lambda ago, text: {"time": (now - ago) * 1000, "content": text}; me["client_alerts"] = []; me["events"] = [E(5, f"[client:x:{up}] sbagliato: era un evento di apparecchio")]
+            me["client_events"] = [E(600, f"[client:x:{up}] is disconnected from [ap:Salotto:AA-BB-CC-DD-EE-01]"), E(500, "[client:Altro:11-22-33-44-55-66] is connected"), E(480, f"[client:x:{up}] is connected")]
+            x, bad = ask(); a = x["adesso"]; self.assertFalse(bad); self.assertTrue(x["collegato"]); self.assertNotIn("incompleto", x)
+            self.assertEqual([a[k] for k in ("wifi", "banda", "canale", "standard", "segnale_dBm", "segnale_rumore_dB", "Mbps_verso_il_dispositivo", "Mbps_dal_dispositivo", "risparmio_energetico", "MB_scaricati", "MB_inviati")], ["casa", "5 GHz", 40, "Wi-Fi 6", -61, 34, 864.7, 6.0, True, 5.5, None])
+            self.assertEqual([(p["motivo"], bool(p["inizio"])) for p in x["collegamenti_finiti"]], [(f"«{name}» deauthenticated", True), (None, True)]); self.assertEqual([e["testo"] for e in x["eventi"]], [f"«{name}» is connected", f"«{name}» is disconnected from «Salotto»"])
+            self.assertEqual(len(ask(ore=168)[0]["collegamenti_finiti"]), 3); self.assertEqual(len(ask(ore=1)[0]["collegamenti_finiti"]), 1); self.assertTrue(ask(ore=5)[1]); self.assertTrue(m._run("leggi_wifi_dispositivo", {"dispositivo": 99999})[1])
+            # molti eventi di altri non nascondono i suoi; una parte che manca non nasconde le altre
+            me["client_events"] = [E(k % 3000, "[client:Altro:11-22-33-44-55-66] is connected") for k in range(450)] + [E(3100, f"[client:x:{up}] is connected")]; self.assertEqual(len(ask()[0]["eventi"]), 1)
+            me["link"]["active"] = False; x, _ = ask(); self.assertEqual((x["collegato"], x["adesso"]), (False, None))
+            del me["link"], me["past"]; x, _ = ask(); self.assertEqual((x["collegato"], x["collegamenti_finiti"], len(x["eventi"])), (None, None, 1)); self.assertEqual([e["cosa"] for e in x["incompleto"]], ["Collegamento", "Collegamenti finiti"])
+            me["past_old"] = [row(30, 10, None)]; self.assertEqual(len(ask()[0]["collegamenti_finiti"]), 1)
+            me["link"] = {"active": True, "wireless": False, "switchName": "Quadro", "port": 5, "uptime": 0}; self.assertEqual((ask()[0]["adesso"]["via_cavo"], ask()[0]["adesso"]["porta"]), ("Quadro", 5))
+            me["off"] = True; x, _ = ask(); self.assertEqual((x["collegato"], x["eventi"], len(x["incompleto"])), (None, None, 3))
+            self.assertTrue(all(c == "GET" or p.endswith(("/token", "/clients")) for c, p in me["asked"])); s.omada = None; self.assertIn("non collegato", m._run("leggi_wifi_dispositivo", {"dispositivo": i})[0])
         finally:
             s.stop.set(); th.join(20)
 

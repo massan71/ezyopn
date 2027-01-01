@@ -2,7 +2,7 @@
 from . import lang
 
 TOOLS = {"leggi_stato": "read_status", "leggi_dispositivi": "read_devices", "leggi_dispositivo": "read_device", "leggi_allarmi": "read_alarms", "leggi_regole": "read_rules", "leggi_sicurezza": "read_security", "leggi_protezione": "read_protection",
-         "leggi_linea": "read_line", "leggi_omada": "read_omada", "leggi_telefono": "read_phone", "leggi_eventi_wifi": "read_wifi_events", "leggi_registro": "read_log", "leggi_trappola": "read_trap", "leggi_proposte": "read_proposals", "leggi_aggiornamenti": "read_updates", "scrivi_nomi": "write_names", "proponi_pausa": "propose_pause",
+         "leggi_linea": "read_line", "leggi_omada": "read_omada", "leggi_telefono": "read_phone", "leggi_eventi_wifi": "read_wifi_events", "leggi_wifi_dispositivo": "read_device_wifi", "leggi_registro": "read_log", "leggi_trappola": "read_trap", "leggi_proposte": "read_proposals", "leggi_aggiornamenti": "read_updates", "scrivi_nomi": "write_names", "proponi_pausa": "propose_pause",
          "proponi_regola": "propose_rule", "proponi_blocco": "propose_block", "proponi_rimozione_regola": "propose_rule_removal"}
 BACK = {v: k for k, v in TOOLS.items()}
 # fields and choices a client sends: they must be unique, because they are read back
@@ -19,6 +19,7 @@ modifiche_attive:changes_enabled motivi:reasons motori:engines nella_mezzora_pri
 probabili_agenti_ai:probable_ai_agents produttore:manufacturer programmi_riconosciuti:programs_recognised proposta:proposal protezione:protection qualita:quality quando:when regole:rules reti:networks scudo:shield segnalato:flagged segnalato_da_te:reported_by_you
 segnale_dBm:signal_dBm segnale_debole:weak_signal segni:signs sette_giorni:seven_days stato:state stessa_marca_gia_in_casa:same_brand_already_at_home suricata_attivo:suricata_active tentativi:attempts tipo_probabile:probable_type traffico_24h:traffic_24h
 ultima_volta:last_time ultimi:latest versione:version via_cavo:wired virustotal_sugli_attaccanti:virustotal_on_attackers visite:visits visto:seen volte:times volte_usata:times_used file:file attaccanti:attackers riconosciuti:known incerti:uncertain sconosciuti:unknown
+adesso:now canale:channel collegamenti_finiti:past_connections dal:since eventi:events eventi_parziali:partial_events Mbps_dal_dispositivo:Mbps_from_device Mbps_verso_il_dispositivo:Mbps_to_device risparmio_energetico:power_saving segnale_rumore_dB:signal_to_noise_dB
 da_controllare:to_check segnalati:reported segnalazioni_accese:reports_on""".split())}
 NAMES = {"nome", "ip", "file", "modello", "rete", "indirizzo", "produttore", "access_point"}  # written by people or devices: never translated
 
