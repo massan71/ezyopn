@@ -1530,6 +1530,10 @@ class EndToEnd(unittest.TestCase):
             # il controller: requisiti, comandi e apparecchi
             s.store.set_meta("omada_new", {"version": "6.4.0.57"}); s.omada.version = "6.2.0.17"; w, x = V("controller"); self.assertEqual((w, x["Versione di partenza"], x["Comandi usati da EzyOpn"], x["Container del controller"]), ("stop", False, True, False)); self.assertEqual(s.omada_page(None)["controller"]["state"], "stop")
             s.omada.version = "6.3.0.112"; w, x = V("controller"); self.assertEqual((w, x["Container del controller"]), ("stop", False)); text, bad = mcp.Server(s)._run("leggi_omada", {}); self.assertEqual(json.loads(text)["controller"]["compatibilita"], "da controllare")
+            # tutte le versioni in un posto solo, senza MAC e senza nuove ricerche
+            from ezyopn.misp import Bridge, Misp
+            s.misp = Bridge(s, Misp("https://192.168.1.70", "k", "ab" * 32)); s.misp.version = "3.0.2"; s.store.set_meta("misp_new", {"version": "3.0.2", "at": time.time()}); s.omada.firm = {A: {"last": "9.9"}}
+            text, bad = mcp.Server(s)._run("leggi_aggiornamenti", {}); self.assertFalse(bad); x = {y["cosa"]: y for y in json.loads(text)}; self.assertEqual((x["MISP"]["versione"], x["MISP"]["compatibilita"], x["Controller Omada"]["versione_nuova"], x["EzyOpn"]["versione"], x["EAP660 HD"]["versione_nuova"]), ("3.0.2", "aggiornato", "6.4.0.57", events.VERSION, "9.9")); self.assertNotRegex(text.lower(), "aa[:-]bb"); s.misp = None
             s.backup.view = lambda: 1 / 0; self.assertIsNone(V("ezyopn")[1]["Un controllo non è riuscito"])
         finally: s.stop.set(); th.join(20)
 

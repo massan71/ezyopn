@@ -42,6 +42,7 @@ class Server:
             **({"leggi_registro": (self.logs, "Cerca nel registro degli eventi (blocchi del firewall e allarmi), dal più recente. Tutte le parole devono comparire nel testo, nel nome o nell'indirizzo", obj(testo=S("parole, nomi o indirizzi; vuoto per tutto"),
                                tipo={"type": "string", "enum": ["blocchi", "consentiti", "allarmi"]}, dispositivo=I("id da leggi_dispositivi"), ore={"type": "integer", "enum": [1, 24, 168, 720, 2160], "description": "quante ore indietro, di base 24"}, salta=I("quanti eventi saltare, per vedere i più vecchi")))} if svc.logs else {}),
             **({"leggi_trappola": (self.trap, "La trappola: chi l'ha toccata negli ultimi giorni, con il giudizio (agente AI, persona, programma), e i tentativi da Internet fermati dal firewall, per categoria e livello, lo scudo che blocca chi attacca e le esche. Ciò che i visitatori hanno scritto resta nell'app", obj())} if getattr(svc, "trap", None) else {}),
+            "leggi_aggiornamenti": (self.updates, "Versioni installate e nuove di EzyOpn, OPNsense, controller Omada, access point e switch, MISP, con l'esito dei controlli di compatibilità. Gli aggiornamenti li avvia solo la persona", obj()),
             "leggi_proposte": (self.proposals, "Proposte già fatte e il loro esito", obj()),
             "scrivi_nomi": (self.names, "Dà un nome a uno o più dispositivi, oppure lo toglie. Se la persona l'ha permesso li scrive subito, altrimenti diventano una proposta. Non cambia nulla nella rete", obj(["nomi", "motivo"],
                             nomi={"type": "array", "minItems": 1, "maxItems": 60, "items": obj(["dispositivo", "nome"], dispositivo=I("id da leggi_dispositivi"), nome=S("al massimo 40 caratteri; vuoto per tornare al nome automatico"))}, motivo=S("perché, in una frase per la persona"))),
@@ -168,7 +169,7 @@ class Server:
         if not self.svc.omada: return "Omada non collegato a EzyOpn"
         v = self.svc.omada_page(None)
         k = v["controller"]
-        return {"controller": {"versione": k["now"], "versione_nuova": k["new"] if k["state"] not in ("ok", "unknown") else None, "compatibilita": {"ok": "aggiornato", "ready": "pronto", "stop": "non ancora adatto", "check": "da controllare", "unsure": "qualche dubbio"}.get(k["state"], "sconosciuta"), "controlli": [{"cosa": x["what"], "a_posto": x["ok"], "testo": x["text"]} for x in k["checks"]]}, "errore": v["error"] or v["partial"], "letto": self._when(v["at"]), "qualita": {"best": "ottima", "good": "buona", "fair": "discreta", "bad": "scarsa", "none": "nessun dispositivo"}.get(v["verdict"]["word"], "sconosciuta"), "motivi": v["verdict"]["why"], "apparecchi": [{"nome": d["name"], "tipo": d["type"], "modello": d["model"], "stato": {"ok": "collegato", "bad": "non raggiungibile", "busy": "si aggiorna o si riavvia"}.get(d["state"], "sconosciuto"), "dispositivi": d["clients"], "canali": d["air"]} for d in v["devices"]],
+        return {"controller": {"versione": k["now"], "versione_nuova": k["new"] if k["state"] not in ("ok", "unknown") else None, "compatibilita": self._fit(k["state"]), "controlli": [{"cosa": x["what"], "a_posto": x["ok"], "testo": x["text"]} for x in k["checks"]]}, "errore": v["error"] or v["partial"], "letto": self._when(v["at"]), "qualita": {"best": "ottima", "good": "buona", "fair": "discreta", "bad": "scarsa", "none": "nessun dispositivo"}.get(v["verdict"]["word"], "sconosciuta"), "motivi": v["verdict"]["why"], "apparecchi": [{"nome": d["name"], "tipo": d["type"], "modello": d["model"], "stato": {"ok": "collegato", "bad": "non raggiungibile", "busy": "si aggiorna o si riavvia"}.get(d["state"], "sconosciuto"), "dispositivi": d["clients"], "canali": d["air"]} for d in v["devices"]],
                 "segnale_debole": [{"dispositivo": x["name"], "access_point": x["at"], "dBm": x["rssi"]} for x in v["weak"]], "esclusi_dal_wifi": [x["name"] for x in v["out"]]}
 
     def diary(self, a):
@@ -234,6 +235,26 @@ class Server:
     def knocks(self):
         k = self.svc.knocks.view()
         return {"ore": 24, "tentativi": k["n"], "indirizzi": k["ips"], "categorie": [{"livello": g["word"], "cosa": g["name"], "tentativi": g["n"], "indirizzi": g["ips"], "porte": g["ports"], "piu_attivi": [{"indirizzo": x["ip"], "paese": x["cc"] or None, "tentativi": x["n"]} for x in g["top"][:4]]} for g in k["groups"]]}
+
+    def updates(self, a):
+        """Quello che EzyOpn sa gia': nessuna ricerca nuova."""
+        s, out = self.svc, []
+        def add(name, now, new, **more): out.append({"cosa": name, "versione": now or None, "versione_nuova": new or None, **more})
+        u = s.updates
+        add("EzyOpn", VERSION, u.latest if u.available() else None, letto=self._when(u.at), **({"errore": u.error} if u.error else {}))
+        if s.control:
+            f = s.upgrade.found or {}
+            add("OPNsense", f.get("now"), f.get("to") or f.get("next") if f.get("kind") in ("update", "upgrade") else None, letto=self._when(self.store.meta("fw_checked")))
+        for name, o in (("Controller Omada", s.omada), ("MISP", s.misp)):
+            if not o: continue
+            k = o.upkeep.view(o.version)
+            add(name, k["now"], k["new"] if k["state"] not in ("ok", "unknown") else None, compatibilita=self._fit(k["state"]), letto=self._when(k["at"]), controlli=[{"cosa": x["what"], "a_posto": x["ok"], "testo": x["text"]} for x in k["checks"]], **({"errore": k["error"]} if k["error"] else {}))
+        for d in s.omada.devices if s.omada else []:
+            if d["type"] in ("ap", "switch"): add(f"{d['model'] or d['type']}", d.get("version"), (s.omada.firm.get(d["mac"]) or {}).get("last"), letto=self._when(self.store.meta("omada_fw_at")))
+        return out
+
+    @staticmethod
+    def _fit(state): return {"ok": "aggiornato", "ready": "pronto", "stop": "non ancora adatto", "check": "da controllare", "unsure": "qualche dubbio"}.get(state, "sconosciuta")
 
     def rules(self, a):
         p = self.svc.rules_page(None)

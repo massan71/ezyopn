@@ -3130,6 +3130,7 @@
 "Versione {}. C'è la {}: prima controlla il sistema": "Version {}. There is {}: check the system first",
 "Versione {}. La {} non è ancora adatta al tuo sistema": "Version {}. {} is not suitable for your system yet",
 "Versione {}. Pronto per la {}": "Version {}. Ready for {}",
+"Versioni installate e nuove di EzyOpn, OPNsense, controller Omada, access point e switch, MISP, con l'esito dei controlli di compatibilità. Gli aggiornamenti li avvia solo la persona": "Installed and new versions of EzyOpn, OPNsense, Omada controller, access points and switches, MISP, with the result of the compatibility checks. Only the person starts the updates",
 "Verso": "To",
 "Verso Internet": "To the Internet",
 "Verso dove?": "To where?",

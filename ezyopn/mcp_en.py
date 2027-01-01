@@ -2,7 +2,7 @@
 from . import lang
 
 TOOLS = {"leggi_stato": "read_status", "leggi_dispositivi": "read_devices", "leggi_dispositivo": "read_device", "leggi_allarmi": "read_alarms", "leggi_regole": "read_rules", "leggi_sicurezza": "read_security", "leggi_protezione": "read_protection",
-         "leggi_linea": "read_line", "leggi_omada": "read_omada", "leggi_telefono": "read_phone", "leggi_eventi_wifi": "read_wifi_events", "leggi_registro": "read_log", "leggi_trappola": "read_trap", "leggi_proposte": "read_proposals", "scrivi_nomi": "write_names", "proponi_pausa": "propose_pause",
+         "leggi_linea": "read_line", "leggi_omada": "read_omada", "leggi_telefono": "read_phone", "leggi_eventi_wifi": "read_wifi_events", "leggi_registro": "read_log", "leggi_trappola": "read_trap", "leggi_proposte": "read_proposals", "leggi_aggiornamenti": "read_updates", "scrivi_nomi": "write_names", "proponi_pausa": "propose_pause",
          "proponi_regola": "propose_rule", "proponi_blocco": "propose_block", "proponi_rimozione_regola": "propose_rule_removal"}
 BACK = {v: k for k, v in TOOLS.items()}
 # fields and choices a client sends: they must be unique, because they are read back

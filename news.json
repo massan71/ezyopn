@@ -1,4 +1,12 @@
 {
+ "0.85": {
+  "en": [
+   "Claude can read the versions of everything in one place: EzyOpn, OPNsense, Omada controller, access points, switches and MISP, with the compatibility checks. To see the new tool, close and reopen Claude."
+  ],
+  "it": [
+   "Claude può leggere in un posto solo le versioni di tutto: EzyOpn, OPNsense, controller Omada, access point, switch e MISP, con i controlli di compatibilità. Per vedere il nuovo strumento, chiudi e riapri Claude."
+  ]
+ },
  "0.84": {
   "en": [
    "MISP: an alert when a new version is out, with the same health check as the Omada controller: space, memory, how it is updated.",
