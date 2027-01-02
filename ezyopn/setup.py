@@ -404,6 +404,7 @@ Serve una chiave API di Anthropic, da creare su platform.claude.com. Si paga a c
     while not (l := ask("Tetto di spesa al mese, in dollari", "5")).isdigit() or not 1 <= int(l) <= 200: print("Un numero da 1 a 200.")
     _store(config, text, "claude", {"enabled": True, "model": models[int(n) - 1]["id"], "limit": int(l)}, {"EZYOPN_CLAUDE_KEY": key})
     print("Fatto. Negli avvisi trovi «Indaga». Modello e tetto si cambiano dalle Impostazioni dell'app.")
+    print("Per una sorveglianza automatica accendi la Sentinella, nella pagina Claude dell'app.")
 
 
 def _forget(config, name):

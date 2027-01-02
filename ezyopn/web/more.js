@@ -445,6 +445,27 @@ function threatAlarm(x) {
 // Indagini: il modello legge il fascicolo dell'avviso e propone, la persona decide.
 const money = n => Number(n).toLocaleString(LOC, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const cents = n => n < .01 ? "meno di 1 centesimo" : n < 1 ? Math.round(n * 100) + " centesimi di dollaro" : money(n) + " $";
+// la Sentinella: le ronde di Claude, nella pagina Claude
+function sentinel(s) {
+  if (s.off) return [];
+  const say = saying(), set = b => async () => { try { await api("/api/sentry", b); await show(); } catch (x) { fail(x, say); } };
+  if (s.running) setTimeout(() => location.hash === "#claude" && show(), 5000);
+  const done = s.rounds.filter(r => r.state === "done"), last = s.rounds.filter(r => r.state !== "running");
+  const title = { harmless: "Tutto bene", check: "Da verificare", serious: "Serio: conviene agire" }, why = { alarm: "Per un avviso nuovo", patrol: "Ronda regolare", asked: "Chiesta da te" };
+  const round = r => el("details", { class: "card" + (r.state !== "done" || r.result.verdict === "serious" ? " warn" : "") }, el("summary", {}, el("b", {}, r.state === "done" ? title[r.result.verdict] : "Ronda non riuscita"), el("div", { class: "mute" }, when(r.ts))),
+    ...(r.state !== "done" ? [el("div", {}, r.error)] : [el("div", {}, r.result.summary), r.result.why.length ? el("ul", { class: "tight" }, ...r.result.why.map(x => el("li", {}, x))) : null,
+      r.result.checks.length ? el("b", {}, "Cosa puoi controllare") : null, r.result.checks.length ? el("ol", { class: "tight" }, ...r.result.checks.map(x => el("li", {}, x))) : null,
+      ...r.result.actions.map(a => el("a", { class: "row", href: "#" + a.page }, el("div", {}, el("b", {}, a.sentence), el("small", {}, a.reason)), el("div", { class: "num" }, "›")))]),
+    el("div", { class: "mute" }, why[r.why]), r.usd ? el("div", { class: "mute" }, `Costo: ${cents(r.usd)}`) : null);
+  return [el("h2", {}, "Sentinella"), el("div", { class: "card" }, el("div", { class: "row1" }, el("div", {}, el("b", {}, "Sorveglia da sola"), el("div", { class: "mute" }, "Claude controlla la rete a intervalli regolari e quando arriva un avviso che conta. Legge soltanto: ogni proposta aspetta la tua approvazione")),
+      el("button", { type: "button", role: "switch", class: "switch", "aria-checked": String(s.on), "aria-label": "Sorveglia da sola", onclick: async () => {
+        if (!s.on && !confirm("Accendere la Sentinella?\n\nA ogni ronda i dati della rete vanno ad Anthropic senza chiedertelo ogni volta. I nomi diventano sigle; MAC e siti visitati non escono. Si paga a consumo, dentro il tetto mensile.")) return;
+        await set({ on: !s.on })(); } })),
+      s.on ? el("b", {}, "Ronda regolare") : null, s.on ? opts([[6, "Ogni 6 ore"], [12, "Ogni 12 ore"], [24, "Ogni giorno"]], s.hours, v => set({ hours: v })()) : null,
+      el("div", { class: "mute" }, done.length ? `Le ultime ronde sono costate in media ${cents(done.reduce((n, r) => n + r.usd, 0) / done.length)}.` : `Una ronda costa ${guess(s)}, come stima.`), el("div", { class: "mute" }, "Usa al massimo l'80% del tetto mensile: il resto è per le indagini."),
+      s.running ? el("div", { class: "card pale", role: "status" }, "Una ronda è in corso. Può servire qualche minuto.") : act("Fai una ronda adesso", "", async () => { await api("/api/sentry/now", {}); setTimeout(show, 500); }, say), say),
+    ...last.slice(0, 10).map(round)];
+}
 const guess = d => d.high < .01 ? "meno di 1 centesimo di dollaro" : `da ${Math.max(1, Math.round(d.low * 100))} a ${Math.round(d.high * 100)} centesimi di dollaro`;
 const investigate = async (id, again) => {
   const d = caps.detective;
@@ -1412,7 +1433,7 @@ Object.assign(pages, {
       old.length ? el("h2", {}, "Già decise") : null, old.length ? el("div", { class: "card list" }, ...old.map(x => info(x.sentence, when(x.ts), x.state))) : null];
   },
   async claude() {
-    const [c, brain] = await Promise.all([api("/api/claude"), api("/api/brain"), getCaps()]), say = saying(), detective = [el("h2", {}, "Indagini"), brain.off ? off("--enable-claude") : el("div", { class: "card" }, el("div", { class: "row1" }, el("b", {}, "Speso questo mese"), el("div", {}, `${money(brain.spent.usd)} $ su ${num(brain.limit)}`)), el("progress", { max: brain.limit, value: brain.spent.usd, "aria-label": "Spesa del mese" }),
+    const [c, brain, guard] = await Promise.all([api("/api/claude"), api("/api/brain"), api("/api/sentry"), getCaps()]), say = saying(), detective = [...sentinel(guard), el("h2", {}, "Indagini"), brain.off ? off("--enable-claude") : el("div", { class: "card" }, el("div", { class: "row1" }, el("b", {}, "Speso questo mese"), el("div", {}, `${money(brain.spent.usd)} $ su ${num(brain.limit)}`)), el("progress", { max: brain.limit, value: brain.spent.usd, "aria-label": "Spesa del mese" }),
              brain.error ? el("div", { class: "warn" }, brain.error) : null, el("b", {}, "Modello"), opts(brain.models.map(m => [m.id, m.name.replace("Claude ", "")]), brain.model, async v => { try { await api("/api/brain", { model: v }); await show(); } catch (x) { fail(x, say); } }),
              ...brain.models.filter(m => m.id === brain.model).map(m => el("div", { class: "mute" }, `Un'indagine costa ${guess(m)}, come stima.`)), el("b", {}, "Tetto al mese"), opts([[2, "2 $"], [5, "5 $"], [10, "10 $"], [20, "20 $"]], brain.limit, async v => { try { await api("/api/brain", { limit: v }); await show(); } catch (x) { fail(x, say); } }),
              el("div", { class: "mute" }, "Parte solo quando premi «Indaga». I nomi diventano sigle; MAC e registro dei siti non escono. Imposta un limite anche su platform.claude.com."))];
@@ -1495,7 +1516,7 @@ Object.assign(pages, {
     const [s] = await Promise.all([api("/api/settings"), getCaps()]), say = saying(), sw = swich, ntfy = s.sinks.ntfy, top = [back("Impostazioni", "#settings"), el("h1", {}, "Notifiche")];
     if (!caps.notify) return [...top, off("--enable-notify")];
     const save = async b => { try { await api("/api/settings", b); show(); } catch (x) { fail(x, say); } };
-    const kinds = { new_device: "Dispositivo nuovo", blocks: "Molti blocchi insoliti", upload: "Invio di dati insolito", line: "Interruzioni di Internet", firewall: "OPNsense non risponde", brief: "Riepilogo del mattino", proposal: "Proposte e difese da rivedere", threat: "Protezione: malware, attacchi, scansioni", strange: "Abitudini insolite", offline: "Dispositivi spariti o tornati", plan: "Limite dati del mese", port: "Nuove porte aperte", trap: "Qualcuno tocca la trappola", site: "Avvisi sui siti", vpn: "VPN Tailscale: nuovi dispositivi e scadenza", health: "Una funzione di EzyOpn si ferma", phone: "Linea telefonica non operativa", wifi: "Access point o switch non raggiungibile", splunk: "Avvisi di Splunk" };
+    const kinds = { new_device: "Dispositivo nuovo", blocks: "Molti blocchi insoliti", upload: "Invio di dati insolito", line: "Interruzioni di Internet", firewall: "OPNsense non risponde", brief: "Riepilogo del mattino", proposal: "Proposte e difese da rivedere", threat: "Protezione: malware, attacchi, scansioni", strange: "Abitudini insolite", offline: "Dispositivi spariti o tornati", plan: "Limite dati del mese", port: "Nuove porte aperte", trap: "Qualcuno tocca la trappola", site: "Avvisi sui siti", vpn: "VPN Tailscale: nuovi dispositivi e scadenza", health: "Una funzione di EzyOpn si ferma", phone: "Linea telefonica non operativa", wifi: "Access point o switch non raggiungibile", splunk: "Avvisi di Splunk", sentry: "Sentinella: qualcosa di nuovo" };
     const sets = [["Dispositivi", ["new_device", "offline", "strange", "upload"]], ["Sicurezza", ["threat", "trap", "port", "blocks", "site"]], ["Rete", ["line", "plan", "wifi", "phone", "vpn"]], ["Sistema", ["firewall", "health", "splunk", "proposal", "brief"]]], rest = s.kinds.filter(k => !sets.some(x => x[1].includes(k)));
     return [...top, say, el("div", { class: "mute" }, "Scegli cosa ti arriva sul telefono. Nell'app vedi comunque tutto."), el("div", { class: "card list" }, el("div", { class: "row" }, el("div", {}, el("b", {}, "Prova"), el("small", {}, ntfy?.error ? "Ultimo invio non riuscito: " + ntfy.error : "Manda un avviso adesso")), act("Invia", "", async () => { await api("/api/notify/test", { ok: true }); show(); }, say))),
       ...[...sets, ["Altro", rest]].flatMap(([t, keys]) => (keys = keys.filter(k => s.kinds.includes(k))).length ? [el("h2", {}, t), el("div", { class: "card list" }, ...keys.map(k => el("div", { class: "row" }, el("div", {}, el("b", {}, kinds[k] || k)), sw(s.notify.includes(k), kinds[k] || k, () => save({ notify: s.notify.includes(k) ? s.notify.filter(x => x !== k) : [...s.notify, k] })))))] : [])];

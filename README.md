@@ -186,6 +186,12 @@ It adds the **Investigate** button to alerts ([screen](docs/indagine.png)). Clau
 - **Cost:** it needs an API key from [platform.claude.com](https://platform.claude.com), pay per use. Estimate per investigation, at December 2026 prices: less than 1 US cent with Haiku 5.5, 5-11 with Sonnet 5.6, 9-22 with Opus 5.6, 18-44 with Fable 5.2. The app shows the estimate before and the cost after, and stops at the monthly cap you choose.
 - **When:** only if you press the button. If you also have Ollama, questions to Ettore stay with it. Without Claude, Ollama does the investigations.
 
+**Sentinel.** You turn it on from the Claude page and then it works on its own: it does a round every 6, 12 or 24 hours and when an alert that matters arrives. Claude chooses what to read, then writes a report; you get a notification only if there is something new to verify.
+
+- **Proposals:** blocking an address, pausing or isolating a device. None is applied without your approval; if you reject one, it is not repeated for seven days.
+- **Data:** names of people and devices become codes; MACs, visited sites and site alerts do not go out.
+- **Cost:** it uses at most 80% of the monthly cap, with at least half an hour between two automatic rounds and no more than 12 a day. The page shows the cost of each round.
+
 ### Checks with VirusTotal, optional
 
 ```bash

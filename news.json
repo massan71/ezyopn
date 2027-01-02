@@ -1,4 +1,12 @@
 {
+ "0.88": {
+  "en": [
+   "Sentinel: Claude can watch the network on its own, at regular intervals and when an alert that matters arrives. It only reads, notifies you if it finds something new, and every proposal waits for your approval. It is off at first: turn it on from the Claude page."
+  ],
+  "it": [
+   "Sentinella: Claude può sorvegliare la rete da solo, a intervalli regolari e quando arriva un avviso che conta. Legge soltanto, ti avvisa se trova qualcosa di nuovo, e ogni proposta aspetta la tua approvazione. All'inizio è spenta: si accende dalla pagina Claude."
+  ]
+ },
  "0.87": {
   "en": [
    "Past connections of a device on Omada: if the first list is empty, EzyOpn also tries the second one. If nothing is found, Claude can tell why: history turned off in the controller, rows too old or not readable."

@@ -2,7 +2,7 @@ import ipaddress, base64, hashlib, http.client, io, json, os, re, shutil, socket
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from datetime import date, datetime
-from ezyopn import twofa, leaks, life, mirror, apps, auth, backup, census, cipher, clock, console, control, detective, dhcp, dns, ears, impostor, feed, guard, fingerbank, fixed, doctor, ettore, habits, household, line, lookout, mcp, naming, notify, opnsense, omada, phone, protect, ready, reputation, rules, shaper, scanner, setup, signs, sites, speed, tunnel, update, events, filterlog, inventory, traffic, watch, upgrade, wifi, logs, trap
+from ezyopn import twofa, leaks, life, mirror, apps, auth, backup, census, cipher, clock, console, control, detective, dhcp, dns, ears, impostor, feed, guard, fingerbank, fixed, doctor, ettore, habits, household, line, lookout, mcp, naming, notify, opnsense, omada, phone, protect, ready, reputation, rules, sentry, shaper, scanner, setup, signs, sites, speed, tunnel, update, events, filterlog, inventory, traffic, watch, upgrade, wifi, logs, trap
 from ezyopn.__main__ import Service
 from ezyopn.store import Store
 from ezyopn.opnsense import Opnsense, OpnError
@@ -943,6 +943,55 @@ class EndToEnd(unittest.TestCase):
             v = B.view(); self.assertEqual([x["id"] for x in v["models"]], ["claude-haiku-5-5", "claude-sonnet-5-6"]); self.assertEqual(v["spent"]["n"], 5); s.claude_save({"model": "claude-haiku-5-5"}); self.assertEqual(B.model, "claude-haiku-5-5"); self.assertRaises(rules.RuleError, s.claude_save, {"model": "altro"}); self.assertRaises(rules.RuleError, s.claude_save, {"limit": 0})
             s.store.set_meta("claude_spent", {**B.spent(), "usd": 4.999}); n = len(asked); N.start({"alarm": al["threat"]}); self.assertTrue(done()); self.assertIn("tetto", get()["error"]); s.watch.morning(force=True); self.assertEqual(len(asked), n)
             s.claude_save({"limit": 10}); answer["text"] = '{"reply":"Va bene","proposal":"none"}'; self.assertEqual(s.ask({"turns": [{"role": "user", "content": "Come sta Camera di Anna?"}]})["reply"], "Va bene"); self.assertNotIn("Anna", json.dumps(asked[-1][2]))
+        finally:
+            s.stop.set(); th.join(20); srv.shutdown(); srv.server_close()
+
+    def test_sentry(self):
+        """La Sentinella: parte da sola, legge soltanto, e le proposte restano in attesa."""
+        asked, script = [], []
+        class C(BaseHTTPRequestHandler):
+            def do_GET(s): s.out({"data": []})
+            def out(s, x): raw = json.dumps(x).encode(); s.send_response(200); s.send_header("Content-Length", str(len(raw))); s.end_headers(); s.wfile.write(raw)
+            def do_POST(s):
+                asked.append(json.loads(s.rfile.read(int(s.headers["Content-Length"])))); x = script.pop(0) if len(script) > 1 else script[0]
+                s.out({"usage": {"input_tokens": 1000, "cache_read_input_tokens": 10000, "output_tokens": 1000}, **x})
+            def log_message(s, *a): pass
+        srv = HTTPServer(("127.0.0.1", 0), C); threading.Thread(target=srv.serve_forever, daemon=True).start()
+        use = lambda *c: {"stop_reason": "tool_use", "content": [{"type": "thinking", "thinking": "", "signature": "firma"}] + [{"type": "tool_use", "id": f"t{i}", "name": n, "input": a} for i, (n, a) in enumerate(c)]}
+        end = lambda **k: {"stop_reason": "end_turn", "content": [{"type": "text", "text": json.dumps({"verdict": "harmless", "news": False, "summary": "Tutto bene.", "why": [], "checks": [], "actions": [], **k})}]}
+        act = lambda k, t: {"kind": k, "target": t, "reason": "r"}
+        with unittest.mock.patch.dict(os.environ, {"EZYOPN_CLAUDE_KEY": "c" * 40}): s, th = self.controlled(claude={"enabled": True, "url": f"http://127.0.0.1:{srv.server_port}", "model": "claude-sonnet-5-6", "limit": 5})
+        try:
+            G, now, pushed = s.sentry, time.time(), []; s.notify.push = lambda kind, *a, **k: pushed.append((kind, *a)); last = lambda: G.view()["rounds"][0]
+            s.rename({"mac": self.CAM, "name": 'Camera "di" Anna'}); cam = s.store.one("SELECT rowid i FROM devices WHERE mac=?", (self.CAM,))["i"]; tv = s.store.one("SELECT rowid i FROM devices WHERE mac=?", (self.TV,))["i"]
+            # spenta: non parte mai. Accesa: una ronda subito, poi solo con un motivo
+            self.assertIsNone(G.due(now)); self.assertEqual(G.health()[0], "off"); self.assertRaises(rules.RuleError, G.save, {"hours": 1}); G.save({"on": True}); self.assertEqual((G.due(now), G.health()[0]), ("patrol", "wait"))
+            script[:] = [end()]; G.patrol("patrol"); self.assertEqual((last()["state"], last()["steps"], G.health()[0]), ("done", 0, "ok")); self.assertAlmostEqual(last()["usd"], (1000 * 2 + 1000 * 2 + 1000 * 10) / 1e6); self.assertEqual(pushed, [])
+            self.assertEqual([G.due(now + h * 3600) for h in (.1, 2, 25)], [None, None, "patrol"])
+            s.alarm("site", self.CAM, "Adulti: ha chiesto segreto.example", about={"site": "segreto.example"}); s.alarm("line", None, "x"); self.assertIsNone(G.due(now + 7200))
+            s.protect.record("malware", self.CAM, "93.184.216.34", "Contatta un indirizzo segnalato come malevolo", "", about={"ip": "93.184.216.34"}); bad = next(a["id"] for a in s.alarms(None) if a["kind"] == "threat"); site = s.store.one("SELECT id FROM alarms WHERE kind='site'")["id"]
+            self.assertIsNone(G.due(now + 60)); self.assertEqual(G.due(now + 7200), "alarm")
+            # legge, poi riferisce: le proposte passano i controlli e restano in attesa
+            n, before = len(asked), json.dumps([self.rules, self.aliases], sort_keys=True); pushed.clear()
+            script[:] = [use(("fascicolo_avviso", {"id": bad}), ("leggi_dispositivi", {}), ("fascicolo_avviso", {"id": site}), ("proponi_pausa", {"dispositivo": tv, "azione": "blocco", "motivo": "x"}), ("leggi_allarmi", {}), ("fascicolo_dispositivo", {"id": "x"})),
+                         end(verdict="serious", news=True, summary=f"Il dispositivo-{cam} contatta un server malevolo.", actions=[act("block_address", "93.184.216.34"), act("pause_device", f"dispositivo-{cam}"), act("isolate_device", str(tv))])]
+            G.patrol("alarm"); r = last(); self.assertEqual((r["state"], r["why"], r["steps"], len(r["result"]["actions"])), ("done", "alarm", 1, 2)); self.assertIn('Camera "di" Anna', r["result"]["summary"]); self.assertIsNone(G.due(now + 7200))
+            p = s.store.rows("SELECT kind, state FROM proposals ORDER BY id"); self.assertEqual([(x["kind"], x["state"]) for x in p], [("ban", "in attesa"), ("hold", "in attesa")]); self.assertEqual((json.dumps([self.rules, self.aliases], sort_keys=True), s.store.rows("SELECT * FROM holds")), (before, [])); self.assertEqual([x[0] for x in pushed].count("sentry"), 1)
+            a, b = asked[n:]; self.assertEqual(b["messages"][:1], a["messages"]); self.assertEqual(b["messages"][1]["content"][0]["signature"], "firma"); res = b["messages"][2]["content"]; self.assertEqual([x.get("is_error", False) for x in res], [False, False, True, True, False, True])
+            self.assertFalse([t["name"] for t in a["tools"] if not t["name"].startswith(("leggi_", "fascicolo_"))]); self.assertNotIn("leggi_dispositivo", [t["name"] for t in a["tools"]]); sent = json.dumps(asked, ensure_ascii=False); self.assertIn("93.184.216.34", sent)
+            for x in ("Anna", self.CAM, self.TV, "segreto.example", KEY, SECRET, TOKEN): self.assertNotIn(x, sent)
+            # mai due volte, mai dopo un rifiuto, mai indirizzi inventati, di casa o di servizi comuni, mai dispositivi inesistenti
+            two = [act("block_address", "93.184.216.34"), act("pause_device", str(cam))]; script[:] = [use(("fascicolo_avviso", {"id": bad})), end(actions=two)]; G.patrol("asked"); self.assertEqual(last()["result"]["actions"], [])
+            for x in s.store.rows("SELECT id FROM proposals"): s.decide({"id": x["id"], "ok": False})
+            for acts in (two, [act("block_address", "93.184.216.35"), act("block_address", "93.184.216.3")], [act("block_address", "192.168.1.51"), act("pause_device", "9999")], [act("rm", "x"), act("pause_device", "")]): script[:] = [use(("fascicolo_avviso", {"id": bad})), end(actions=acts)]; G.patrol("asked"); self.assertEqual((last()["state"], last()["result"]["actions"]), ("done", []))
+            self.assertEqual(s.store.one("SELECT COUNT(*) n FROM proposals WHERE state='in attesa'")["n"], 0)
+            # un modello che non smette di leggere, risposte rotte, tetto di spesa
+            n = len(asked); script[:] = [use(("leggi_stato", {}))]; G.patrol("asked"); self.assertEqual((last()["state"], len(asked) - n, asked[-1]["tool_choice"], asked[-2]["tool_choice"]), ("failed", sentry.STEPS + 1, {"type": "none"}, {"type": "auto"}))
+            for x, why in (({"stop_reason": "refusal", "content": []}, "preferito"), ({"stop_reason": "schema_enforcement_failed", "content": []}, "incompleta"), (end(verdict="boh"), "leggibile")): script[:] = [x]; G.patrol("asked"); self.assertIn(why, last()["error"]); self.assertGreater(last()["usd"], 0)
+            self.assertEqual(G.health()[0], "warn"); n = len(asked); s.store.set_meta("claude_spent", {**s.claude_ai.spent(), "usd": 3.99}); G.patrol("asked"); self.assertIn("tetto", last()["error"]); self.assertEqual(len(asked), n)
+            # se fallisce, l'avviso resta da leggere; e non piu' di tante al giorno
+            s.store.set_meta("sentry_seen", bad - 1); G.patrol("alarm"); self.assertEqual(G.due(now + 7200), "alarm"); s.store.write("INSERT INTO rounds(ts,why,state) SELECT ?,'alarm','failed' FROM alarms, alarms b, alarms c LIMIT 12", (now,)); self.assertIsNone(G.due(now + 7200))
+            G.save({"on": False}); self.assertIsNone(G.due(now + 9e6)); self.assertEqual(s.store.meta("settings")["sentry"]["on"], False)
         finally:
             s.stop.set(); th.join(20); srv.shutdown(); srv.server_close()
 
