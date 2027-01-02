@@ -303,7 +303,7 @@ class Service:
 
     def caps(self, q):
         c = self.control
-        return {"names": sorted(lang.keep), "control": bool(c), "twofa": self.login.two.on(), "control_error": c.error if c and not c.ready else None, "ai": self.ettore.model if self.ettore else None,
+        return {"names": sorted(lang.keep), "version": events.VERSION, "control": bool(c), "twofa": self.login.two.on(), "control_error": c.error if c and not c.ready else None, "ai": self.ettore.model if self.ettore else None,
                 "ai_cloud": bool(self.ettore and self.ettore.cloud), "pulse": bool(self.pulse.id()), "sentry": bool(self.claude_ai and self.sentry.settings()["on"]), "detective": self.detective.view() if self.detective else None, "nets": c.nets() if c and c.ready else {},
                 "proposals": self.store.one("SELECT COUNT(*) n FROM proposals WHERE state='in attesa' AND kind<>'ban' AND ts>?", (time.time() - 86400,))["n"], "review": self.advice.count() if c else 0, "update": self.updates.available(), "traffic": bool(self.traffic), "line": bool(self.line), "phone": bool(self.phone), "omada": bool(self.omada), "logs": bool(self.logs), "trap": bool(self.trap),
                 "notify": bool(self.notify.sinks), "nuclei": bool(self.nuclei), "virustotal": bool(self.rep), "apps": bool(self.apps), "console": bool(self.console), "ha": bool(self.cfg.get("ha", {}).get("enabled")), "mcp": bool(self.cfg.get("mcp", {}).get("enabled"))}

@@ -647,6 +647,8 @@ curl -k -H "Authorization: Bearer $EZYOPN_APP_TOKEN" https://127.0.0.1:8787/api/
 
     python3 -m unittest discover -s tests
 
-## Licenza
+## Autore e licenza
+
+Ideato e realizzato da [Max Sangalli](https://github.com/massan71).
 
 [MIT](LICENSE). Il carattere Hanken Grotesk ha la sua licenza, in [font-LICENSE.txt](ezyopn/web/font-LICENSE.txt); il terminale è [xterm.js](https://github.com/xtermjs/xterm.js), anch'esso MIT ([licenza](ezyopn/web/xterm-LICENSE.txt)). Nuclei, ntopng, Suricata e gli altri programmi che EzyOpn può usare si scaricano dai rispettivi progetti e restano sotto le loro licenze.

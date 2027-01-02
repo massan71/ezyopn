@@ -642,6 +642,8 @@ The code keeps its texts in Italian and [`en.json`](ezyopn/web/en.json) holds th
 
     python3 -m unittest discover -s tests
 
-## Licence
+## Author and licence
+
+Created and developed by [Max Sangalli](https://github.com/massan71).
 
 [MIT](LICENSE). The Hanken Grotesk font has its own licence, in [font-LICENSE.txt](ezyopn/web/font-LICENSE.txt); the terminal is [xterm.js](https://github.com/xtermjs/xterm.js), also MIT ([licence](ezyopn/web/xterm-LICENSE.txt)). Nuclei, ntopng, Suricata and the other programs EzyOpn can use are downloaded from their own projects and stay under their licences.

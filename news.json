@@ -1,4 +1,12 @@
 {
+ "0.91": {
+  "en": [
+   "New page in Settings, About EzyOpn: version, author, source code, licences and where to report a problem."
+  ],
+  "it": [
+   "Nuova pagina in Impostazioni, Informazioni su EzyOpn: versione, autore, codice sorgente, licenze e dove segnalare un problema."
+  ]
+ },
  "0.90": {
   "en": [
    "The morning summary is now written by the Sentinel, not by Ettore. It reuses the report of a recent round, or does the daily round at that time. With the Sentinel off, the summary has only EzyOpn's figures.",
