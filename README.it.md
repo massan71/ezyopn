@@ -490,7 +490,7 @@ Dentro il container:
 | `ezyopn --setup` | Ripete la configurazione guidata |
 | `ezyopn --check` | Elenca i dispositivi letti da OPNsense |
 | `ezyopn --test` | Prova in sola lettura tutte le funzioni, senza mostrare nomi o indirizzi |
-| `ezyopn --set-password` | Cambia la password dell'app |
+| `ezyopn --set-password` | Reimposta la password dell'app, anche se l'hai dimenticata |
 | `ezyopn --disable-2fa` | Toglie la verifica in due passaggi, se hai perso il telefono e i codici di riserva |
 | `ezyopn --enable-control` | Attiva pausa, blocco e regole |
 | `ezyopn --disable-control` | Toglie da OPNsense ciò che EzyOpn ha creato |
@@ -584,6 +584,12 @@ Da fuori casa, le modifiche chiedono di nuovo la password se sono passati più d
 La porta 8788 accetta solo richieste con una firma valida di Access e una delle tue email; dopo serve comunque la password di EzyOpn. Non pubblicare mai la pagina di OPNsense.
 
 Se Internet non funziona, l'app resta raggiungibile dalla rete locale.
+
+## Password dell'app
+
+Si cambia in Impostazioni, Password dell'app, o dalla pagina di accesso, con quella attuale e, se la verifica in due passaggi è accesa, con il codice. Chi era collegato altrove deve rientrare. Se l'hai dimenticata, `ezyopn --set-password` nel container la reimposta sempre, e sostituisce quella cambiata dall'app.
+
+Puoi anche accendere, nella stessa pagina, il recupero con ntfy: dalla pagina di accesso chiedi un codice e scegli una password nuova. Il codice vale 10 minuti, una volta, cinque tentativi, e solo nella pagina che l'ha chiesto; se ne possono chiedere cinque al giorno. Funziona solo dalla rete di casa o dalla VPN, con https, mai dal tunnel Cloudflare. Passa dal tuo canale ntfy: su ntfy.sh chi ne conosce il nome e sta nella tua rete potrebbe usarlo, perciò accendi anche la verifica in due passaggi, che il recupero non scavalca.
 
 ## Verifica in due passaggi
 

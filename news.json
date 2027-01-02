@@ -1,4 +1,14 @@
 {
+ "0.89": {
+  "en": [
+   "The app password can be changed from Settings, App password, and from the login page, with the current one and the code if two-step verification is on. The other devices must sign in again.",
+   "If you forget it, you can get a one-time code with ntfy and choose a new one from the login page. It is off at first: turn it on in Settings, App password. It works only from home or the VPN."
+  ],
+  "it": [
+   "La password dell'app si cambia da Impostazioni, Password dell'app, e dalla pagina di accesso, con quella attuale e il codice se la verifica in due passaggi è accesa. Gli altri dispositivi devono rientrare.",
+   "Se la dimentichi, puoi ricevere con ntfy un codice usa e getta e sceglierne una nuova dalla pagina di accesso. All'inizio è spento: si accende in Impostazioni, Password dell'app. Funziona solo da casa o dalla VPN."
+  ]
+ },
  "0.88": {
   "en": [
    "Sentinel: Claude can watch the network on its own, at regular intervals and when an alert that matters arrives. It only reads, notifies you if it finds something new, and every proposal waits for your approval. It is off at first: turn it on from the Claude page.",

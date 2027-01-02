@@ -1,12 +1,14 @@
 """Accesso: password locale, sessioni e firma di Cloudflare Access."""
 import base64, hashlib, hmac, json, os, secrets, shutil, threading, time, urllib.request
 from datetime import datetime
+from . import leaks
 from .rules import RuleError
+from .lost import Lost
 from .twofa import KEY, TwoFa
 
 N, R, P = 2 ** 15, 8, 1
 SESSION = 7 * 86400
-MIN_PASSWORD = 12
+MIN_PASSWORD, MAX_PASSWORD = 12, 256
 
 
 def _hash(pw, salt):
@@ -19,9 +21,23 @@ def write_password(path, pw):
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o640)
     with os.fdopen(fd, "w") as f:
         f.write(f"{salt.hex()}:{_hash(pw, salt).hex()}\n")
+        f.flush()
+        os.fsync(f.fileno())
     if os.geteuid() == 0:  # leggibile dal servizio, non dagli altri
         shutil.chown(tmp, 0, os.stat(os.path.dirname(os.path.abspath(path))).st_gid)
     os.replace(tmp, path)
+
+
+def own(database):
+    """La password cambiata dall'app: il servizio puo' scrivere solo accanto al suo archivio, non in /etc."""
+    return os.path.join(os.path.dirname(os.path.abspath(database)), "app.password")
+
+
+def reset(path, database, pw):
+    """Dal container: vale questa, e quella cambiata dall'app se ne va."""
+    write_password(path, pw)
+    try: os.unlink(own(database))
+    except FileNotFoundError: pass
 
 
 class NeedCode(Exception):
@@ -32,12 +48,18 @@ class NeedCode(Exception):
 
 
 class Login:
-    def __init__(self, path, store):
-        self.path, self.store = path, store
+    def __init__(self, path, store, mine=None):
+        self.path, self.store, self.mine = path, store, mine  # mine: il file della password cambiata dall'app, che vale piu' dell'altro
         self.lock, self.fails, self.until = threading.Lock(), 0, 0.0
+        self.lost = Lost(store)
         self.two, self.wrong, self.told, self.tell = TwoFa(store), 0, -1e9, lambda n: None  # tell: chi avvisare se la password e' giusta e i codici no
 
     def _read(self):
+        try:
+            if self.mine:
+                with open(self.mine) as f: return f.read().strip()
+        except FileNotFoundError: pass
+        except OSError: return ""  # c'e' ma non si legge: la password vecchia non deve tornare buona
         try:
             with open(self.path) as f: return f.read().strip()
         except OSError: return ""
@@ -112,6 +134,71 @@ class Login:
             return {"ok": True}
         self.audit("Nuovi codici di riserva", "app")
         return {"spare": self.two.renew()}
+
+    @staticmethod
+    def _fit(new):
+        if not isinstance(new, str): raise ValueError
+        new.encode()  # un testo non valido si ferma qui
+        if len(new) < MIN_PASSWORD: raise RuleError(f"La password nuova è troppo corta: servono almeno {MIN_PASSWORD} caratteri.")
+        if len(new) > MAX_PASSWORD: raise RuleError(f"La password nuova è troppo lunga: al massimo {MAX_PASSWORD} caratteri.")
+
+    def _put(self, new, text):
+        """Scrive la password nuova e restituisce la sessione di chi l'ha cambiata: tutte le altre decadono."""
+        if leaks.count(new): raise RuleError("Questa password compare tra quelle già rubate ad altri siti: scegline un'altra.")
+        with self.lock:
+            try: write_password(self.mine, new)
+            except OSError as e: raise RuleError(f"Non riesco a salvare la password: {e.strerror}. Vale ancora quella di prima.") from None
+            line, tok, self.fails, self.until = self._read(), secrets.token_urlsafe(32), 0, 0.0
+            self.store.write("DELETE FROM sessions")
+            self.store.add_session(self._sid(tok, line), time.time() + SESSION)
+        self.audit(text, "app")
+        self.changed()
+        return tok
+
+    def _prove(self, b, tok):
+        """La password di adesso, e il codice se la verifica e' accesa. NeedCode se manca o e' sbagliato."""
+        r = self.attempt(b["password"], tok if self.valid(tok) else None, b.get("code"))
+        if r is None: raise RuleError("Password dell'app errata.")
+        if type(r) is int: raise RuleError(f"Troppi tentativi. Riprova tra {r} secondi.")
+
+    def change(self, b, tok):
+        """Una password nuova, con quella di adesso e il codice se serve. Anche dalla pagina di accesso."""
+        if not isinstance(b["password"], str): raise ValueError
+        self._fit(b["new"])
+        if b["new"] == b["password"]: raise RuleError("La password nuova è uguale a quella di adesso.")
+        self._prove(b, tok)
+        return self._put(b["new"], "Password dell'app cambiata")
+
+    def recover(self, b):
+        """Una password nuova con il codice mandato con ntfy, e quello dell'app sul telefono se la verifica e' accesa."""
+        self._fit(b["new"])
+        with self.lost.lock:
+            if not self.lost.on(): raise RuleError("Il recupero con ntfy è spento. Si accende in Impostazioni, Password dell'app.")
+            self.lost.check(b.get("page"), b.get("token"))
+            if self.two.on():
+                if not str(b.get("code") or "").strip(): raise NeedCode
+                if not self.two.check(b["code"]):
+                    self.lost.miss()
+                    raise NeedCode(True)
+            tok = self._put(b["new"], "Password dell'app reimpostata con un codice di ntfy")
+            self.lost.trial = None
+        self.warn()
+        return tok
+
+    def recovery(self, b, tok):
+        """Accendere il recupero chiede la password: e' un'altra via per entrare. Spegnerlo no."""
+        if type(b["on"]) is not bool: raise ValueError
+        if b["on"]:
+            if not isinstance(b["password"], str): raise ValueError
+            try: self._prove(b, tok)
+            except NeedCode as e: raise RuleError(str(e)) from None
+        self.lost.set(b["on"])
+        self.audit("Recupero della password con ntfy " + ("acceso" if b["on"] else "spento"), "app")
+        return self.lost.view()
+
+    def warn(self): pass  # la mette il servizio
+
+    def changed(self): pass  # la mette il servizio
 
     def audit(self, text, who): pass  # la mette il servizio
 

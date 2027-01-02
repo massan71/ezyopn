@@ -174,7 +174,7 @@ class Watch(threading.Thread):
         elif two["spare"] < 3: add("warn", "Codici di riserva quasi finiti", f"Ne restano {two['spare']}. Creane di nuovi in Impostazioni, Verifica in due passaggi.")
         else: add("ok", "Verifica in due passaggi accesa")
         n = self.svc.leaks.state(self.svc.login.mark())
-        if n: add("warn", "La password dell'app è già stata rubata altrove", f"Compare {n} volte tra quelle finite in rete. Cambiala dalla shell di Proxmox, con l'ID del container al posto di ID: pct exec ID -- /usr/local/sbin/ezyopn --set-password")
+        if n: add("warn", "La password dell'app è già stata rubata altrove", f"Compare {n} volte tra quelle finite in rete. Cambiala in Impostazioni, Password dell'app.")
         elif n == 0: add("ok", "La password dell'app non compare tra quelle rubate")
         for x in self.svc.life.checks(w): add(*x)
         m = self.svc.mirror.view()

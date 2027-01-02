@@ -510,7 +510,7 @@ Inside the container:
 | `ezyopn --lang en` or `it` | Changes the language; alone, it says which one is in use |
 | `ezyopn --check` | Lists the devices read from OPNsense |
 | `ezyopn --test` | Tests all features read-only, without showing names or addresses |
-| `ezyopn --set-password` | Changes the app password |
+| `ezyopn --set-password` | Resets the app password, even if you forgot it |
 | `ezyopn --disable-2fa` | Removes two-step verification, if you lost the phone and the recovery codes |
 | `ezyopn --enable-control` | Enables pause, block and rules |
 | `ezyopn --disable-control` | Removes from OPNsense what EzyOpn created |
@@ -575,6 +575,12 @@ From outside, changes ask for the password again if more than ten minutes have p
 Port 8788 accepts only requests with a valid Access signature and one of your emails; after that the EzyOpn password is still required. Never publish the OPNsense page.
 
 If the Internet is down, the app stays reachable from the local network.
+
+## App password
+
+Change it in Settings, App password, or from the login page, with the current one and, if two-step verification is on, the code. Whoever was signed in elsewhere must sign in again. If you forgot it, `ezyopn --set-password` in the container always resets it, and replaces the one changed in the app.
+
+In the same page you can also turn on recovery with ntfy: from the login page you ask for a code and choose a new password. The code is valid for 10 minutes, once, for five attempts, and only in the page that asked for it; five can be requested per day. It works only from the home network or the VPN, over https, never through the Cloudflare tunnel. It goes through your ntfy channel: on ntfy.sh, whoever knows its name and is on your network could use it, so turn on two-step verification too, which recovery does not bypass.
 
 ## Two-step verification
 

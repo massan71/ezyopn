@@ -73,6 +73,12 @@ class Notifier:
         if link := self._link(i): b |= {"click": link, "actions": [{"action": "view", "label": tr("Apri per decidere" if i["kind"] in ("new_device", "proposal", "upload", "threat") else "Apri"), "url": link}]}
         post(self.c.get("url") or "https://ntfy.sh", b, {"Authorization": "Bearer " + self.token} if self.token else {})
 
+    def safe(self): return "ntfy" in self.sinks and (self.c.get("url") or "https://ntfy.sh").startswith("https://")
+
+    def code(self, code):
+        """Il codice per la password persa: subito e solo a ntfy, mai in coda, mai al webhook. Solleva OSError o ValueError se non parte."""
+        post(self.c.get("url") or "https://ntfy.sh", {"topic": self.c["topic"], "title": tr("Codice di EzyOpn"), "message": code + "\n" + tr("Per reimpostare la password, entro 10 minuti. Se non l'hai chiesto tu, ignoralo e non darlo a nessuno."), "priority": 4}, {"Authorization": "Bearer " + self.token} if self.token else {})
+
     def push(self, kind, title, text="", page="alarms", only=None, force=False):
         if not force and kind not in self.kinds(): return
         for n, s in self.sinks.items():

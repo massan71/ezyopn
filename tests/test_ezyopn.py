@@ -2,7 +2,7 @@ import ipaddress, base64, hashlib, http.client, io, json, os, re, shutil, socket
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from datetime import date, datetime
-from ezyopn import api, twofa, leaks, life, mirror, apps, auth, backup, census, cipher, clock, console, control, detective, dhcp, dns, ears, impostor, feed, guard, fingerbank, fixed, doctor, ettore, habits, household, line, lookout, mcp, naming, notify, opnsense, omada, phone, protect, ready, reputation, rules, sentry, shaper, scanner, setup, signs, sites, speed, tunnel, update, events, filterlog, inventory, traffic, watch, upgrade, wifi, logs, trap
+from ezyopn import lost, api, twofa, leaks, life, mirror, apps, auth, backup, census, cipher, clock, console, control, detective, dhcp, dns, ears, impostor, feed, guard, fingerbank, fixed, doctor, ettore, habits, household, line, lookout, mcp, naming, notify, opnsense, omada, phone, protect, ready, reputation, rules, sentry, shaper, scanner, setup, signs, sites, speed, tunnel, update, events, filterlog, inventory, traffic, watch, upgrade, wifi, logs, trap
 from ezyopn.__main__ import Service
 from ezyopn.store import Store
 from ezyopn.opnsense import Opnsense, OpnError
@@ -1031,6 +1031,67 @@ class EndToEnd(unittest.TestCase):
             c = http.client.HTTPConnection("127.0.0.1", w.server_port, timeout=10); c.request("POST", K, json.dumps({"key": good}), {"Content-Type": "application/json", **jar}); r = c.getresponse(); self.assertEqual((r.status, "VPN" in r.read().decode()), (403, True)); c.close(); w.shutdown(); w.server_close()
         finally:
             s.stop.set(); th.join(20); srv.shutdown(); srv.server_close()
+
+    def test_change_password(self):
+        """La password si cambia dall'app con quella di adesso e il codice; chi l'ha dimenticata passa dal container."""
+        P, Q, R = "password-di-prova", "una-nuova-password", "dal-container-password"; auth.write_password(self.d + "/pw", P); mine = auth.own(self.d + "/e.db"); bad = "password-gia-rubata"; h = hashlib.sha1(bad.encode()).hexdigest().upper()
+        with unittest.mock.patch.object(leaks, "ask", lambda p: h[5:] + ":7" if p == h[:5] else ""):
+            s, th = self.service()
+            try:
+                port = s.web[0].server_port
+                def go(p, b, ck=""): r = self.call(port, "POST", p, b, **({"Cookie": ck} if ck else {})); return r[0], r[1], r[2].get("Set-Cookie", "").split(";")[0]
+                inside = lambda ck: self.call(port, "GET", "/api/caps", Cookie=ck)[0]; enter = lambda p, **k: go("/api/login", {"password": p, **k}); K = "/api/password"
+                me, other = enter(P)[2], enter(P)[2]; self.assertEqual([go(K, {"password": "no", "new": Q})[0], self.call(port, "POST", K, {"new": Q}, Authorization="Bearer " + TOKEN)[0]], [422, 400]); s.login.fails = 0
+                for b, want in (({}, 400), ({"password": P, "new": 5}, 400), ({"password": P, "new": "\ud800" * 12}, 400), ({"password": P, "new": "corta"}, 422), ({"password": P, "new": "x" * 257}, 422), ({"password": P, "new": P}, 422), ({"password": P, "new": bad}, 422), ({"password": "no", "new": Q}, 422)): self.assertEqual(go(K, b, me)[0], want, b)
+                self.assertFalse(os.path.exists(mine)); self.assertEqual([inside(x) for x in (me, other)], [200, 200])
+                # con la verifica accesa serve anche il codice
+                s.store.set_meta(twofa.KEY, {"secret": "00" * 20, "spare": [twofa._hash("aaaabbbbcccc")], "last": 0}); self.assertEqual([go(K, {"password": P, "new": Q, **x}, me)[0] for x in ({}, {"code": "zzzz"})], [422, 422]); self.assertFalse(os.path.exists(mine))
+                st, _, new = go(K, {"password": P, "new": Q, "code": "aaaa-bbbb-cccc"}, me); self.assertEqual((st, [inside(x) for x in (me, other, new)]), (200, [401, 401, 200])); s.store.set_meta(twofa.KEY, {})
+                self.assertEqual((os.stat(mine).st_mode & 0o027, os.listdir(self.d).count("app.password.tmp")), (0, 0)); self.assertEqual([enter(x)[0] for x in (P, Q)], [401, 200])
+                seen = json.dumps(s.store.rows("SELECT * FROM audit")); self.assertIn("Password dell'app cambiata", seen); self.assertNotIn(Q, "\n".join(s.store.db.iterdump()))
+                # se il file c'e' ma non si legge, la vecchia non torna buona
+                os.rename(mine, mine + ".x"); os.mkdir(mine); self.assertEqual((s.login.ready(), enter(P)[0]), (False, 401)); os.rmdir(mine); os.rename(mine + ".x", mine); s.login.fails = 0
+                # troppi tentativi valgono anche qui
+                self.assertEqual([go(K, {"password": "no", "new": R}, new)[0] for _ in range(6)], [422] * 6); self.assertEqual(go(K, {"password": Q, "new": R}, new)[0], 422); self.assertEqual(enter(Q)[0], 429); s.login.fails = s.login.until = 0
+                # dalla pagina di accesso, senza essere entrati
+                st, _, out = go(K, {"password": Q, "new": P}); self.assertEqual((st, inside(out), inside(new)), (200, 200, 401)); st, _, new = go(K, {"password": P, "new": Q}); self.assertEqual(st, 200)
+                # dimenticata: il comando del container vince, e chi era collegato esce
+                auth.reset(self.d + "/pw", self.d + "/e.db", R); self.assertEqual((os.path.exists(mine), inside(new), [enter(x)[0] for x in (Q, R)]), (False, 401, [401, 200]))
+            finally: s.stop.set(); th.join(20)
+
+    def test_lost_password(self):
+        """Password persa: un codice con ntfy, che vale una volta, per poco, e solo nella pagina che l'ha chiesto."""
+        P, Q, R = "password-di-prova", "una-nuova-password", "terza-password-lunga"; auth.write_password(self.d + "/pw", P); out = []; clock_ = [time.monotonic()]
+        with unittest.mock.patch.object(leaks, "ask", lambda p: ""), unittest.mock.patch.object(notify, "post", lambda u, b, h: out.append((u, b))), unittest.mock.patch.object(lost.time, "monotonic", lambda: clock_[0]):
+            s, th = self.service(notify={"enabled": True, "topic": "ezyopn-canale-di-prova", "webhook": "https://hook.esempio.it/x", "private": True}, access={"enabled": True, "port": 0, "team": "t.cloudflareaccess.com", "aud": "aud1", "emails": ["max@esempio.it"]})
+            try:
+                port, tun = (w.server_port for w in s.web); L = s.login; codes = lambda: [b["message"].split("\n")[0] for u, b in out if b.get("title") in ("Codice di EzyOpn", "EzyOpn code")]
+                def go(p, b, ck="", at=port): r = self.call(at, "POST", p, b, **({"Cookie": ck} if ck else {})); return r[0], r[1], r[2].get("Set-Cookie", "").split(";")[0]
+                A, N, S = "/api/password/lost", "/api/password/new", "/api/password/recovery"; me = go("/api/login", {"password": P})[2]; hint = lambda at=port: self.call(at, "GET", "/api/caps")[1].get("recover")
+                # spento finche' non lo si accende, e accenderlo chiede la password
+                self.assertEqual((go(A, {})[0], go(N, {"new": Q})[0], hint(), codes()), (422, 422, False, [])); self.assertEqual([go(S, b, me)[0] for b in ({"on": True}, {"on": "si"}, {"on": True, "password": "no"})], [400, 400, 422]); self.assertEqual(go(S, {"on": True, "password": P})[0], 401); self.assertFalse(L.lost.on())
+                self.assertEqual(go(S, {"on": True, "password": P}, me)[1], {"on": True, "able": True}); self.assertTrue(hint())
+                # dal tunnel mai
+                with unittest.mock.patch.object(auth.Access, "email", lambda *a: "max@esempio.it"): self.assertEqual([go(x, {"new": Q}, at=tun)[0] for x in (A, N)] + [hint(tun)], [403, 403, False])
+                page = go(A, {})[1]["page"]; code = codes()[0]; self.assertRegex(code, r"^[a-z2-9]{4}(-[a-z2-9]{4}){2}$"); self.assertEqual(go(A, {})[0], 422)  # uno al minuto
+                self.assertTrue(all(u == "https://ntfy.sh" for u, b in out if code in json.dumps(b))); self.assertNotIn(code, page)
+                new = lambda **k: go(N, {"new": Q, "page": page, "token": code, **k})
+                self.assertEqual([new(**k)[0] for k in ({"new": "corta"}, {"new": 5}, {"page": "altra"}, {"page": None}, {"token": "aaaa"})], [422, 400, 422, 422, 422]); self.assertEqual(L.lost.trial["left"], lost.TRIES - 1)
+                # la verifica in due passaggi non si scavalca
+                s.store.set_meta(twofa.KEY, {"secret": "00" * 20, "spare": [twofa._hash("aaaabbbbcccc")], "last": 0}); r = new(); self.assertEqual((r[0], r[1]["code"], r[1]["wrong"]), (422, True, False)); self.assertTrue(new(code="zzzz")[1]["wrong"]); self.assertEqual(go("/api/login", {"password": P})[1].get("code"), True)
+                st, _, ck = new(code="aaaabbbbcccc", token=code.upper().replace("-", " ")); self.assertEqual((st, [self.call(port, "GET", "/api/caps", Cookie=x)[0] for x in (me, ck)]), (200, [401, 200])); self.assertEqual(new(new=R)[0], 422); s.store.set_meta(twofa.KEY, {})  # una volta sola
+                self.assertEqual([go("/api/login", {"password": x})[0] for x in (P, Q)], [401, 200]); self.assertTrue(any("reimpostata" in a["message"] for a in s.alarms(None)))
+                # scade, e dopo cinque errori non vale piu'
+                clock_[0] += 61; page = go(A, {})[1]["page"]; code = codes()[-1]; clock_[0] += 601; self.assertEqual(new(new=R)[0], 422)
+                page = go(A, {})[1]["page"]; code = codes()[-1]; self.assertEqual([new(new=R, token="no")[0] for _ in range(5)], [422] * 5); self.assertEqual(new(new=R)[0], 422)
+                # non piu' di cinque al giorno; se ntfy non risponde non resta niente in giro
+                clock_[0] += 61
+                with unittest.mock.patch.object(notify, "post", unittest.mock.Mock(side_effect=OSError("giu'"))): self.assertEqual((go(A, {})[0], L.lost.trial), (422, None))
+                clock_[0] += 61; self.assertEqual(go(A, {})[0], 200); clock_[0] += 61; self.assertEqual(go(A, {})[0], 422); clock_[0] += 86401; self.assertEqual(go(A, {})[0], 200)
+                self.assertEqual(go(S, {"on": False}, ck)[1]["on"], False); self.assertEqual((L.lost.trial, go(A, {})[0]), (None, 422))
+                dump = "\n".join(s.store.db.iterdump()); self.assertFalse([c for c in codes() if c in dump or c.replace("-", "") in dump])
+                s.notify.c["url"] = "http://ntfy.casa"; self.assertFalse(L.lost.able())
+            finally: s.stop.set(); th.join(20)
 
     def test_remote_changes_ask_password(self):
         auth.write_password(self.d + "/pw", "password-di-prova")

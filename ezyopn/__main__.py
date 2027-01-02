@@ -40,14 +40,17 @@ class Service:
         x = cfg.get("trap", {})
         self.trap = trap.Trap(self, x, secret("EZYOPN_TRAP_TOKEN")) if x.get("enabled") else None
         self.sender = Sender(cfg["siem"], self.store, self.stop, self.logs) if self.siem_on else None
-        self.login = auth.Login(cfg.get("password_file", PASSWORD), self.store)
+        self.login = auth.Login(cfg.get("password_file", PASSWORD), self.store, auth.own(cfg.get("database", "/var/lib/ezyopn/ezyopn.db")))
+        self.login.changed = lambda: self.console and self.console.now and self.console._end(self.console.now, "La password è cambiata.")
         self.login.audit = lambda text, who: self.audit(text, who)
-        self.login.tell = lambda n: self.alarm("threat", None, f"Qualcuno conosce la password dell'app: l'ha scritta giusta, ma ha sbagliato {n} codici di fila. Se non sei tu, cambia la password", page="twofa")
+        self.login.tell = lambda n: self.alarm("threat", None, f"Qualcuno conosce la password dell'app: l'ha scritta giusta, ma ha sbagliato {n} codici di fila. Se non sei tu, cambia la password", page="password")
         self.leaks = leaks.Leaks(self.store)
         self.login.proved = self.leaks.look
         self.tz = ZoneInfo(cfg.get("control", {}).get("timezone", "Europe/Rome"))
         self.house, self.v6, self.fw_fails = household.Household(self.store, self.tz), {}, 0
         self.notify = notify.Notifier(cfg.get("notify", {}) if cfg.get("notify", {}).get("enabled") else {}, os.environ.get("EZYOPN_NTFY_TOKEN", ""), self.stop, lambda: self.house.settings()["notify"], lambda u: self.address.follow(u))
+        self.login.lost.able, self.login.lost.send = self.notify.safe, self.send_code
+        self.login.warn = lambda: self.alarm("threat", None, "La password dell'app è stata reimpostata con un codice di ntfy. Se non sei tu, reimpostala subito dal container", page="password")
         x = cfg.get("line", {})
         self.line = line.Line(x, self.store, self.stop, self.line_changed) if x.get("enabled", True) else None
         x = cfg.get("phone", {})
@@ -92,7 +95,7 @@ class Service:
         reads = {"/api/status": lambda q: self.status(), "/api/home": self.home, "/api/devices": self.devices,
                  "/api/device": self.device, "/api/alarms": self.alarms}
         writes = {"/api/alarm": self.handle_alarm, "/api/device": self.rename, "/api/omada/exclude": self.omada_exclude, **{f"/api/omada/{k}": (lambda b, k=k: self.omada_do(k, b)) for k in ("guest", "reconnect", "reboot", "firmware", "tune", "auto")}, "/api/rule/preview": self.preview, "/api/ask": self.ask}
-        reads |= {"/api/caps": self.caps, "/api/twofa": lambda q: self.login.two.view(), "/api/phone": self.phone_page, "/api/omada": self.omada_page, "/api/omada/diary": self.omada_diary, "/api/preflight": self.preflight.view, "/api/rules": self.rules_page, "/api/people": self.people, "/api/settings": self.settings, "/api/filters": lambda q: self.filters.view() if self.filters else self.need(),
+        reads |= {"/api/caps": self.caps, "/api/twofa": lambda q: self.login.two.view(), "/api/password": lambda q: self.login.lost.view(), "/api/phone": self.phone_page, "/api/omada": self.omada_page, "/api/omada/diary": self.omada_diary, "/api/preflight": self.preflight.view, "/api/rules": self.rules_page, "/api/people": self.people, "/api/settings": self.settings, "/api/filters": lambda q: self.filters.view() if self.filters else self.need(),
                   "/api/traffic": lambda q: self.traffic.day(q.get("mac")) if self.traffic else None, "/api/logs": self.logs_view, "/api/world": self.globe.view, "/api/knocks": self.knocks.view, "/api/shield": lambda q: self.shield.view(), "/api/review": lambda q: self.need() and self.advice.view(), "/api/mirror": lambda q: self.mirror.view(), "/api/impostors": lambda q: self.impostors.view(), "/api/guard": lambda q: self.need() and self.guard.view(), "/api/share": lambda q: self.share.view() if self.share else {"linked": False}, "/api/misp": lambda q: self.misp.view() if self.misp else {"linked": False}, "/api/trap/bait": lambda q: self.trap.bait(q) if self.trap else None, "/api/trap": lambda q: self.trap.view(q) if self.trap else None, "/api/where": lambda q: self.traffic.where(str(q["mac"]), q.get("by")) if self.traffic else None, "/api/line": lambda q: {**(self.line.view() if self.line else {"off": True}), "test": self.speed.view(self.metered())},
                   "/api/security": lambda q: self.watch.security(), "/api/vpn": self.vpn, "/api/vpn/providers": lambda q: self.module().providers(q), "/api/vpn/places": lambda q: self.module().places(q), "/api/health": lambda q: self.health.view(), "/api/address": lambda q: self.address.view(), "/api/census": lambda q: self.census.view(), "/api/cipher": lambda q: self.need() and self.cipher.view(), "/api/fluid": lambda q: self.need() and self.fluid.view(), "/api/clock": lambda q: self.clock.view(), "/api/ready": lambda q: self.need() and self.lookout.ready(), "/api/doors": lambda q: self.doors.view(), "/api/fixed": lambda q: self.need() and self.fixed.view(str(q["mac"])), "/api/opnsense": lambda q: self.need() and self.upgrade.view(), "/api/backup": lambda q: self.backup.view(), "/api/backup/file": self.backup.read, "/api/inquiry": lambda q: self.detective and self.detective.get(q), "/api/brain": lambda q: self.claude_view(), "/api/sentry": lambda q: self.sentry.view() if self.claude_ai else {"off": True}, "/api/tailscale": lambda q: self.need() and self.tail.view(), "/api/countries": self.countries, "/api/habits": lambda q: self.habits.view(), "/api/sites": self.sites.view, "/api/watch": lambda q: self.need() and self.lookout.view(), "/api/scan": lambda q: self.scanner().view(q), "/api/apps": lambda q: self.ntopng().view(q), "/api/stats/dns": lambda q: self.stats.dns(), "/api/stats/blocks": self.stats.blocks, "/api/protection": lambda q: self.need() and self.protect.view(), "/api/update": lambda q: self.updates.view(q.get("now") == "1"), "/api/proposals": self.proposals}
         guard = {"/api/logs": self.logs_save, "/api/shield": self.shield.save, "/api/misp": lambda b: self.misp.save(b) if self.misp else None, "/api/review": self.advice.keep, "/api/mirror": self.mirror.save, "/api/impostors": self.impostors.save, "/api/guard": self.guard.save, "/api/faces": self.faces.save, "/api/share": lambda b: self.share.save(b) if self.share else None, "/api/trap": lambda b: self.trap.save(b) if self.trap else None, "/api/trait": self.trait, "/api/hold": lambda b: self.need().hold(str(b["mac"]), b["mode"], int(b["minutes"]) if b.get("minutes") else None),
@@ -318,6 +321,10 @@ class Service:
         self.sleuth.brain = self.claude_ai or self.local_ai  # le indagini vanno a Claude, se c'e'
         self.detective = self.sleuth if self.sleuth.brain else None
         self.ettore = self.local_ai or self.claude_ai  # le domande restano al modello di casa, se c'e'
+
+    def send_code(self, code):
+        self.notify.code(code)
+        self.audit("Codice per la password persa inviato con ntfy", "app")
 
     def claude_view(self):
         """Dice se la chiave c'e' e da dove viene, mai qual e'."""
@@ -905,7 +912,7 @@ def run_cli():
         if len(pw) < auth.MIN_PASSWORD: sys.exit("Troppo corta.")
         if pw != getpass.getpass("Ripeti: "): sys.exit("Le due password sono diverse.")
         if leaks.count(pw): sys.exit("Questa password compare tra quelle già rubate ad altri siti: scegline un'altra. Nessuna modifica.")
-        auth.write_password(cfg.get("password_file", PASSWORD), pw)
+        auth.reset(cfg.get("password_file", PASSWORD), cfg.get("database", "/var/lib/ezyopn/ezyopn.db"), pw)
         return print("Password impostata. Chi era collegato deve rientrare.")
     key, key_secret = secret("EZYOPN_API_KEY"), secret("EZYOPN_API_SECRET")
     if a.test:
