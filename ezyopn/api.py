@@ -36,6 +36,7 @@ def words(now):
 
 def make(bind, port, token, login, reads, writes, access=None, tls=None, guarded=(), private=(), ha=None, mcp=None, console=None):
     if access or not tls and bind != "127.0.0.1": console = None  # mai da Internet, mai in chiaro
+    near, far = not access and bool(tls or bind == "127.0.0.1"), "Il recupero funziona solo dalla rete di casa o dalla VPN, con https."
     class H(BaseHTTPRequestHandler):
         server_version, sys_version, timeout = "EzyOpn", "", 15
 
@@ -78,7 +79,7 @@ def make(bind, port, token, login, reads, writes, access=None, tls=None, guarded
             if u.path == "/api/ha" and ha: return self.reply(ha[1], query) if self.bearer(ha[0]) else self.out(401, {"error": "token non valido"})
             if u.path == "/mcp": return self.out(405, {"error": "solo POST"})
             if not self.bearer(token) and not login.valid(self.session()):
-                return self.out(401, {"error": "accesso richiesto", "password_set": login.ready()})
+                return self.out(401, {"error": "accesso richiesto", "password_set": login.ready(), "recover": near and login.lost.on()})
             if v := reads.get(u.path): return self.reply(v, query)
             self.out(404, {"error": "non trovato"})
 
@@ -108,10 +109,21 @@ def make(bind, port, token, login, reads, writes, access=None, tls=None, guarded
                 if r is None: return self.out(401, {"error": "Password errata"})
                 if isinstance(r, int): return self.out(429, {"error": f"Troppi tentativi. Riprova tra {r} secondi"})
                 return self.out(200, {"ok": True}, cookie=self.cookie(r, 7 * 86400))
+            if self.path in ("/api/password", "/api/password/new"):  # anche senza essere entrati: chiedono la password di adesso, o il codice di ntfy
+                lost = self.path != "/api/password"
+                if lost and not near: return self.out(403, {"error": far})
+                try: tok = login.recover(body) if lost else login.change(body, self.session())
+                except NeedCode as e: return self.out(422, {"error": str(e), "code": True, "wrong": e.wrong})
+                except RuleError as e: return self.out(422, {"error": str(e)})
+                except (KeyError, ValueError): return self.out(400, {"error": "richiesta non valida"})
+                return self.out(200, {"ok": True}, cookie=self.cookie(tok, 7 * 86400))
+            if self.path == "/api/password/lost":
+                return self.reply(lambda b: {"page": login.lost.begin()}, body) if near else self.out(403, {"error": far})
             if not login.valid(self.session()): return self.out(401, {"error": "accesso richiesto"})
             if console and self.path in ("/api/console/open", "/api/console/input", "/api/console/size", "/api/console/close"):
                 return self.reply(lambda b: getattr(console, self.path.rpartition("/")[2])(b, self.session()), body)
             if self.path == "/api/twofa": return self.reply(lambda b: login.two_step(b, self.session()), body)
+            if self.path == "/api/password/recovery": return self.reply(lambda b: login.recovery(b, self.session()), body)
             if self.path == "/api/logout":
                 login.logout(self.session())
                 return self.out(200, {"ok": True}, cookie=self.cookie("", 0))

@@ -22,7 +22,7 @@ function when(t) {
   return d.toDateString() === new Date().toDateString() ? "oggi, " + hour(t) : d.toLocaleDateString(LOC, { day: "numeric", month: "short" }) + ", " + hour(t);
 }
 
-class NeedLogin extends Error { constructor(set) { super("login"); this.set = set; } }
+class NeedLogin extends Error { constructor(set, recover) { super("login"); this.set = set; this.recover = recover; } }
 async function api(path, body) {
   let r;
   try {
@@ -31,7 +31,7 @@ async function api(path, body) {
   if (r.type === "opaqueredirect") { location.reload(); return new Promise(() => {}); } // sessione di Access scaduta
   const j = await r.json().catch(() => ({}));
   if (r.status === 403 && j.reauth && path !== "/api/reauth") { await reauth(path === "/api/brain/key"); return api(path, body); } // modifica da fuori casa, o una chiave
-  if (r.status === 401 && path !== "/api/login") throw new NeedLogin(j.password_set !== false);
+  if (r.status === 401 && path !== "/api/login") throw new NeedLogin(j.password_set !== false, j.recover);
   if (!r.ok) throw Object.assign(new Error(j.error || "Errore " + r.status), { code: j.code, wrong: j.wrong });
   return j;
 }
@@ -328,27 +328,54 @@ function chat() {
 function info(a, b, c) { return el("div", { class: "row" }, el("div", {}, el("b", {}, a), b ? el("small", {}, b) : null), el("div", { class: "num" }, c)); }
 
 const codeBox = id => el("input", { id, inputmode: "text", autocomplete: "one-time-code", autocapitalize: "none", spellcheck: "false", maxlength: 20, placeholder: "123456" });
-function login(set) {
+// Scelta di una password nuova: `first` è ciò che la autorizza, `two` dice se chiedere subito anche il codice del telefono.
+function newPass(first, two, send, done, close) {
+  const field = id => el("input", { id, type: "password", autocomplete: "new-password", required: true, minlength: 12, maxlength: 256 }), one = field("pnew"), again = field("pagain"), code = codeBox("pcode"), say = el("div", { class: "mute", role: "alert" });
+  const more = el("div", { class: "stack", hidden: !two }, el("label", { for: "pcode" }, "Codice della verifica in due passaggi"), code), go = el("button", { class: "main" }, "Cambia password");
+  code.required = !!two;
+  return el("form", { class: "card", onsubmit: async e => {
+    e.preventDefault(); say.textContent = "";
+    if (one.value !== again.value) { say.textContent = "Le due password nuove sono diverse."; again.select(); return; }
+    go.disabled = true;
+    try { await send({ new: one.value, code: code.value }); await done(); }
+    catch (x) { go.disabled = false; code.value = ""; if (x.code) { more.hidden = false; code.required = true; code.focus(); } say.textContent = x.code && !x.wrong ? "Scrivi anche il codice della verifica in due passaggi." : x.message; }
+  } }, ...first, el("label", { for: "pnew" }, "Nuova password"), one, el("div", { class: "mute" }, "Almeno 12 caratteri. EzyOpn controlla che non sia tra quelle già rubate, senza mandarla fuori."), el("label", { for: "pagain" }, "Ripeti la nuova password"), again, more, go, say, close ? el("button", { type: "button", onclick: close }, "Annulla") : null);
+}
+const oldPass = () => el("input", { id: "pold", type: "password", autocomplete: "current-password", required: true });
+const fromShell = () => [el("div", {}, "Dalla shell di Proxmox, con l'ID del container al posto di ID:"), el("pre", {}, "pct exec ID -- /usr/local/sbin/ezyopn --set-password")];
+function login(set, recover) {
   nav.hidden = true;
   const pw = el("input", { id: "pw", type: "password", autocomplete: "current-password", required: true }), say = el("div", { class: "mute", role: "alert" });
   const go = el("button", { class: "main" }, "Entra"), two = codeBox("code"), more = el("div", { class: "stack", hidden: true }, el("label", { for: "code" }, "Codice"), two, el("div", { class: "mute" }, "Senza telefono puoi scrivere un codice di riserva."));
-  view.replaceChildren(el("div", { class: "head" }, el("div", {}, el("div", { class: "brand" }, el("img", { src: "/icon.svg", alt: "", width: 64, height: 64 }), "EzyOpn"), el("h1", {}, "Accedi"))),
+  const page = (title, ...x) => view.replaceChildren(el("div", { class: "head" }, el("div", {}, el("div", { class: "brand" }, el("img", { src: "/icon.svg", alt: "", width: 64, height: 64 }), "EzyOpn"), el("h1", {}, title))), ...x.filter(Boolean)), home = () => login(set, recover);
+  const change = () => { const old = oldPass(); page("Cambia password", newPass([el("label", { for: "pold" }, "Password attuale"), old], false, b => api("/api/password", { ...b, password: old.value }), () => show(), home)); old.focus(); };
+  const ask = async e => {
+    const b = e.currentTarget, said = b.nextElementSibling; b.disabled = true; said.textContent = "";
+    try {
+      const r = await api("/api/password/lost", {}), token = el("input", { id: "ptok", required: true, maxlength: 20, autocomplete: "off", autocapitalize: "none", spellcheck: "false", placeholder: "xxxx-xxxx-xxxx" });
+      page("Password dimenticata", newPass([el("div", {}, "Ti ho mandato un codice con ntfy. Vale 10 minuti, una volta sola e solo in questa pagina: non chiuderla."), el("label", { for: "ptok" }, "Codice arrivato con ntfy"), token], false, b => api("/api/password/new", { ...b, page: r.page, token: token.value }), () => show(), home)); token.focus();
+    } catch (x) { b.disabled = false; said.textContent = x.message; }
+  };
+  const lost = () => page("Password dimenticata", recover ? el("div", { class: "card" }, el("b", {}, "Ricevi un codice sul telefono"), el("div", {}, "Arriva con ntfy, sul canale degli avvisi di EzyOpn."), el("button", { type: "button", class: "main", onclick: ask }, "Invia il codice"), el("div", { class: "mute", role: "alert" })) : null,
+    el("div", { class: "card" }, el("b", {}, recover ? "Oppure dal container" : "Reimpostala dal container"), ...fromShell(), recover ? null : el("div", { class: "mute" }, "Il codice con ntfy funziona solo da casa o dalla VPN, con https, se l'hai acceso in Impostazioni, Password dell'app.")), el("button", { type: "button", onclick: home }, "Torna all'accesso"));
+  page("Accedi",
     set ? el("form", { class: "card", onsubmit: async e => {
       e.preventDefault(); go.disabled = true;
       try { await api("/api/login", { password: pw.value, code: two.value }); show(); }
       catch (x) { go.disabled = false; if (x.code) { more.hidden = false; two.required = true; say.textContent = x.wrong ? x.message : ""; two.select(); two.focus(); } else { say.textContent = x.message; pw.select(); } }
     } }, el("label", { for: "pw" }, "Password"), pw, more, go, say)
-      : el("div", { class: "card" }, "Manca la password. Impostala nell'LXC con il comando --set-password, poi ricarica questa pagina."));
+      : el("div", { class: "card" }, "Manca la password. Impostala nell'LXC con il comando --set-password, poi ricarica questa pagina."),
+    set ? el("div", { class: "two" }, el("button", { type: "button", onclick: change }, "Cambia password"), el("button", { type: "button", onclick: lost }, "Password dimenticata?")) : null);
 }
 async function logout() { try { await api("/api/logout", {}); } catch { /* si torna comunque all'accesso */ } show(); }
 function fail(x, where) {
-  if (x instanceof NeedLogin) return login(x.set);
+  if (x instanceof NeedLogin) return login(x.set, x.recover);
   if (where) { where.textContent = x.message; return; }
   view.querySelector(".warn.net")?.remove();
   view.prepend(el("div", { class: "warn net", role: "alert" }, x.message));
 }
 // Pagine senza una voce propria nel menu, e la voce sotto cui stanno.
-const UNDER = { misp: "trap", inquiry: "alarms", device: "devices", scan: "devices", dns: "filters", ready: "filters", opnsense: "settings", rule: "rules", habits: "alarms", watch: "alarms", list: "alarms", group: "people", mode: "modes", proposals: "claude", update: "settings", backup: "settings", address: "settings", twofa: "settings", notify: "settings", names: "settings" };
+const UNDER = { misp: "trap", inquiry: "alarms", device: "devices", scan: "devices", dns: "filters", ready: "filters", opnsense: "settings", rule: "rules", habits: "alarms", watch: "alarms", list: "alarms", group: "people", mode: "modes", proposals: "claude", update: "settings", backup: "settings", address: "settings", twofa: "settings", password: "settings", notify: "settings", names: "settings" };
 // Le sezioni del menu: ognuna raccoglie le sue pagine. Sul telefono si apre l'elenco, sul computer sono già tutte in vista.
 const SECTIONS = {
   control: ["Controllo", { people: ["Persone e gruppi", "Orari, tempo al giorno, pausa"], filters: ["Filtri", "Pubblicità, siti pericolosi, categorie"], rules: ["Regole", "Blocchi su misura e ultime modifiche"], countries: ["Paesi", "Ferma il traffico con interi paesi"], modes: ["Modalità", "Notte, ospiti, vacanza"] }],
@@ -384,6 +411,6 @@ async function show(jump) {
   } catch (x) { if (mine === run) fail(x); }
 }
 addEventListener("hashchange", () => show(true));
-const refresh = () => { if (!document.hidden && !nav.hidden && !/^#(rule$|ettore|group|mode\/|vpn|countries|update|backup|address|twofa|census|mirror|impostors|guard|doors|dns|ready|opnsense|protection|habits|logs|list|world|trap)/.test(location.hash) && !document.querySelector("dialog, button:disabled, details[open]") && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName)) show(); };
+const refresh = () => { if (!document.hidden && !nav.hidden && !/^#(rule$|ettore|group|mode\/|vpn|countries|update|backup|address|twofa|password|census|mirror|impostors|guard|doors|dns|ready|opnsense|protection|habits|logs|list|world|trap)/.test(location.hash) && !document.querySelector("dialog, button:disabled, details[open]") && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName)) show(); };
 setInterval(refresh, 30000);
 document.addEventListener("visibilitychange", refresh);

@@ -107,7 +107,7 @@ def run(config):
     write(env, set_secrets(old, {"EZYOPN_API_KEY": key, "EZYOPN_API_SECRET": sec}), 0o600)
     write(config, text, 0o640)
     c = tomllib.loads(text)
-    auth.write_password(c.get("password_file", os.path.join(d, "password")), pw)
+    auth.reset(c.get("password_file", os.path.join(d, "password")), c.get("database", "/var/lib/ezyopn/ezyopn.db"), pw)
     subprocess.run(["systemctl", "enable", "ezyopn"], check=True, capture_output=True)
     subprocess.run(["systemctl", "restart", "ezyopn"], check=True)
     subprocess.run(["systemctl", "restart", "ezyopn-dhcp"], capture_output=True)  # i nomi che i dispositivi dichiarano: se non parte, il resto funziona
