@@ -110,7 +110,7 @@ const pages = {
       caps.review ? strip("review", caps.review === 1 ? "Una difesa da rivedere" : `${caps.review} difese da rivedere`, "#review", "pale") : null,
       h.broken.length ? strip("status", h.broken.length === 1 ? h.broken[0] + ": non funziona. Vedi perché" : `${h.broken.length} funzioni si sono fermate. Vedi quali`, "#status", "warn") : null,
       caps.update ? strip("update", "È pronta una nuova versione di EzyOpn", "#update", "pale") : null,
-      h.brief ? el("div", { class: "card" }, el("details", {}, el("summary", { class: "brief" }, ico("note", "solid"), el("b", {}, "Riepilogo di oggi"), h.brief.text ? el("div", { class: "says" }, h.brief.text) : null), el("ul", {}, ...JSON.parse(h.brief.facts).map(x => el("li", {}, x)))),
+      h.brief ? el("div", { class: "card" }, el("details", {}, el("summary", { class: "brief" }, ico("note", "solid"), el("b", {}, "Riepilogo di oggi"), h.brief.text ? el("div", { class: "says" }, h.brief.text) : null), h.brief.text && caps.sentry ? el("a", { class: "mute", href: "#claude" }, "Scritto dalla Sentinella. Vedi il rapporto") : null, el("ul", {}, ...JSON.parse(h.brief.facts).map(x => el("li", {}, x)))),
         el("label", { class: "pick" }, el("input", { type: "checkbox", onchange: async e => { e.target.disabled = true; try { await api("/api/brief/read", { day: h.brief.day }); await show(); } catch (x) { e.target.checked = e.target.disabled = false; e.target.setCustomValidity(x.message); e.target.reportValidity(); } } }), el("span", {}, "Letto, cancellalo"))) : null,
       el("div", { class: h.vpn || h.phone || h.wifi ? "two" : "stackless" }, lineLamp(h), h.vpn ? vpnLamp(h.vpn) : null, h.phone ? phoneLamp(h.phone) : null, h.wifi ? wifiLamp(h.wifi) : null),
       el("a", { class: "card dark", href: t ? "#traffic" : "#stats/firewall" }, el("div", { class: "two" },
@@ -375,7 +375,7 @@ function fail(x, where) {
   view.prepend(el("div", { class: "warn net", role: "alert" }, x.message));
 }
 // Pagine senza una voce propria nel menu, e la voce sotto cui stanno.
-const UNDER = { misp: "trap", inquiry: "alarms", device: "devices", scan: "devices", dns: "filters", ready: "filters", opnsense: "settings", rule: "rules", habits: "alarms", watch: "alarms", list: "alarms", group: "people", mode: "modes", proposals: "claude", update: "settings", backup: "settings", address: "settings", twofa: "settings", password: "settings", notify: "settings", names: "settings" };
+const UNDER = { misp: "trap", inquiry: "alarms", device: "devices", scan: "devices", dns: "filters", ready: "filters", opnsense: "settings", rule: "rules", habits: "alarms", watch: "alarms", list: "alarms", group: "people", mode: "modes", proposals: "claude", update: "settings", backup: "settings", address: "settings", twofa: "settings", password: "settings", pulse: "settings", notify: "settings", names: "settings" };
 // Le sezioni del menu: ognuna raccoglie le sue pagine. Sul telefono si apre l'elenco, sul computer sono già tutte in vista.
 const SECTIONS = {
   control: ["Controllo", { people: ["Persone e gruppi", "Orari, tempo al giorno, pausa"], filters: ["Filtri", "Pubblicità, siti pericolosi, categorie"], rules: ["Regole", "Blocchi su misura e ultime modifiche"], countries: ["Paesi", "Ferma il traffico con interi paesi"], modes: ["Modalità", "Notte, ospiti, vacanza"] }],
@@ -411,6 +411,6 @@ async function show(jump) {
   } catch (x) { if (mine === run) fail(x); }
 }
 addEventListener("hashchange", () => show(true));
-const refresh = () => { if (!document.hidden && !nav.hidden && !/^#(rule$|ettore|group|mode\/|vpn|countries|update|backup|address|twofa|password|census|mirror|impostors|guard|doors|dns|ready|opnsense|protection|habits|logs|list|world|trap)/.test(location.hash) && !document.querySelector("dialog, button:disabled, details[open]") && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName)) show(); };
+const refresh = () => { if (!document.hidden && !nav.hidden && !/^#(rule$|ettore|group|mode\/|vpn|countries|update|backup|address|twofa|password|pulse|census|mirror|impostors|guard|doors|dns|ready|opnsense|protection|habits|logs|list|world|trap)/.test(location.hash) && !document.querySelector("dialog, button:disabled, details[open]") && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName)) show(); };
 setInterval(refresh, 30000);
 document.addEventListener("visibilitychange", refresh);

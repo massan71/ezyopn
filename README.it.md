@@ -86,7 +86,7 @@ Un'app semplice per vedere, governare e difendere la tua rete con [OPNsense](htt
 
 **Collegare**
 
-- **Ettore:** il copilota, con l'API di Ollama. Risponde sulla rete, prepara le regole e scrive il riepilogo del mattino.
+- **Ettore:** il copilota, con l'API di Ollama. Risponde alle tue domande sulla rete e prepara le regole. Da solo non scrive nulla.
 - **Riconoscimento** del tipo di dispositivo con Fingerbank, facoltativo.
 - **DNS cifrato** con il fornitore che scegli, anche per chi ha impostato un altro DNS.
 - **IP fisso** ai dispositivi e **aggiornamento di OPNsense** con punto di ripristino.
@@ -187,7 +187,7 @@ Aggiunge il pulsante **Indaga** agli avvisi ([schermata](docs/indagine.png)). Cl
 - **Costo:** serve una chiave API di [platform.claude.com](https://platform.claude.com), a consumo. Stima per indagine, con i prezzi di dicembre 2026: meno di 1 centesimo di dollaro con Haiku 5.5, 5-11 con Sonnet 5.6, 9-22 con Opus 5.6, 18-44 con Fable 5.2. L'app mostra la stima prima e il costo dopo, e si ferma al tetto mensile che scegli.
 - **Quando:** solo se premi il pulsante. Se hai anche Ollama, le domande a Ettore restano a lui. Senza Claude, le indagini le fa Ollama.
 
-**Sentinella.** Si accende dalla pagina Claude e poi lavora da sola: fa una ronda ogni 6, 12 o 24 ore e quando arriva un avviso che conta. Claude sceglie cosa leggere, poi scrive un rapporto; la notifica arriva solo se c'è qualcosa di nuovo da verificare.
+**Sentinella.** Si accende dalla pagina Claude e poi lavora da sola: fa una ronda ogni 6, 12 o 24 ore e quando arriva un avviso che conta. Claude sceglie cosa leggere, poi scrive un rapporto; la notifica arriva solo se c'è qualcosa di nuovo da verificare. Scrive anche il riepilogo del mattino, se ne hai scelto l'ora in Impostazioni: riusa una ronda delle ultime due ore, oppure fa a quell'ora quella regolare.
 
 - **Proposte:** blocco di un indirizzo, pausa o isolamento di un dispositivo. Nessuna si applica senza la tua approvazione; se ne rifiuti una, non la ripete per sette giorni.
 - **Dati:** i nomi di persone e dispositivi diventano sigle; MAC, siti visitati e avvisi sui siti non escono.
@@ -584,6 +584,10 @@ Da fuori casa, le modifiche chiedono di nuovo la password se sono passati più d
 La porta 8788 accetta solo richieste con una firma valida di Access e una delle tue email; dopo serve comunque la password di EzyOpn. Non pubblicare mai la pagina di OPNsense.
 
 Se Internet non funziona, l'app resta raggiungibile dalla rete locale.
+
+## Avviso se EzyOpn si ferma
+
+In Impostazioni, Avviso se EzyOpn si ferma. Ogni 5 minuti EzyOpn chiama un indirizzo di [Healthchecks.io](https://healthchecks.io), e se le chiamate smettono è Healthchecks.io ad avvisarti: EzyOpn è fermo, oppure casa è senza corrente o senza Internet. Serve un account; sul sito imposta Period 5 minuti e Grace Time 10 minuti. Il segnale è vuoto e non apre porte: Healthchecks.io vede solo l'indirizzo pubblico e l'orario. Se si ferma un lavoro interno di EzyOpn, il segnale diventa un guasto e l'avviso parte subito. L'indirizzo non va nelle copie di sicurezza.
 
 ## Password dell'app
 

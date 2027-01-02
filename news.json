@@ -1,4 +1,16 @@
 {
+ "0.90": {
+  "en": [
+   "The morning summary is now written by the Sentinel, not by Ettore. It reuses the report of a recent round, or does the daily round at that time. With the Sentinel off, the summary has only EzyOpn's figures.",
+   "Ettore stays for your questions: it no longer writes anything on its own.",
+   "New: an alert if EzyOpn stops, or if your home loses power or Internet. EzyOpn sends an empty signal to Healthchecks.io every 5 minutes, and Healthchecks.io alerts you if it stops. Turn it on in Settings."
+  ],
+  "it": [
+   "Il riepilogo del mattino ora lo scrive la Sentinella, non più Ettore. Riusa il rapporto di una ronda recente, oppure fa a quell'ora la ronda giornaliera. Con la Sentinella spenta, il riepilogo ha solo i numeri di EzyOpn.",
+   "Ettore resta per le tue domande: da solo non scrive più nulla.",
+   "Nuovo: un avviso se EzyOpn si ferma, o se casa resta senza corrente o Internet. EzyOpn manda ogni 5 minuti un segnale vuoto a Healthchecks.io, che ti avvisa se smette. Si accende in Impostazioni."
+  ]
+ },
  "0.89": {
   "en": [
    "The app password can be changed from Settings, App password, and from the login page, with the current one and the code if two-step verification is on. The other devices must sign in again.",

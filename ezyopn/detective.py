@@ -101,8 +101,6 @@ class KeyFile:
 
 
 class Claude(Ettore):
-    auto = False  # niente chiamate che la persona non ha chiesto
-
     def __init__(self, cfg, key, store=None, home=None):
         u = urlsplit(cfg.get("url") or API)
         if u.scheme != "https" and u.hostname != "127.0.0.1": raise ValueError("claude.url deve essere https")

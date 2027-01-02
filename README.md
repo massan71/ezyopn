@@ -86,7 +86,7 @@ A simple app to see, govern and defend your network with [OPNsense](https://opns
 
 **Connect**
 
-- **Ettore:** the copilot, with the Ollama API. It answers about the network, prepares rules and writes the morning summary.
+- **Ettore:** the copilot, with the Ollama API. It answers your questions about the network and prepares rules. It writes nothing on its own.
 - **Recognition** of the device type with Fingerbank, optional.
 - **Encrypted DNS** with the provider you choose, even for devices set to another DNS.
 - **Fixed IP** for devices and **OPNsense update** with a restore point.
@@ -187,7 +187,7 @@ It adds the **Investigate** button to alerts ([screen](docs/indagine.png)). Clau
 - **Cost:** it needs an API key from [platform.claude.com](https://platform.claude.com), pay per use. Estimate per investigation, at December 2026 prices: less than 1 US cent with Haiku 5.5, 5-11 with Sonnet 5.6, 9-22 with Opus 5.6, 18-44 with Fable 5.2. The app shows the estimate before and the cost after, and stops at the monthly cap you choose.
 - **When:** only if you press the button. If you also have Ollama, questions to Ettore stay with it. Without Claude, Ollama does the investigations.
 
-**Sentinel.** You turn it on from the Claude page and then it works on its own: it does a round every 6, 12 or 24 hours and when an alert that matters arrives. Claude chooses what to read, then writes a report; you get a notification only if there is something new to verify.
+**Sentinel.** You turn it on from the Claude page and then it works on its own: it does a round every 6, 12 or 24 hours and when an alert that matters arrives. Claude chooses what to read, then writes a report; you get a notification only if there is something new to verify. It also writes the morning summary, if you chose its time in Settings: it reuses a round from the last two hours, or does the regular one at that time.
 
 - **Proposals:** blocking an address, pausing or isolating a device. None is applied without your approval; if you reject one, it is not repeated for seven days.
 - **Data:** names of people and devices become codes; MACs, visited sites and site alerts do not go out.
@@ -575,6 +575,10 @@ From outside, changes ask for the password again if more than ten minutes have p
 Port 8788 accepts only requests with a valid Access signature and one of your emails; after that the EzyOpn password is still required. Never publish the OPNsense page.
 
 If the Internet is down, the app stays reachable from the local network.
+
+## Alert if EzyOpn stops
+
+In Settings, Alert if EzyOpn stops. Every 5 minutes EzyOpn calls an address of [Healthchecks.io](https://healthchecks.io), and if the calls stop Healthchecks.io alerts you: EzyOpn has stopped, or your home has no power or no Internet. It needs an account; on the site set Period to 5 minutes and Grace Time to 10 minutes. The signal is empty and opens no ports: Healthchecks.io sees only the public address and the time. If one of EzyOpn's internal jobs stops, the signal becomes a failure and the alert goes out at once. The address does not go into backups.
 
 ## App password
 

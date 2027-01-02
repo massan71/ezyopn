@@ -19,6 +19,7 @@ GAP, MOST = 1800, 12        # almeno mezz'ora tra due ronde automatiche, e al ma
 STEPS, CUT = 8, 24000       # giri di strumenti per ronda, e caratteri per risposta
 SHARE = .8                  # il resto del tetto mensile resta per le indagini chieste dalla persona
 LOW, HIGH = (30000, 3000), (120000, 10000)  # token di una ronda leggera e di una pesante: una stima
+RECENT = 2 * 3600           # il riepilogo del mattino riusa una ronda fatta da poco
 HOURS, ACTIONS, REST = (6, 12, 24), 2, 7 * 86400
 DEFAULTS = {"on": False, "hours": 24}
 # Mancano apposta: avvisi sui siti, traffico per destinazione, eventi scritti dal controller Omada, regole. Possono contenere siti visitati o nomi che Mask non conosce
@@ -110,6 +111,17 @@ class Sentry(threading.Thread):
         if self.lock.locked(): raise RuleError("C'è già una ronda in corso: aspetta che finisca.")
         threading.Thread(target=self.patrol, args=("asked",), daemon=True, name="sentry-now").start()
         return {"ok": True}
+
+    def morning(self, wait=True):
+        """Le parole del riepilogo del mattino: il rapporto di una ronda recente. Se manca la fa partire, e vale come ronda regolare. None: ripassa tra poco; "": niente da dire."""
+        if not self.brain.key or not self.settings()["on"]: return ""
+        now = time.time()
+        r = self.store.one("SELECT result FROM rounds WHERE state='done' AND ts>? ORDER BY id DESC LIMIT 1", (now - RECENT,))
+        if self.lock.locked() and wait: return None
+        if r: return json.loads(r["result"])["summary"]
+        if not wait or self.store.one("SELECT 1 FROM rounds WHERE ts>?", (now - GAP,)): return ""  # una appena fallita non si ripete
+        threading.Thread(target=self.patrol, args=("patrol",), daemon=True, name="sentry-morning").start()
+        return None
 
     # --- la ronda
     def patrol(self, why):
