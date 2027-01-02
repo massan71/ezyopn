@@ -1,4 +1,14 @@
 {
+ "0.88": {
+  "en": [
+   "Sentinel: Claude can watch the network on its own, at regular intervals and when an alert that matters arrives. It only reads, notifies you if it finds something new, and every proposal waits for your approval. It is off at first: turn it on from the Claude page.",
+   "The Anthropic API key can be entered in the app, on the Claude page, without using the container's shell. It is checked first, cannot be read back and does not go into backups."
+  ],
+  "it": [
+   "Sentinella: Claude può sorvegliare la rete da solo, a intervalli regolari e quando arriva un avviso che conta. Legge soltanto, ti avvisa se trova qualcosa di nuovo, e ogni proposta aspetta la tua approvazione. All'inizio è spenta: si accende dalla pagina Claude.",
+   "La chiave API di Anthropic si può scrivere nell'app, nella pagina Claude, senza usare la shell del container. Viene prima verificata, non si può rileggere e non va nelle copie di sicurezza."
+  ]
+ },
  "0.87": {
   "en": [
    "Past connections of a device on Omada: if the first list is empty, EzyOpn also tries the second one. If nothing is found, Claude can tell why: history turned off in the controller, rows too old or not readable."

@@ -34,7 +34,7 @@ def words(now):
     return b, gzip.compress(b)
 
 
-def make(bind, port, token, login, reads, writes, access=None, tls=None, guarded=(), ha=None, mcp=None, console=None):
+def make(bind, port, token, login, reads, writes, access=None, tls=None, guarded=(), private=(), ha=None, mcp=None, console=None):
     if access or not tls and bind != "127.0.0.1": console = None  # mai da Internet, mai in chiaro
     class H(BaseHTTPRequestHandler):
         server_version, sys_version, timeout = "EzyOpn", "", 15
@@ -120,6 +120,9 @@ def make(bind, port, token, login, reads, writes, access=None, tls=None, guarded
                 if r is None: return self.out(403, {"error": "Password errata", "reauth": True})
                 if isinstance(r, int): return self.out(429, {"error": f"Troppi tentativi. Riprova tra {r} secondi"})
                 return self.out(200, {"ok": True})
+            if self.path in private:  # una chiave: mai da Internet, mai in chiaro, e solo con la password digitata da poco
+                if access or not tls and bind != "127.0.0.1": return self.out(403, {"error": "Per sicurezza la chiave si scrive solo dalla rete di casa o dalla VPN, con https."})
+                if not login.fresh(self.session()): return self.out(403, {"error": "Conferma con la password", "reauth": True})
             if access and self.path in guarded and not login.fresh(self.session()):  # da fuori casa, le modifiche chiedono di nuovo la password
                 return self.out(403, {"error": "Conferma con la password", "reauth": True})
             if v := writes.get(self.path): return self.reply(v, body)

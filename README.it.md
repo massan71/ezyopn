@@ -183,8 +183,15 @@ pct exec 105 -- /usr/local/sbin/ezyopn --enable-claude
 Aggiunge il pulsante **Indaga** agli avvisi ([schermata](docs/indagine.png)). Claude legge ciò che la rete ha registrato su quel dispositivo, dice se l'avviso è innocuo, da verificare o serio, spiega perché e propone cosa fare. Le proposte di blocco valgono solo per siti e indirizzi presenti nei dati, e le applichi tu.
 
 - **Dati:** ad Anthropic vanno avviso, eventi di protezione, volumi di traffico, IP, produttore e problemi noti del dispositivo. I nomi di persone e dispositivi diventano sigle. MAC, registro dei siti e app usate non partono.
+- **Chiave:** si scrive nell'app, pagina Claude, oppure con il comando qui sopra. L'app la verifica e la salva in un file che legge solo il servizio: non si rilegge e non va in copie di sicurezza o registri. Si cambia solo dalla rete di casa o dalla VPN, con https e password. Quella data con il comando sta invece tra i segreti del container, che le copie di sicurezza cifrate comprendono.
 - **Costo:** serve una chiave API di [platform.claude.com](https://platform.claude.com), a consumo. Stima per indagine, con i prezzi di dicembre 2026: meno di 1 centesimo di dollaro con Haiku 5.5, 5-11 con Sonnet 5.6, 9-22 con Opus 5.6, 18-44 con Fable 5.2. L'app mostra la stima prima e il costo dopo, e si ferma al tetto mensile che scegli.
 - **Quando:** solo se premi il pulsante. Se hai anche Ollama, le domande a Ettore restano a lui. Senza Claude, le indagini le fa Ollama.
+
+**Sentinella.** Si accende dalla pagina Claude e poi lavora da sola: fa una ronda ogni 6, 12 o 24 ore e quando arriva un avviso che conta. Claude sceglie cosa leggere, poi scrive un rapporto; la notifica arriva solo se c'è qualcosa di nuovo da verificare.
+
+- **Proposte:** blocco di un indirizzo, pausa o isolamento di un dispositivo. Nessuna si applica senza la tua approvazione; se ne rifiuti una, non la ripete per sette giorni.
+- **Dati:** i nomi di persone e dispositivi diventano sigle; MAC, siti visitati e avvisi sui siti non escono.
+- **Costo:** usa al massimo l'80% del tetto mensile, con almeno mezz'ora tra due ronde automatiche e non più di 12 al giorno. La pagina mostra il costo di ogni ronda.
 
 ### Verifica con VirusTotal, facoltativa
 

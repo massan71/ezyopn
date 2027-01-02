@@ -1,5 +1,5 @@
 """Claude come motore facoltativo, e le indagini sugli avvisi. Parte solo su richiesta, senza nomi ne' MAC, con un tetto di spesa. Propone soltanto."""
-import http.client, json, logging, re, ssl, threading, time
+import http.client, json, logging, os, re, ssl, stat, threading, time
 from datetime import datetime
 from urllib.parse import urlsplit
 from .lang import tr
@@ -67,6 +67,39 @@ class Mask:
         return [self.show(v) for v in x] if isinstance(x, list) else x
 
 
+class KeyFile:
+    """La chiave API scritta nell'app: un file suo, che legge solo il servizio. Non sta nel database, quindi nemmeno nelle copie di sicurezza, e nessuna risposta dell'app la contiene."""
+    SHAPE = re.compile(r"sk-ant-(?!admin)[\w-]{20,300}", re.A)
+
+    def __init__(self, database): self.path = os.path.join(os.path.dirname(os.path.abspath(database)), "claude.key")
+
+    def read(self):
+        try: fd = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW)
+        except FileNotFoundError: return ""
+        except OSError as e:
+            log.warning("chiave di Claude non leggibile: %s", e.strerror)
+            return ""
+        with os.fdopen(fd) as f:
+            if stat.S_IMODE(os.fstat(fd).st_mode) & 0o077: os.fchmod(fd, 0o600)
+            v = f.read(400).strip()
+        return v if self.SHAPE.fullmatch(v) else ""
+
+    def write(self, v):
+        new = self.path + ".new"
+        try: os.unlink(new)
+        except FileNotFoundError: pass
+        with os.fdopen(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), "w") as f:
+            f.write(v + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(new, self.path)
+
+    def drop(self):
+        try: os.unlink(self.path)
+        except FileNotFoundError: return False
+        return True
+
+
 class Claude(Ettore):
     auto = False  # niente chiamate che la persona non ha chiesto
 
@@ -77,7 +110,7 @@ class Claude(Ettore):
         self.key, self.store, self.home, self.cfg, self.lock, self.cloud, self.purse = key, store, home, cfg, threading.Lock(), True, threading.Lock()
         self.used = 0  # costo dell'ultima risposta
 
-    def chosen(self): return self.home.settings()["claude"] if self.home else {}
+    def chosen(self): return dict(self.home.settings()["claude"]) if self.home else {}  # una copia: save la modifica
     @property
     def model(self): return self.chosen().get("model") or self.cfg.get("model", "")
     def limit(self): return float(self.chosen().get("limit") or self.cfg.get("limit") or 5)
@@ -112,7 +145,6 @@ class Claude(Ettore):
         return m if m.get("month") == now else {"month": now, "usd": 0, "n": 0}
 
     def _pay(self, usd):
-        self.used = usd
         if not self.store: return
         with self.purse:
             s = self.spent()
@@ -123,23 +155,38 @@ class Claude(Ettore):
         # il nome scelto dalla persona per ultimo: e' quello che torna nella risposta
         return [(n, f"dispositivo-{r['i']}") for r in self.store.rows("SELECT rowid i, name, custom_name FROM devices") for n in dict.fromkeys((r["name"], r["custom_name"])) if n] + [(g["name"], f"gruppo-{g['id']}") for g in self.store.rows("SELECT id, name FROM groups")]
 
+    def complete(self, body, schema=None, share=1):
+        """Una richiesta, dentro il tetto di spesa: (risposta, dollari). I testi devono gia' essere passati da Mask. share: la parte del tetto che chi chiama puo' usare."""
+        def fail(text, usd=0):
+            e = AiError(text)
+            e.usd = usd
+            return e
+        model, top = body["model"], self.limit() * share
+        worst = cost(model, len(json.dumps(body, ensure_ascii=False)) / 2.5 + 1000, MAX_OUT)
+        if self.spent()["usd"] + worst > top: raise fail(f"Il tetto di {top:g} $ al mese non basta per un'altra richiesta: ne hai usati {self.spent()['usd']:.2f}. Puoi cambiarlo in Impostazioni.")
+        body = {**body, "max_tokens": MAX_OUT, "output_config": {"effort": "medium", **({"format": {"type": "json_schema", "schema": schema}} if schema else {})}}
+        try: r = self._send("POST", "/v1/messages", body)
+        except AiError as e:
+            if "troppo" in str(e):  # non si sa quanto e' costata: si conta il massimo
+                self._pay(worst)
+                e.usd = worst
+            raise
+        n = {k: int((r.get("usage") or {}).get(k) or 0) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")}
+        usd = cost(model, n["input_tokens"] + 1.25 * n["cache_creation_input_tokens"] + .1 * n["cache_read_input_tokens"], n["output_tokens"])
+        self._pay(usd)
+        if r.get("stop_reason") == "refusal": raise fail("Claude ha preferito non rispondere: con gli argomenti di sicurezza può capitare. Prova con un altro modello in Impostazioni.", usd)
+        if r.get("stop_reason") not in ("end_turn", "stop_sequence", "tool_use"): raise fail("La risposta di Claude è incompleta: riprova.", usd)
+        return {**r, "content": r.get("content") or []}, usd
+
     def say(self, system, msgs, schema=None):
         model, mask = self.model, Mask(self.names())
         system, msgs = mask.hide(system), [{**m, "content": mask.hide(m["content"])} for m in msgs]
-        size = len(system) + sum(len(m["content"]) for m in msgs)
-        worst = cost(model, size / 2.5 + 1000, MAX_OUT)
-        if self.spent()["usd"] + worst > self.limit(): raise AiError(f"Il tetto di {self.limit():g} $ al mese non basta per un'altra richiesta: ne hai usati {self.spent()['usd']:.2f}. Puoi cambiarlo in Impostazioni.")
-        body = {"model": model, "max_tokens": MAX_OUT, "system": system, "messages": msgs, "output_config": {"effort": "medium", **({"format": {"type": "json_schema", "schema": schema}} if schema else {})}}
-        try: r = self._send("POST", "/v1/messages", body)
+        try: r, self.used = self.complete({"model": model, "system": system, "messages": msgs}, schema)
         except AiError as e:
-            if "troppo" in str(e): self._pay(worst)  # non si sa quanto e' costata: si conta il massimo
+            self.used = getattr(e, "usd", 0)
             raise
-        u = r.get("usage") or {}
-        read = sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
-        self._pay(cost(model, read, int(u.get("output_tokens") or 0)))
-        if r.get("stop_reason") == "refusal": raise AiError("Claude ha preferito non rispondere: con gli argomenti di sicurezza può capitare. Prova con un altro modello in Impostazioni.")
-        text = "".join(str(b.get("text") or "") for b in r.get("content") or [] if b.get("type") == "text")
-        if r.get("stop_reason") not in ("end_turn", "stop_sequence") or not text.strip(): raise AiError("La risposta di Claude è incompleta: riprova.")
+        text = "".join(str(b.get("text") or "") for b in r["content"] if b.get("type") == "text")
+        if r["stop_reason"] == "tool_use" or not text.strip(): raise AiError("La risposta di Claude è incompleta: riprova.")
         try: return json.dumps(mask.show(json.loads(text)), ensure_ascii=False)
         except ValueError: return mask.show(text)
 

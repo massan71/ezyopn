@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from .inventory import clean
 from .rules import TIME, RuleError, in_window
 
-KINDS = ("new_device", "blocks", "upload", "line", "firewall", "brief", "proposal", "threat", "strange", "offline", "plan", "port", "trap", "site", "vpn", "health", "phone", "wifi", "splunk")
+KINDS = ("new_device", "blocks", "upload", "line", "firewall", "brief", "proposal", "threat", "strange", "offline", "plan", "port", "trap", "site", "vpn", "health", "phone", "wifi", "splunk", "sentry")
 # gli stessi codici accettati da OPNsense
 COUNTRIES = (
     "AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD "
@@ -21,7 +21,7 @@ MODES = {"night": {"name": "Notte", "groups": [], "rules": [], "newcomers": "usu
          "away": {"name": "Vacanza", "groups": [], "rules": [], "newcomers": "quarantine", "when": None}}
 # «gateway» puo' essere uno creato a mano in OPNsense, oppure quello del plugin: solo per il plugin valgono on, all, free e dns
 VPN = {"gateway": "", "macs": [], "on": False, "all": False, "free": [], "dns": False, "every": 0, "places": []}
-DEFAULTS = {"quarantine": False, "brief": "", "notify": list(KINDS), "vpn": VPN, "filters": {}, "lists": [], "census": {}, "cipher": {}, "fluid": {}, "watch": {}, "claude": {}, "sites": {}, "apps": {}, "domains": {"allow": [], "block": []}, "geo": {"on": [], "free": []}, "geo_trial": None, "protect": {}, "habits": {}, "mute": [], "modes": MODES,
+DEFAULTS = {"quarantine": False, "brief": "", "notify": list(KINDS), "vpn": VPN, "filters": {}, "lists": [], "census": {}, "cipher": {}, "fluid": {}, "watch": {}, "claude": {}, "sentry": {}, "sites": {}, "apps": {}, "domains": {"allow": [], "block": []}, "geo": {"on": [], "free": []}, "geo_trial": None, "protect": {}, "habits": {}, "mute": [], "modes": MODES,
             "mode": None, "mode_until": None, "mode_skip": None}
 
 
