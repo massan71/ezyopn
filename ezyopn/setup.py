@@ -377,7 +377,7 @@ def restore(config, path):
 
 
 def enable_claude(config):
-    from .detective import HIGH, LOW, Claude, cost
+    from .detective import HIGH, LOW, Claude, KeyFile, cost
     from .ettore import AiError
     text, c = _load(config)
     print("""
@@ -402,6 +402,7 @@ Serve una chiave API di Anthropic, da creare su platform.claude.com. Si paga a c
     best = str(next((i for i, m in enumerate(models, 1) if m["line"] == "sonnet"), 1))
     while not (n := ask("Quale uso? Numero", best)).isdigit() or not 1 <= int(n) <= len(models): print("Numero non valido.")
     while not (l := ask("Tetto di spesa al mese, in dollari", "5")).isdigit() or not 1 <= int(l) <= 200: print("Un numero da 1 a 200.")
+    KeyFile(c.get("database", "/var/lib/ezyopn/ezyopn.db")).drop()  # vale quella appena scritta, non una di prima messa nell'app
     _store(config, text, "claude", {"enabled": True, "model": models[int(n) - 1]["id"], "limit": int(l)}, {"EZYOPN_CLAUDE_KEY": key})
     print("Fatto. Negli avvisi trovi «Indaga». Modello e tetto si cambiano dalle Impostazioni dell'app.")
     print("Per una sorveglianza automatica accendi la Sentinella, nella pagina Claude dell'app.")
@@ -569,8 +570,9 @@ def disable_phone(config):
 
 
 def disable_claude(config):
+    from .detective import KeyFile
     text, c = _load(config)
-    if not c.get("claude", {}).get("enabled"): return print("Claude non è collegato.")
+    if not KeyFile(c.get("database", "/var/lib/ezyopn/ezyopn.db")).drop() and not c.get("claude", {}).get("enabled"): return print("Claude non è collegato.")
     _forget(config, "EZYOPN_CLAUDE_KEY")
     _store(config, text, "claude", {"enabled": False})
     print("Fatto. Revoca la chiave su platform.claude.com, se non ti serve più.")

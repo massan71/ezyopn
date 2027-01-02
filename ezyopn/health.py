@@ -107,7 +107,7 @@ class Health(threading.Thread):
             if not on: add(k, name, "off", "", "", page)
             elif not x: add(k, name, "wait", "Lo controllo tra poco", "", page)
             else: add(k, name, *x, page)
-        state, text = s.sentry.health() if s.sentry else ("off", "")
+        state, text = s.sentry.health() if s.claude_ai else ("off", "")
         add("sentry", "Sentinella", state, text, "", "claude")
         if s.logs:
             part("siem", "Registro degli eventi", True, s.sender and s.sender.error, "logs", fix="Sul nodo Proxmox controlla che il container del registro (ezyopn-logs o ezyopn-splunk) sia acceso. Intanto gli eventi restano in coda")

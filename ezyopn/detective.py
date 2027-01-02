@@ -1,5 +1,5 @@
 """Claude come motore facoltativo, e le indagini sugli avvisi. Parte solo su richiesta, senza nomi ne' MAC, con un tetto di spesa. Propone soltanto."""
-import http.client, json, logging, re, ssl, threading, time
+import http.client, json, logging, os, re, ssl, stat, threading, time
 from datetime import datetime
 from urllib.parse import urlsplit
 from .lang import tr
@@ -65,6 +65,39 @@ class Mask:
         if isinstance(x, str): return self.home.sub(lambda m: self.back.get(m[0].lower(), m[0]), x)
         if isinstance(x, dict): return {k: self.show(v) for k, v in x.items()}
         return [self.show(v) for v in x] if isinstance(x, list) else x
+
+
+class KeyFile:
+    """La chiave API scritta nell'app: un file suo, che legge solo il servizio. Non sta nel database, quindi nemmeno nelle copie di sicurezza, e nessuna risposta dell'app la contiene."""
+    SHAPE = re.compile(r"sk-ant-(?!admin)[\w-]{20,300}", re.A)
+
+    def __init__(self, database): self.path = os.path.join(os.path.dirname(os.path.abspath(database)), "claude.key")
+
+    def read(self):
+        try: fd = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW)
+        except FileNotFoundError: return ""
+        except OSError as e:
+            log.warning("chiave di Claude non leggibile: %s", e.strerror)
+            return ""
+        with os.fdopen(fd) as f:
+            if stat.S_IMODE(os.fstat(fd).st_mode) & 0o077: os.fchmod(fd, 0o600)
+            v = f.read(400).strip()
+        return v if self.SHAPE.fullmatch(v) else ""
+
+    def write(self, v):
+        new = self.path + ".new"
+        try: os.unlink(new)
+        except FileNotFoundError: pass
+        with os.fdopen(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), "w") as f:
+            f.write(v + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(new, self.path)
+
+    def drop(self):
+        try: os.unlink(self.path)
+        except FileNotFoundError: return False
+        return True
 
 
 class Claude(Ettore):

@@ -2,7 +2,7 @@ import ipaddress, base64, hashlib, http.client, io, json, os, re, shutil, socket
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from datetime import date, datetime
-from ezyopn import twofa, leaks, life, mirror, apps, auth, backup, census, cipher, clock, console, control, detective, dhcp, dns, ears, impostor, feed, guard, fingerbank, fixed, doctor, ettore, habits, household, line, lookout, mcp, naming, notify, opnsense, omada, phone, protect, ready, reputation, rules, sentry, shaper, scanner, setup, signs, sites, speed, tunnel, update, events, filterlog, inventory, traffic, watch, upgrade, wifi, logs, trap
+from ezyopn import api, twofa, leaks, life, mirror, apps, auth, backup, census, cipher, clock, console, control, detective, dhcp, dns, ears, impostor, feed, guard, fingerbank, fixed, doctor, ettore, habits, household, line, lookout, mcp, naming, notify, opnsense, omada, phone, protect, ready, reputation, rules, sentry, shaper, scanner, setup, signs, sites, speed, tunnel, update, events, filterlog, inventory, traffic, watch, upgrade, wifi, logs, trap
 from ezyopn.__main__ import Service
 from ezyopn.store import Store
 from ezyopn.opnsense import Opnsense, OpnError
@@ -992,6 +992,43 @@ class EndToEnd(unittest.TestCase):
             # se fallisce, l'avviso resta da leggere; e non piu' di tante al giorno
             s.store.set_meta("sentry_seen", bad - 1); G.patrol("alarm"); self.assertEqual(G.due(now + 7200), "alarm"); s.store.write("INSERT INTO rounds(ts,why,state) SELECT ?,'alarm','failed' FROM alarms, alarms b, alarms c LIMIT 12", (now,)); self.assertIsNone(G.due(now + 7200))
             G.save({"on": False}); self.assertIsNone(G.due(now + 9e6)); self.assertEqual(s.store.meta("settings")["sentry"]["on"], False)
+        finally:
+            s.stop.set(); th.join(20); srv.shutdown(); srv.server_close()
+
+    def test_claude_key(self):
+        """La chiave di Claude scritta nell'app: verificata, mai riletta, fuori dal database, e solo con la password digitata da poco."""
+        good, other, seen = "sk-ant-api03-" + "b" * 40, "sk-ant-api03-" + "d" * 40, []
+        class C(BaseHTTPRequestHandler):
+            def do_GET(s):
+                seen.append(s.headers["Authorization"]); ok = s.headers["Authorization"] in ("Bearer " + good, "Bearer " + other)
+                raw = json.dumps({"data": [{"id": "claude-haiku-5-5", "line": "haiku"}, {"id": "claude-sonnet-5-6", "line": "sonnet"}]} if ok else {"error": {"message": "invalid"}}).encode(); s.send_response(200 if ok else 401); s.send_header("Content-Length", str(len(raw))); s.end_headers(); s.wfile.write(raw)
+            def log_message(s, *a): pass
+        srv = HTTPServer(("127.0.0.1", 0), C); threading.Thread(target=srv.serve_forever, daemon=True).start(); auth.write_password(self.d + "/pw", "password-di-prova")
+        s, th = self.controlled(claude={"enabled": False, "url": f"http://127.0.0.1:{srv.server_port}"}); P, jar = self.d + "/claude.key", {}
+        def go(path, body=None, token=False):
+            c = http.client.HTTPConnection("127.0.0.1", s.web[0].server_port, timeout=10); c.request("POST" if body is not None else "GET", path, json.dumps(body) if body is not None else None, {"Content-Type": "application/json", **({"Authorization": "Bearer " + TOKEN} if token else jar)}); r = c.getresponse(); raw = r.read().decode(); k = r.getheader("Set-Cookie"); c.close()
+            if k: jar["Cookie"] = k.split(";")[0]
+            out.append(raw); return r.status, json.loads(raw)
+        out, K = [], "/api/brain/key"
+        try:
+            self.assertEqual((s.claude_ai, s.detective, s.ettore), (None, None, None)); self.assertEqual(go(K, {"key": good})[0], 401); self.assertEqual(go(K, {"key": good}, token=True)[0], 401)  # il token di sola lettura non basta
+            self.assertEqual(go("/api/login", {"password": "password-di-prova"})[0], 200); self.assertEqual((go("/api/brain")[1], go("/api/sentry")[1]), ({"off": True},) * 2); self.assertEqual(go("/api/sentry", {"on": True})[0], 422)
+            for bad in ("", "x", "sk-ant-admin01-" + "a" * 40, good + "\nX: y", "sk-ant-api03-" + "z" * 40): self.assertEqual(go(K, {"key": bad})[0], 422)
+            self.assertEqual((go(K, {})[0], os.path.exists(P), s.claude_ai, seen), (400, False, None, ["Bearer sk-ant-api03-" + "z" * 40]))
+            s.store.write("UPDATE sessions SET fresh=0"); self.assertEqual(go(K, {"key": good})[1].get("reauth"), True); self.assertFalse(os.path.exists(P)); self.assertEqual(go("/api/reauth", {"password": "password-di-prova"})[0], 200)
+            r = go(K, {"key": good}); self.assertEqual((r[0], r[1]["key"], r[1]["model"]), (200, "app", "claude-sonnet-5-6")); self.assertEqual((os.stat(P).st_mode & 0o777, open(P).read().strip()), (0o600, good)); self.assertTrue(s.detective and s.ettore is s.claude_ai)
+            self.assertEqual(go("/api/sentry", {"on": True})[1]["on"], True); self.assertEqual(go(K, {"key": "sk-ant-api03-" + "z" * 40})[0], 422); self.assertEqual(s.brain.key, good); self.assertEqual(go(K, {"key": other})[0], 200); self.assertEqual((s.brain.key, os.listdir(self.d).count("claude.key.new")), (other, 0))
+            # non esce mai: risposte, database, registro delle modifiche
+            for p in ("/api/brain", "/api/claude", "/api/caps", "/api/settings", "/api/health", "/api/sentry", "/api/rules"): go(p)
+            dump = "\n".join(s.store.db.iterdump()); self.assertIn("Chiave di Claude salvata", dump)
+            for x in (good, other): self.assertNotIn(x, "".join(out)); self.assertNotIn(x, dump)
+            # al riavvio vale quella dell'app, anche se il container ne ha un'altra
+            F = detective.KeyFile(self.d + "/e.db"); self.assertEqual(F.read(), other); os.chmod(P, 0o644); F.read(); self.assertEqual(os.stat(P).st_mode & 0o777, 0o600)
+            self.assertEqual(go(K, {"remove": True}), (200, {"off": True})); self.assertEqual((os.path.exists(P), s.claude_ai, s.detective, s.sentry.settings()["on"], s.sentry.due(time.time())), (False, None, None, False, None)); self.assertEqual(go(K, {"remove": True})[0], 422)
+            os.symlink(self.cert, P); self.assertEqual(F.read(), "")
+            # mai dal tunnel, mai in chiaro sulla rete
+            w = api.make("127.0.0.1", 0, TOKEN, s.login, {}, {K: s.claude_key}, unittest.mock.Mock(email=lambda x: "a@b.it"), private=(K,)); threading.Thread(target=w.serve_forever, daemon=True).start()
+            c = http.client.HTTPConnection("127.0.0.1", w.server_port, timeout=10); c.request("POST", K, json.dumps({"key": good}), {"Content-Type": "application/json", **jar}); r = c.getresponse(); self.assertEqual((r.status, "VPN" in r.read().decode()), (403, True)); c.close(); w.shutdown(); w.server_close()
         finally:
             s.stop.set(); th.join(20); srv.shutdown(); srv.server_close()
 

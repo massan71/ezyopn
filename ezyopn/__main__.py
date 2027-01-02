@@ -94,13 +94,13 @@ class Service:
         writes = {"/api/alarm": self.handle_alarm, "/api/device": self.rename, "/api/omada/exclude": self.omada_exclude, **{f"/api/omada/{k}": (lambda b, k=k: self.omada_do(k, b)) for k in ("guest", "reconnect", "reboot", "firmware", "tune", "auto")}, "/api/rule/preview": self.preview, "/api/ask": self.ask}
         reads |= {"/api/caps": self.caps, "/api/twofa": lambda q: self.login.two.view(), "/api/phone": self.phone_page, "/api/omada": self.omada_page, "/api/omada/diary": self.omada_diary, "/api/preflight": self.preflight.view, "/api/rules": self.rules_page, "/api/people": self.people, "/api/settings": self.settings, "/api/filters": lambda q: self.filters.view() if self.filters else self.need(),
                   "/api/traffic": lambda q: self.traffic.day(q.get("mac")) if self.traffic else None, "/api/logs": self.logs_view, "/api/world": self.globe.view, "/api/knocks": self.knocks.view, "/api/shield": lambda q: self.shield.view(), "/api/review": lambda q: self.need() and self.advice.view(), "/api/mirror": lambda q: self.mirror.view(), "/api/impostors": lambda q: self.impostors.view(), "/api/guard": lambda q: self.need() and self.guard.view(), "/api/share": lambda q: self.share.view() if self.share else {"linked": False}, "/api/misp": lambda q: self.misp.view() if self.misp else {"linked": False}, "/api/trap/bait": lambda q: self.trap.bait(q) if self.trap else None, "/api/trap": lambda q: self.trap.view(q) if self.trap else None, "/api/where": lambda q: self.traffic.where(str(q["mac"]), q.get("by")) if self.traffic else None, "/api/line": lambda q: {**(self.line.view() if self.line else {"off": True}), "test": self.speed.view(self.metered())},
-                  "/api/security": lambda q: self.watch.security(), "/api/vpn": self.vpn, "/api/vpn/providers": lambda q: self.module().providers(q), "/api/vpn/places": lambda q: self.module().places(q), "/api/health": lambda q: self.health.view(), "/api/address": lambda q: self.address.view(), "/api/census": lambda q: self.census.view(), "/api/cipher": lambda q: self.need() and self.cipher.view(), "/api/fluid": lambda q: self.need() and self.fluid.view(), "/api/clock": lambda q: self.clock.view(), "/api/ready": lambda q: self.need() and self.lookout.ready(), "/api/doors": lambda q: self.doors.view(), "/api/fixed": lambda q: self.need() and self.fixed.view(str(q["mac"])), "/api/opnsense": lambda q: self.need() and self.upgrade.view(), "/api/backup": lambda q: self.backup.view(), "/api/backup/file": self.backup.read, "/api/inquiry": lambda q: self.detective and self.detective.get(q), "/api/brain": lambda q: self.claude_ai.view() if self.claude_ai else {"off": True}, "/api/sentry": lambda q: self.sentry.view() if self.sentry else {"off": True}, "/api/tailscale": lambda q: self.need() and self.tail.view(), "/api/countries": self.countries, "/api/habits": lambda q: self.habits.view(), "/api/sites": self.sites.view, "/api/watch": lambda q: self.need() and self.lookout.view(), "/api/scan": lambda q: self.scanner().view(q), "/api/apps": lambda q: self.ntopng().view(q), "/api/stats/dns": lambda q: self.stats.dns(), "/api/stats/blocks": self.stats.blocks, "/api/protection": lambda q: self.need() and self.protect.view(), "/api/update": lambda q: self.updates.view(q.get("now") == "1"), "/api/proposals": self.proposals}
+                  "/api/security": lambda q: self.watch.security(), "/api/vpn": self.vpn, "/api/vpn/providers": lambda q: self.module().providers(q), "/api/vpn/places": lambda q: self.module().places(q), "/api/health": lambda q: self.health.view(), "/api/address": lambda q: self.address.view(), "/api/census": lambda q: self.census.view(), "/api/cipher": lambda q: self.need() and self.cipher.view(), "/api/fluid": lambda q: self.need() and self.fluid.view(), "/api/clock": lambda q: self.clock.view(), "/api/ready": lambda q: self.need() and self.lookout.ready(), "/api/doors": lambda q: self.doors.view(), "/api/fixed": lambda q: self.need() and self.fixed.view(str(q["mac"])), "/api/opnsense": lambda q: self.need() and self.upgrade.view(), "/api/backup": lambda q: self.backup.view(), "/api/backup/file": self.backup.read, "/api/inquiry": lambda q: self.detective and self.detective.get(q), "/api/brain": lambda q: self.claude_view(), "/api/sentry": lambda q: self.sentry.view() if self.claude_ai else {"off": True}, "/api/tailscale": lambda q: self.need() and self.tail.view(), "/api/countries": self.countries, "/api/habits": lambda q: self.habits.view(), "/api/sites": self.sites.view, "/api/watch": lambda q: self.need() and self.lookout.view(), "/api/scan": lambda q: self.scanner().view(q), "/api/apps": lambda q: self.ntopng().view(q), "/api/stats/dns": lambda q: self.stats.dns(), "/api/stats/blocks": self.stats.blocks, "/api/protection": lambda q: self.need() and self.protect.view(), "/api/update": lambda q: self.updates.view(q.get("now") == "1"), "/api/proposals": self.proposals}
         guard = {"/api/logs": self.logs_save, "/api/shield": self.shield.save, "/api/misp": lambda b: self.misp.save(b) if self.misp else None, "/api/review": self.advice.keep, "/api/mirror": self.mirror.save, "/api/impostors": self.impostors.save, "/api/guard": self.guard.save, "/api/faces": self.faces.save, "/api/share": lambda b: self.share.save(b) if self.share else None, "/api/trap": lambda b: self.trap.save(b) if self.trap else None, "/api/trait": self.trait, "/api/hold": lambda b: self.need().hold(str(b["mac"]), b["mode"], int(b["minutes"]) if b.get("minutes") else None),
                  "/api/rule/add": lambda b: self.need().add(b["spec"]), "/api/rule/confirm": lambda b: self.need().confirm(b["id"]),
                  "/api/rule/toggle": lambda b: self.need().toggle(b["id"], b["on"] is True), "/api/rule/delete": lambda b: self.need().delete(b["id"])}
         guard |= {"/api/group/save": self.group_save, "/api/group/delete": self.group_delete, "/api/group/pause": self.group_pause, "/api/group/extra": self.group_extra,
                   "/api/mode": self.mode_set, "/api/mode/save": self.mode_save, "/api/settings": self.settings_save, "/api/names": self.names.save, "/api/filters": lambda b: self.need() and self.filters.save(b),
-                  "/api/vpn": self.vpn_save, **{f"/api/vpn/{k}": (lambda b, k=k: getattr(self.module(), k)(b)) for k in ("setup", "attempt", "who", "never", "power", "another", "rotation", "update")}, "/api/backup": self.backup.save, "/api/address": lambda b: self.address.save(b), "/api/census": lambda b: self.census.save(b), "/api/cipher": lambda b: self.cipher.save(b), "/api/fluid": lambda b: self.fluid.save(b), "/api/clock": lambda b: self.clock.save(b), "/api/doors": self.doors.save, "/api/fixed": lambda b: self.fixed.save(b), "/api/opnsense": lambda b: self.upgrade.save(b), "/api/rescue": lambda b: self.need().rescue(str(b["mac"]), int(b["minutes"])), "/api/wake": self.wake, "/api/update/back": self.update_back, "/api/investigate": self.investigate, "/api/brain": self.claude_save, "/api/sentry": lambda b: self.guardian().save(b), "/api/sentry/now": lambda b: self.guardian().start_now(b), "/api/tailscale": lambda b: self.need() and self.tail.save(b), "/api/countries": self.countries_save, "/api/protection": self.protect.save, "/api/protection/block": self.protect.block, "/api/apps": lambda b: self.ntopng().save(b), "/api/apps/update": lambda b: self.ntopng().update(b), "/api/scan": lambda b: self.scanner().start(b), "/api/scan/stop": lambda b: self.scanner().stop(b), "/api/sites": lambda b: self.need() and self.sites.save(b), "/api/site": lambda b: self.need() and self.filters.choose(b), "/api/watch": lambda b: self.need() and self.lookout.save(b), "/api/list/save": lambda b: self.need() and self.lookout.list_save(b), "/api/list/add": lambda b: self.need() and self.lookout.list_add(b), "/api/ready": lambda b: self.need() and self.lookout.ready_save(b), "/api/list/delete": lambda b: self.need() and self.lookout.list_delete(b), "/api/update": self.update_start, "/api/countries/confirm": self.countries_end, "/api/accept": self.accept, "/api/proposal": self.decide, "/api/claude/can": self.claude_can}
+                  "/api/vpn": self.vpn_save, **{f"/api/vpn/{k}": (lambda b, k=k: getattr(self.module(), k)(b)) for k in ("setup", "attempt", "who", "never", "power", "another", "rotation", "update")}, "/api/backup": self.backup.save, "/api/address": lambda b: self.address.save(b), "/api/census": lambda b: self.census.save(b), "/api/cipher": lambda b: self.cipher.save(b), "/api/fluid": lambda b: self.fluid.save(b), "/api/clock": lambda b: self.clock.save(b), "/api/doors": self.doors.save, "/api/fixed": lambda b: self.fixed.save(b), "/api/opnsense": lambda b: self.upgrade.save(b), "/api/rescue": lambda b: self.need().rescue(str(b["mac"]), int(b["minutes"])), "/api/wake": self.wake, "/api/update/back": self.update_back, "/api/investigate": self.investigate, "/api/brain": self.claude_save, "/api/brain/key": self.claude_key, "/api/sentry": lambda b: self.guardian().save(b), "/api/sentry/now": lambda b: self.guardian().start_now(b), "/api/tailscale": lambda b: self.need() and self.tail.save(b), "/api/countries": self.countries_save, "/api/protection": self.protect.save, "/api/protection/block": self.protect.block, "/api/apps": lambda b: self.ntopng().save(b), "/api/apps/update": lambda b: self.ntopng().update(b), "/api/scan": lambda b: self.scanner().start(b), "/api/scan/stop": lambda b: self.scanner().stop(b), "/api/sites": lambda b: self.need() and self.sites.save(b), "/api/site": lambda b: self.need() and self.filters.choose(b), "/api/watch": lambda b: self.need() and self.lookout.save(b), "/api/list/save": lambda b: self.need() and self.lookout.list_save(b), "/api/list/add": lambda b: self.need() and self.lookout.list_add(b), "/api/ready": lambda b: self.need() and self.lookout.ready_save(b), "/api/list/delete": lambda b: self.need() and self.lookout.list_delete(b), "/api/update": self.update_start, "/api/countries/confirm": self.countries_end, "/api/accept": self.accept, "/api/proposal": self.decide, "/api/claude/can": self.claude_can}
         writes |= guard | {"/api/notify/test": self.notify_test, "/api/habits": self.habits.save, "/api/mute": self.mute, "/api/verify": self.verify, "/api/speed": lambda b: self.speed.start(), "/api/speed/auto": self.speed.save, "/api/brief/read": self.brief_read}
         c = cfg.get("control", {})
         self.control = control.Control(c, self.fw, self.store, self.world, self.audit, self.house) if c.get("enabled") else None
@@ -110,12 +110,12 @@ class Service:
         if self.control: self.control.touched = self.filters.wake.set
         self.fw_ip = socket.gethostbyname(self.fw.host)
         x = cfg.get("ai", {})
-        self.ettore = ettore.Ettore(x, os.environ.get("EZYOPN_AI_KEY", "")) if x.get("enabled") else None
+        self.local_ai = ettore.Ettore(x, os.environ.get("EZYOPN_AI_KEY", "")) if x.get("enabled") else None
         x = cfg.get("claude", {})
-        self.claude_ai = detective.Claude(x, secret("EZYOPN_CLAUDE_KEY"), self.store, self.house) if x.get("enabled") else None
-        self.detective = detective.Detective(self, self.claude_ai or self.ettore) if self.claude_ai or self.ettore else None  # le indagini vanno a Claude, se c'e'
-        self.sentry = sentry.Sentry(self, self.claude_ai) if self.claude_ai else None
-        self.ettore = self.ettore or self.claude_ai  # le domande restano al modello di casa, se c'e'
+        self.key_file, self.env_key = detective.KeyFile(cfg.get("database", "/var/lib/ezyopn/ezyopn.db")), secret("EZYOPN_CLAUDE_KEY") if x.get("enabled") else ""
+        self.brain = detective.Claude(x, self.key_file.read() or self.env_key, self.store, self.house)  # quella scritta nell'app vale piu' di quella del container
+        self.sleuth, self.sentry = detective.Detective(self, self.brain), sentry.Sentry(self, self.brain)
+        self.wire()
         a, x = cfg.get("api", {}), cfg.get("access", {})
         self.exposed = a.get("bind", "127.0.0.1") != "127.0.0.1"
         ha = (secret("EZYOPN_HA_TOKEN"), self.ha_read, self.ha_write) if cfg.get("ha", {}).get("enabled") else None
@@ -125,12 +125,12 @@ class Service:
         self.console = console.Console(x, self.fw.host, self.login, self.audit, self.stop) if x.get("enabled") else None
         x = cfg.get("access", {})
         reads["/api/claude"] = lambda q: self.claude(m)
-        self.web = [api.make(a.get("bind", "127.0.0.1"), a.get("port", 8787), token, self.login, reads, writes, guarded=guard, ha=ha, mcp=tools, console=self.console,
+        self.web = [api.make(a.get("bind", "127.0.0.1"), a.get("port", 8787), token, self.login, reads, writes, guarded=guard, private=("/api/brain/key",), ha=ha, mcp=tools, console=self.console,
                              tls=(a["cert_file"], a["key_file"]) if a.get("cert_file") else None)]
         self.address = address.Address(self, bool(a.get("cert_file")), self.web[0].server_port)
         if x.get("enabled"):  # senza configurazione completa il servizio non parte: mai un tunnel senza controllo
             check = auth.Access(x.get("team", ""), x.get("aud", ""), x.get("emails", []))
-            self.web.append(api.make("127.0.0.1", x.get("port", 8788), token, self.login, reads, writes, check, guarded=guard))
+            self.web.append(api.make("127.0.0.1", x.get("port", 8788), token, self.login, reads, writes, check, guarded=guard, private=("/api/brain/key",)))
         s = cfg["syslog"]
         self.allowed = set(s["allow_from"])
         self.passes = s.get("include_pass", False)
@@ -305,15 +305,47 @@ class Service:
                 "notify": bool(self.notify.sinks), "nuclei": bool(self.nuclei), "virustotal": bool(self.rep), "apps": bool(self.apps), "console": bool(self.console), "ha": bool(self.cfg.get("ha", {}).get("enabled")), "mcp": bool(self.cfg.get("mcp", {}).get("enabled"))}
 
     def investigate(self, b):
-        if not self.detective: raise rules.RuleError("Le indagini non sono attive. Nel container esegui: ezyopn --enable-claude")
+        if not self.detective: raise rules.RuleError("Le indagini non sono attive. Aggiungi la chiave API nella pagina Claude.")
         return self.detective.start(b)
 
     def guardian(self):
-        if not self.sentry: raise rules.RuleError("Claude non è attivo. Nel container esegui: ezyopn --enable-claude")
+        if not self.claude_ai: raise rules.RuleError("Claude non è attivo. Aggiungi la chiave API nella pagina Claude.")
         return self.sentry
 
+    def wire(self):
+        """Chi risponde, secondo i motori che ci sono adesso: la chiave di Claude puo' arrivare o andarsene senza riavviare."""
+        self.claude_ai = self.brain if self.brain.key else None
+        self.sleuth.brain = self.claude_ai or self.local_ai  # le indagini vanno a Claude, se c'e'
+        self.detective = self.sleuth if self.sleuth.brain else None
+        self.ettore = self.local_ai or self.claude_ai  # le domande restano al modello di casa, se c'e'
+
+    def claude_view(self):
+        """Dice se la chiave c'e' e da dove viene, mai qual e'."""
+        return {**self.claude_ai.view(), "key": "app" if self.brain.key != self.env_key else "container"} if self.claude_ai else {"off": True}
+
+    def claude_key(self, b):
+        if b.get("remove") is True:
+            if not self.key_file.drop(): raise rules.RuleError("Questa chiave arriva dal container: per toglierla esegui lì ezyopn --disable-claude")
+            self.sentry.save({"on": False})  # una chiave nuova non la fa ripartire da sola
+            self.brain.key = self.env_key
+            self.audit("Chiave di Claude tolta", "app")
+        else:
+            v = str(b["key"]).strip()
+            if not self.key_file.SHAPE.fullmatch(v): raise rules.RuleError("Non sembra una chiave API di Anthropic: comincia con sk-ant- e si crea su platform.claude.com.")
+            found = detective.Claude(self.cfg.get("claude", {}), v).models()  # la prova, prima di salvarla. Non costa nulla
+            if not found: raise rules.RuleError("La chiave funziona, ma non vede nessun modello.")
+            self.key_file.write(v)
+            self.brain.key = v
+            self.store.set_meta("claude_models", {"ts": time.time(), "list": found})
+            if self.brain.model not in [m["id"] for m in found]: self.brain.save({"model": next((m["id"] for m in found if m["line"] == "sonnet"), found[0]["id"])})
+            self.audit("Chiave di Claude salvata", "app")
+        self.wire()
+        self.health.at = 0
+        self.health.slow.pop("claude", None)
+        return self.claude_view()
+
     def claude_save(self, b):
-        if not self.claude_ai: raise rules.RuleError("Claude non è attivo. Nel container esegui: ezyopn --enable-claude")
+        if not self.claude_ai: raise rules.RuleError("Claude non è attivo. Aggiungi la chiave API nella pagina Claude.")
         self.claude_ai.save(b)
         self.audit("Impostazioni di Claude cambiate", "app")
         return self.claude_ai.view()

@@ -30,20 +30,20 @@ async function api(path, body) {
   } catch { throw new Error("EzyOpn non risponde. Controlla la connessione."); }
   if (r.type === "opaqueredirect") { location.reload(); return new Promise(() => {}); } // sessione di Access scaduta
   const j = await r.json().catch(() => ({}));
-  if (r.status === 403 && j.reauth && path !== "/api/reauth") { await reauth(); return api(path, body); } // modifica da fuori casa
+  if (r.status === 403 && j.reauth && path !== "/api/reauth") { await reauth(path === "/api/brain/key"); return api(path, body); } // modifica da fuori casa, o una chiave
   if (r.status === 401 && path !== "/api/login") throw new NeedLogin(j.password_set !== false);
   if (!r.ok) throw Object.assign(new Error(j.error || "Errore " + r.status), { code: j.code, wrong: j.wrong });
   return j;
 }
 
-// Chiede di nuovo la password prima di una modifica fatta da fuori casa.
-function reauth() {
+// Chiede di nuovo la password prima di una modifica fatta da fuori casa, o di toccare una chiave.
+function reauth(key) {
   return new Promise((ok, no) => {
     const pw = el("input", { type: "password", id: "again", autocomplete: "current-password", required: true }), say = el("div", { class: "mute", role: "alert" });
     const d = el("dialog", { "aria-labelledby": "again-l" }, el("form", { onsubmit: async e => {
       e.preventDefault();
       try { await api("/api/reauth", { password: pw.value }); d.returnValue = "ok"; d.close("ok"); } catch (x) { say.textContent = x.message; pw.select(); }
-    } }, el("label", { for: "again", id: "again-l" }, "Sei fuori casa: conferma con la password"), pw, say,
+    } }, el("label", { for: "again", id: "again-l" }, key ? "Per cambiare la chiave, conferma con la password" : "Sei fuori casa: conferma con la password"), pw, say,
       el("div", { class: "two" }, el("button", { type: "button", onclick: () => d.close("") }, "Annulla"), el("button", { class: "main" }, "Conferma"))));
     d.addEventListener("close", () => { d.remove(); d.returnValue === "ok" ? ok() : no(new Error("Modifica annullata.")); });
     document.body.append(d); d.showModal();

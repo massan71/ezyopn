@@ -5,7 +5,7 @@ Parte quando arriva un avviso che conta, e comunque a intervalli regolari. Decid
 import json, logging, re, threading, time
 from datetime import datetime
 from . import lang, mcp
-from .detective import KEEP, STR, Mask, cost
+from .detective import KEEP, STR, Detective, Mask, cost
 from .ettore import AiError
 from .inventory import clean
 from .lang import tr
@@ -47,7 +47,7 @@ Alla fine rispondi SOLO con un oggetto JSON, in italiano semplice, per una perso
 class Sentry(threading.Thread):
     def __init__(self, svc, brain):
         super().__init__(daemon=True, name="sentry")
-        self.svc, self.store, self.brain, self.lock, self.eyes = svc, svc.store, brain, threading.Lock(), mcp.Server(svc)
+        self.svc, self.store, self.brain, self.lock, self.eyes, self.files = svc, svc.store, brain, threading.Lock(), mcp.Server(svc), Detective(svc, brain)
         self.store.write("UPDATE rounds SET state='failed', error='Interrotta da un riavvio.' WHERE state='running'")
         number = {"type": "object", "properties": {"id": {"type": "integer"}}, "required": ["id"], "additionalProperties": False}
         empty = {"type": "object", "properties": {}, "additionalProperties": False}
@@ -92,7 +92,7 @@ class Sentry(threading.Thread):
     def due(self, now):
         """Il motivo per partire adesso, oppure None. Solo letture locali."""
         s = self.settings()
-        if not s["on"]: return None
+        if not s["on"] or not self.brain.key: return None
         if (self.store.one("SELECT MAX(ts) t FROM rounds")["t"] or 0) > now - GAP: return None
         if self.store.one("SELECT COUNT(*) n FROM rounds WHERE why<>'asked' AND ts>?", (now - 86400,))["n"] >= MOST: return None
         new = self.fresh()
@@ -194,12 +194,12 @@ class Sentry(threading.Thread):
 
     def _alarm(self, a):
         x = self.store.one("SELECT * FROM alarms WHERE id=? AND kind<>'site'", (int(a["id"]),))
-        return x and self.svc.detective.dossier({**x, "about": json.loads(x["about"] or "null")})
+        return x and self.files.dossier({**x, "about": json.loads(x["about"] or "null")})
 
     def _device(self, a):
         mac = self.eyes._ids().get(int(a["id"]))
         if not mac: return None
-        d = self.svc.detective.dossier({"id": 0, "mac": mac, "ts": time.time(), "message": "", "about": None})
+        d = self.files.dossier({"id": 0, "mac": mac, "ts": time.time(), "message": "", "about": None})
         d.pop("avviso")
         return d
 

@@ -183,6 +183,7 @@ pct exec 105 -- /usr/local/sbin/ezyopn --enable-claude
 It adds the **Investigate** button to alerts ([screen](docs/indagine.png)). Claude reads what the network recorded about that device, says whether the alert is harmless, to verify or serious, explains why and suggests what to do. Block proposals are valid only for sites and addresses present in the data, and you apply them.
 
 - **Data:** Anthropic receives the alert, protection events, traffic volumes, IP, manufacturer and known problems of the device. Names of people and devices become codes. MACs, the site log and app usage are not sent.
+- **Key:** enter it in the app, on the Claude page, or with the command above. The app checks it and saves it in a file only the service reads: it cannot be read back and does not go into backups or logs. It can be changed only from the home network or the VPN, with https and password. The one given with the command stays among the container's secrets instead, which the encrypted backups include.
 - **Cost:** it needs an API key from [platform.claude.com](https://platform.claude.com), pay per use. Estimate per investigation, at December 2026 prices: less than 1 US cent with Haiku 5.5, 5-11 with Sonnet 5.6, 9-22 with Opus 5.6, 18-44 with Fable 5.2. The app shows the estimate before and the cost after, and stops at the monthly cap you choose.
 - **When:** only if you press the button. If you also have Ollama, questions to Ettore stay with it. Without Claude, Ollama does the investigations.
 

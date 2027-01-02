@@ -445,6 +445,15 @@ function threatAlarm(x) {
 // Indagini: il modello legge il fascicolo dell'avviso e propone, la persona decide.
 const money = n => Number(n).toLocaleString(LOC, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const cents = n => n < .01 ? "meno di 1 centesimo" : n < 1 ? Math.round(n * 100) + " centesimi di dollaro" : money(n) + " $";
+// la chiave API di Claude: si scrive e si sostituisce, non si rilegge
+function claudeKey(b) {
+  const say = saying(), box = el("input", { id: "ck", type: "password", autocomplete: "off", autocapitalize: "none", spellcheck: "false", placeholder: "sk-ant-…" });
+  const save = act(b.off ? "Verifica e salva" : "Sostituisci", b.off ? "main" : "", async () => { const key = box.value.trim(); if (!key) { say.textContent = "Incolla la chiave."; return; } await api("/api/brain/key", { key }); box.value = ""; await show(); }, say);
+  const form = [el("label", { for: "ck" }, "Chiave API"), box, save, say, el("div", { class: "mute" }, "Resta nel container di EzyOpn e va solo ad Anthropic. Non si può rileggere, solo sostituire, e non finisce nelle copie di sicurezza o nei registri.")];
+  if (b.off) return el("div", { class: "card" }, el("b", {}, "Collega Claude"), el("div", {}, "Serve una chiave API di Anthropic, a consumo e separata dall'abbonamento a Claude."), el("a", { href: "https://platform.claude.com/settings/keys", target: "_blank", rel: "noopener noreferrer" }, "Crea la chiave su platform.claude.com"), ...form);
+  return el("details", { class: "card" }, el("summary", {}, el("b", {}, "Chiave API"), el("div", { class: "mute" }, b.key === "app" ? "Salvata nell'app" : "Impostata dal container")), ...form,
+    b.key === "app" ? act("Togli la chiave", "stop", async () => { if (!confirm("Togliere la chiave?\n\nIndagini e Sentinella si fermano. Se non ti serve più, revocala anche su platform.claude.com.")) return; await api("/api/brain/key", { remove: true }); await show(); }, say) : null);
+}
 // la Sentinella: le ronde di Claude, nella pagina Claude
 function sentinel(s) {
   if (s.off) return [];
@@ -1433,7 +1442,7 @@ Object.assign(pages, {
       old.length ? el("h2", {}, "Già decise") : null, old.length ? el("div", { class: "card list" }, ...old.map(x => info(x.sentence, when(x.ts), x.state))) : null];
   },
   async claude() {
-    const [c, brain, guard] = await Promise.all([api("/api/claude"), api("/api/brain"), api("/api/sentry"), getCaps()]), say = saying(), detective = [...sentinel(guard), el("h2", {}, "Indagini"), brain.off ? off("--enable-claude") : el("div", { class: "card" }, el("div", { class: "row1" }, el("b", {}, "Speso questo mese"), el("div", {}, `${money(brain.spent.usd)} $ su ${num(brain.limit)}`)), el("progress", { max: brain.limit, value: brain.spent.usd, "aria-label": "Spesa del mese" }),
+    const [c, brain, guard] = await Promise.all([api("/api/claude"), api("/api/brain"), api("/api/sentry"), getCaps()]), say = saying(), detective = [...sentinel(guard), el("h2", {}, "Indagini"), claudeKey(brain), brain.off ? null : el("div", { class: "card" }, el("div", { class: "row1" }, el("b", {}, "Speso questo mese"), el("div", {}, `${money(brain.spent.usd)} $ su ${num(brain.limit)}`)), el("progress", { max: brain.limit, value: brain.spent.usd, "aria-label": "Spesa del mese" }),
              brain.error ? el("div", { class: "warn" }, brain.error) : null, el("b", {}, "Modello"), opts(brain.models.map(m => [m.id, m.name.replace("Claude ", "")]), brain.model, async v => { try { await api("/api/brain", { model: v }); await show(); } catch (x) { fail(x, say); } }),
              ...brain.models.filter(m => m.id === brain.model).map(m => el("div", { class: "mute" }, `Un'indagine costa ${guess(m)}, come stima.`)), el("b", {}, "Tetto al mese"), opts([[2, "2 $"], [5, "5 $"], [10, "10 $"], [20, "20 $"]], brain.limit, async v => { try { await api("/api/brain", { limit: v }); await show(); } catch (x) { fail(x, say); } }),
              el("div", { class: "mute" }, "Parte solo quando premi «Indaga». I nomi diventano sigle; MAC e registro dei siti non escono. Imposta un limite anche su platform.claude.com."))];
