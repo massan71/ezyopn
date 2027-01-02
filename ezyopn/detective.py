@@ -110,7 +110,7 @@ class Claude(Ettore):
         self.key, self.store, self.home, self.cfg, self.lock, self.cloud, self.purse = key, store, home, cfg, threading.Lock(), True, threading.Lock()
         self.used = 0  # costo dell'ultima risposta
 
-    def chosen(self): return self.home.settings()["claude"] if self.home else {}
+    def chosen(self): return dict(self.home.settings()["claude"]) if self.home else {}  # una copia: save la modifica
     @property
     def model(self): return self.chosen().get("model") or self.cfg.get("model", "")
     def limit(self): return float(self.chosen().get("limit") or self.cfg.get("limit") or 5)
