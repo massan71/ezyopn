@@ -1,8 +1,8 @@
 import ipaddress, base64, hashlib, http.client, io, json, os, re, shutil, socket, sqlite3, ssl, struct, subprocess, sys, tarfile, tempfile, threading, time, tomllib, unittest, uuid, zoneinfo, urllib.error, urllib.request, unittest.mock
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from datetime import date, datetime
-from ezyopn import lost, api, twofa, leaks, life, mirror, apps, auth, backup, census, cipher, clock, console, control, detective, dhcp, dns, ears, impostor, feed, guard, fingerbank, fixed, doctor, ettore, habits, household, line, lookout, mcp, naming, notify, opnsense, omada, phone, protect, ready, reputation, rules, sentry, shaper, scanner, setup, signs, sites, speed, tunnel, update, events, filterlog, inventory, traffic, watch, upgrade, wifi, logs, trap
+from datetime import date, datetime, timedelta
+from ezyopn import pulse, lost, api, twofa, leaks, life, mirror, apps, auth, backup, census, cipher, clock, console, control, detective, dhcp, dns, ears, impostor, feed, guard, fingerbank, fixed, doctor, ettore, habits, household, line, lookout, mcp, naming, notify, opnsense, omada, phone, protect, ready, reputation, rules, sentry, shaper, scanner, setup, signs, sites, speed, tunnel, update, events, filterlog, inventory, traffic, watch, upgrade, wifi, logs, trap
 from ezyopn.__main__ import Service
 from ezyopn.store import Store
 from ezyopn.opnsense import Opnsense, OpnError
@@ -991,7 +991,13 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual(G.health()[0], "warn"); n = len(asked); s.store.set_meta("claude_spent", {**s.claude_ai.spent(), "usd": 3.99}); G.patrol("asked"); self.assertIn("tetto", last()["error"]); self.assertEqual(len(asked), n)
             # se fallisce, l'avviso resta da leggere; e non piu' di tante al giorno
             s.store.set_meta("sentry_seen", bad - 1); G.patrol("alarm"); self.assertEqual(G.due(now + 7200), "alarm"); s.store.write("INSERT INTO rounds(ts,why,state) SELECT ?,'alarm','failed' FROM alarms, alarms b, alarms c LIMIT 12", (now,)); self.assertIsNone(G.due(now + 7200))
-            G.save({"on": False}); self.assertIsNone(G.due(now + 9e6)); self.assertEqual(s.store.meta("settings")["sentry"]["on"], False)
+            # il riepilogo del mattino: una ronda recente si riusa, altrimenti se ne fa una sola; se fallisce, restano i numeri
+            s.store.write("DELETE FROM rounds"); s.store.set_meta("claude_spent", {**s.claude_ai.spent(), "usd": 0}); s.watch.svc.house.save_settings({"brief": (datetime.now(s.tz) - timedelta(minutes=1)).strftime("%H:%M")}); M = s.watch.morning; s.store.write("DELETE FROM briefs"); brief = lambda: s.store.one("SELECT text, facts FROM briefs"); pushed.clear()
+            if datetime.now(s.tz).strftime("%H:%M") != "00:00":
+                n = len(asked); script[:] = [end(summary="Notte tranquilla.")]; M(); self.assertIsNone(brief()); self.assertTrue(wait(lambda: G.view()["rounds"] and last()["state"] == "done" and not G.lock.locked())); M(); M(); self.assertEqual((brief()["text"], last()["why"], len(asked) - n), ("Notte tranquilla.", "patrol", 1)); self.assertIn("dispositivi", brief()["facts"]); self.assertEqual([x[0] for x in pushed], ["brief"]); self.assertIsNone(G.due(now + 7200))
+                s.store.write("DELETE FROM briefs"); s.store.write("UPDATE rounds SET ts=ts-9000"); script[:] = [end(verdict="boh")]; M(); self.assertTrue(wait(lambda: last()["state"] == "failed" and not G.lock.locked())); M(); self.assertEqual((brief()["text"], len(asked) - n), ("", 2))
+            self.assertIsNone(s.store.one("SELECT 1 FROM rounds WHERE state='running'")); self.assertEqual(G.morning(wait=False), "")
+            G.save({"on": False}); self.assertEqual(G.morning(), ""); self.assertIsNone(G.due(now + 9e6)); self.assertEqual(s.store.meta("settings")["sentry"]["on"], False)
         finally:
             s.stop.set(); th.join(20); srv.shutdown(); srv.server_close()
 
@@ -1011,7 +1017,7 @@ class EndToEnd(unittest.TestCase):
             out.append(raw); return r.status, json.loads(raw)
         out, K = [], "/api/brain/key"
         try:
-            self.assertEqual((s.claude_ai, s.detective, s.ettore), (None, None, None)); self.assertEqual(go(K, {"key": good})[0], 401); self.assertEqual(go(K, {"key": good}, token=True)[0], 401)  # il token di sola lettura non basta
+            self.assertEqual((s.claude_ai, s.detective, s.ettore), (None, None, None)); self.assertFalse(hasattr(ettore.Ettore, "brief")); self.assertEqual(go(K, {"key": good})[0], 401); self.assertEqual(go(K, {"key": good}, token=True)[0], 401)  # il token di sola lettura non basta
             self.assertEqual(go("/api/login", {"password": "password-di-prova"})[0], 200); self.assertEqual((go("/api/brain")[1], go("/api/sentry")[1]), ({"off": True},) * 2); self.assertEqual(go("/api/sentry", {"on": True})[0], 422)
             for bad in ("", "x", "sk-ant-admin01-" + "a" * 40, good + "\nX: y", "sk-ant-api03-" + "z" * 40): self.assertEqual(go(K, {"key": bad})[0], 422)
             self.assertEqual((go(K, {})[0], os.path.exists(P), s.claude_ai, seen), (400, False, None, ["Bearer sk-ant-api03-" + "z" * 40]))
@@ -1031,6 +1037,28 @@ class EndToEnd(unittest.TestCase):
             c = http.client.HTTPConnection("127.0.0.1", w.server_port, timeout=10); c.request("POST", K, json.dumps({"key": good}), {"Content-Type": "application/json", **jar}); r = c.getresponse(); self.assertEqual((r.status, "VPN" in r.read().decode()), (403, True)); c.close(); w.shutdown(); w.server_close()
         finally:
             s.stop.set(); th.join(20); srv.shutdown(); srv.server_close()
+
+    def test_pulse(self):
+        """Il segnale di vita: provato prima di salvarlo, vuoto, mai riletto per intero, e di guasto se un lavoro si e' fermato."""
+        U = "5bf66975-d4c7-4bf5-bcc8-b8d8a82ea278"; got, reply = [], [(200, "OK")]
+        def ping(path):
+            got.append(path)
+            if isinstance(reply[0], Exception): raise reply[0]
+            return reply[0]
+        with unittest.mock.patch.object(pulse, "ping", ping):
+            s, th = self.service()
+            try:
+                P = s.pulse; dead = []; P.dead = lambda: bool(dead); self.assertEqual((P.step(), P.view()["on"], got), (300, False, []))
+                for bad in ("", 5, "https://esempio.it/" + U, "http://hc-ping.com/" + U, "https://hc-ping.com/" + U + "/fail", "https://hc-ping.com@esempio.it/" + U, U + "\n/x"): self.assertRaises(rules.RuleError, P.save, {"url": bad})
+                self.assertRaises(KeyError, P.save, {}); self.assertEqual(got, [])
+                for r in ((200, "OK (not found)"), (500, ""), OSError("giu'")): reply[0] = r; self.assertRaises(rules.RuleError, P.save, {"url": U})
+                self.assertFalse(P.view()["on"]); reply[0] = (200, "OK"); got.clear(); v = P.save({"url": " https://hc-ping.com/" + U.upper() + " "}); self.assertEqual((v["on"], v["tail"], v["error"], got), (True, "a278", None, ["/" + U]))
+                self.assertNotIn(U, json.dumps([v, s.caps(None), s.health.view(), s.store.rows("SELECT * FROM audit")])); self.assertIn("pulse", backup.HIDDEN); state = lambda: next(x["state"] for x in s.health.check() if x["key"] == "pulse"); self.assertEqual(state(), "ok")
+                reply[0] = OSError("giu'"); self.assertEqual((P.step(), state()), (60, "warn")); reply[0] = (200, "OK (rate limited)"); self.assertEqual((P.step(), state()), (300, "ok"))
+                dead.append(1); P.step(); self.assertEqual(got[-1], f"/{U}/fail"); dead.clear(); P.step(); self.assertEqual(got[-1], f"/{U}"); n = len(got)
+                self.assertEqual(P.save({"off": True})["on"], False); P.step(); self.assertEqual((len(got), state()), (n, "off"))
+                port = s.web[0].server_port; self.assertEqual(self.call(port, "POST", "/api/pulse", {"url": U}, Authorization="Bearer " + TOKEN)[0], 401)
+            finally: s.stop.set(); th.join(20)
 
     def test_change_password(self):
         """La password si cambia dall'app con quella di adesso e il codice; chi l'ha dimenticata passa dal container."""
@@ -2693,6 +2721,7 @@ class EndToEnd(unittest.TestCase):
         # riconoscimento, con servizi veri su questa macchina
         def serve(first=b"", answer=None):
             srv = socket.create_server(("127.0.0.1", 0))
+            while srv.getsockname()[1] in C.NAMES: srv.close(); srv = socket.create_server(("127.0.0.1", 0))  # il sistema puo' dare proprio la porta di un servizio noto
             def loop():
                 while True:
                     try: x, _ = srv.accept()

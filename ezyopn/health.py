@@ -101,9 +101,11 @@ class Health(threading.Thread):
         # verso fuori
         bad = [f"{n}: {x.error}" for n, x in s.notify.sinks.items() if x.error]
         part("notify", "Notifiche", s.notify.sinks, "; ".join(bad), "notify", fix="Prova un invio dalla pagina Notifiche")
+        p = s.pulse.view()
+        add("pulse", "Segnale di vita", "off" if not p["on"] else "warn" if p["error"] else "ok" if p["last"] else "wait", p["error"] or "", "", "pulse")
         for k, name, page in (("ai", "Ettore", "ettore"), ("claude", "Indagini con Claude", "claude"), ("tail", "Tailscale", "vpn"), ("tunnel", "Accesso con Cloudflare", "")):
             x = self.slow.get(k)
-            on = {"ai": s.ettore and s.ettore.auto, "claude": s.claude_ai, "tail": c, "tunnel": s.cfg.get("access", {}).get("enabled")}[k]
+            on = {"ai": s.local_ai, "claude": s.claude_ai, "tail": c, "tunnel": s.cfg.get("access", {}).get("enabled")}[k]
             if not on: add(k, name, "off", "", "", page)
             elif not x: add(k, name, "wait", "Lo controllo tra poco", "", page)
             else: add(k, name, *x, page)
@@ -130,8 +132,8 @@ class Health(threading.Thread):
     def look(self):
         """Controlli che chiedono qualcosa ad altri: una volta all'ora, e piu' spesso se qualcosa non va."""
         s = self.svc
-        if s.ettore and s.ettore.auto:
-            try: self.slow["ai"] = ("ok", "", "") if s.ettore.model in s.ettore.models() else ("bad", f"Ollama non ha più il modello «{s.ettore.model}»", "Scaricalo di nuovo, o ripeti ezyopn --enable-ai")
+        if s.local_ai:
+            try: self.slow["ai"] = ("ok", "", "") if s.local_ai.model in s.local_ai.models() else ("bad", f"Ollama non ha più il modello «{s.local_ai.model}»", "Scaricalo di nuovo, o ripeti ezyopn --enable-ai")
             except Exception as e: self.slow["ai"] = ("bad", str(e), "Controlla che il computer con Ollama sia acceso")
         if s.logs:
             self.slow.pop("licence", None)
